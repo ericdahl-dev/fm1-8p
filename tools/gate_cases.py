@@ -134,10 +134,10 @@ UNISON_WORST = "unison-sync"
 def device(soundtrack):
     """Device-like twins (#342 step 2): clips again on the device's 4 voices at its output gain (-d, the
     engine's FM_OUT_SHIFT_DEVICE), so a change to the module gain shows on the gate as differing clips.
-    SOUNDTRACK's wide chord at 127 and its 4-note chord at 100, and the unison worst case. At
-    FM_OUT_SHIFT_DEVICE 0 (x1, #320) -d renders the same samples as the engine's level, so the two SOUNDTRACK
-    twins equal tone-17-4v-v127-wide and its chord at 100, by design: they are pins, so a later gain change
-    (or #342 step 3) shows on the gate without anyone adding them back."""
+    SOUNDTRACK's wide chord at 127 and its 4-note chord at 100, and the unison worst case (at its source
+    clip's rate). At FM_OUT_SHIFT_DEVICE 0 (x1, #320) -d renders the same samples as the engine's level, so
+    the wide twin equals tone-17-4v-v127-wide by design; the chord at 100 has no engine-level clip. All three
+    are pins: a later gain change (or #342 step 3) shows on the gate without anyone adding them back."""
     yield "tone-17-4v-v127-wide-dev", "wide127.mid", soundtrack + ["-d"]
     yield "tone-17-4v-v100-chord-dev", "chord100.mid", soundtrack + ["-d"]
     mid, args = {n: (m, a) for n, m, a in unison()}[UNISON_WORST]

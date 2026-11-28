@@ -95,7 +95,7 @@ def wide127():
 
 def chord100():
     """SOUNDTRACK's everyday 4-note chord, C3 E3 G3 C4 at velocity 100, held 6 s (tests/test_headroom.c holds
-    it 10 s): where the module's gain first saturates in everyday playing (#320). Four notes, so on 4 voices
+    it 10 s): the everyday chord that saturated at the module's old x4 gain (#320). Four notes, so on 4 voices
     no voice is stolen."""
     return [(n, 0.25, 6.25, 100) for n in (48, 52, 55, 60)]
 
