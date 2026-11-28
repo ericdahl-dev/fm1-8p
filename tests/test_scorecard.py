@@ -8,8 +8,8 @@ import sys
 import unittest
 
 HAVE_NUMPY = all(importlib.util.find_spec(m) for m in ("numpy", "scipy"))
-# CI sets SCORECARD_REQUIRE_NUMPY=1 and installs both (firmware/pins.env): there a missing one is a failure, not
-# 59 skipped tests that look green (#404: a broken test merged that way)
+# CI sets SCORECARD_REQUIRE_NUMPY=1 and installs both (tools/scorecard-pins.env): there a missing one is a
+# failure, not 59 skipped tests that look green (#404: a broken test merged that way)
 if os.environ.get("SCORECARD_REQUIRE_NUMPY") == "1" and not HAVE_NUMPY:
     raise ImportError("tests/test_scorecard.py: SCORECARD_REQUIRE_NUMPY=1, but numpy or scipy is missing")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
@@ -839,26 +839,45 @@ class RunTest(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_NUMPY, "needs numpy and scipy (make check-scorecard): tools/scorecard.py imports them")
 class BaseNoteTest(unittest.TestCase):
-    """A head that lacks commits its base has isn't a fair comparison: the note names the merge base."""
+    """A head that lacks commits its base has isn't a fair comparison: the note names the merge base.
+    The history is a scratch repository's, so a shallow clone (CI's) runs these too: they never skip."""
 
     def setUp(self):
         import subprocess
-        self.root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-        have = lambda c: subprocess.run(["git", "-C", self.root, "cat-file", "-e", c + "^{commit}"],
-                                        capture_output=True).returncode == 0
-        if not all(have(c) for c in ("47823da", "f1d85f4", "a254bee")):
-            self.skipTest("needs the repo's history (a full clone)")
-        sys.path.insert(0, os.path.join(self.root, "tools"))
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+        # the developer's own git config stays out (a global commit.gpgsign or core.hooksPath would break or
+        # hook these commits); a CI runner has no user.name, so the identity is set here
+        env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+                   GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+        def git(*a):
+            return subprocess.run(["git", "-C", self.root, *a], capture_output=True, text=True, check=True,
+                                  env=env).stdout.strip()
+        def commit(msg):
+            git("commit", "-q", "--allow-empty", "-m", msg)
+            return git("rev-parse", "HEAD")
+        git("init", "-q")
+        self.fork = commit("fork")
+        for i in range(5):   # main goes on 5 commits past the fork
+            self.main = commit(f"main {i}")
+        git("checkout", "-q", "-b", "behind", self.fork)
+        self.behind = commit("a branch from the fork, behind main")
+        git("checkout", "-q", "-b", "ahead", self.main)
+        self.ahead = commit("a branch from main")
+        self.fork_short = git("rev-parse", "--short=7", self.fork)
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
         import scorecard
         self.sc = scorecard
 
     def test_a_head_behind_its_base_is_pointed_at_the_merge_base(self):
-        note = self.sc.base_note(self.root, "47823da", "f1d85f4")
+        note = self.sc.base_note(self.root, self.behind, self.main)
         self.assertIn("lacks 5 commits", note)
-        self.assertIn("ebbbad9", note)
+        self.assertIn(self.fork_short, note)
 
     def test_a_head_on_its_base_needs_no_note(self):
-        self.assertIsNone(self.sc.base_note(self.root, "f1d85f4", "a254bee"))
+        self.assertIsNone(self.sc.base_note(self.root, self.ahead, self.main))
 
 
 class ScoreMidiTest(unittest.TestCase):

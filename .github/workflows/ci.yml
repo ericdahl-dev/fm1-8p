@@ -77,9 +77,11 @@ jobs:
           TT_LONG: 1
         run: make test
 
-      # numpy and scipy pinned (firmware/pins.env), and SCORECARD_REQUIRE_NUMPY=1: the scorecard's tests run
+      # numpy and scipy pinned (tools/scorecard-pins.env), and SCORECARD_REQUIRE_NUMPY=1: the scorecard's tests run
       # here and can't skip (#404); only when the change touches their inputs, and on every push to main
-      # (tools/ci_scope.sh --scorecard)
+      # (tools/ci_scope.sh --scorecard). Both go into a venv outside build/ (make clean comes later), and only
+      # this step uses it: the job's python3 stays without them, so check-patches' unittest discover skips the
+      # scorecard's numpy tests instead of running their 10 minutes again.
       - name: Python for the scorecard's tests
         if: needs.scope.outputs.scope == 'full' && needs.scope.outputs.scorecard == 'scorecard' && matrix.os == 'ubuntu-latest' && matrix.cc == 'gcc'
         uses: actions/setup-python@v5
@@ -91,8 +93,10 @@ jobs:
         env:
           SCORECARD_REQUIRE_NUMPY: 1
         run: |
-          python -m pip install "numpy==$(sed -n 's/^NUMPY_VERSION=//p' firmware/pins.env)" "scipy==$(sed -n 's/^SCIPY_VERSION=//p' firmware/pins.env)"
-          make check-scorecard SCORECARD_PYTHON=python
+          venv="$RUNNER_TEMP/scorecard-venv"
+          python -m venv "$venv"
+          "$venv/bin/python" -m pip install "numpy==$(sed -n 's/^NUMPY_VERSION=//p' tools/scorecard-pins.env)" "scipy==$(sed -n 's/^SCIPY_VERSION=//p' tools/scorecard-pins.env)"
+          make check-scorecard SCORECARD_PYTHON="$venv/bin/python"
 
       - name: Tests with AddressSanitizer and UBSan
         if: needs.scope.outputs.scope == 'full'
