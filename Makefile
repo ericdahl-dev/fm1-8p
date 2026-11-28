@@ -12,7 +12,10 @@
 #   make generate           write those files again (after editing tools/params.py)
 #   make check-runner       test tools/run-tests.sh (make test fails on an empty or silent test binary)
 #                           and that a build killed partway leaves no empty output make would reuse
-#   make check              test + check-runner + check-float-free + check-fm1-build + check-patches
+#   make check-site-js      test the project page's browser installer (site/installer.js, the vendored
+#                           fm1-dock code it uses) with node --test; skipped when node is not installed,
+#                           except under CI (CI set), where that fails
+#   make check              test + check-runner + check-float-free + check-fm1-build + check-patches + check-site-js
 #   make gate BASE=<commit> [HEAD=<commit>]
 #                           the no-sound gate (tools/gate.sh): renders every gate clip on BASE and HEAD
 #                           (default: the commit checked out) and fails if any differs; prints how many
@@ -48,8 +51,8 @@ HOST_SRC   = host/wav.c host/smf.c host/render.c host/args.c host/pattern.c
 BENCH_SRC  = host/bench.c
 HOST_HDR   = $(wildcard host/*.h)
 CANARIES   = $(wildcard tests/canary/*.c)
-FW_SRC     = firmware/cpu_test.c firmware/dfont.c firmware/play.c firmware/ui.c firmware/ui_map.c firmware/ui_settings.c firmware/seq.c firmware/pattern_now.c firmware/pattern_store.c firmware/settings_store.c firmware/patches.c firmware/patch.c firmware/patch_store.c firmware/ui_save.c firmware/ui_seq.c
-FW_HDR     = firmware/cpu_test.h firmware/play.h firmware/ui.h firmware/ui_params.h firmware/patches.h firmware/patch_fields.h firmware/patch_store.h firmware/patch_store_tags.h firmware/seq.h firmware/pattern_now.h firmware/handoff_test.h firmware/pattern_store.h firmware/settings_store.h firmware/ui_save.h firmware/ui_seq.h
+FW_SRC     = firmware/cpu_test.c firmware/dfont.c firmware/skyline.c firmware/play.c firmware/ui.c firmware/ui_map.c firmware/ui_settings.c firmware/seq.c firmware/pattern_now.c firmware/pattern_store.c firmware/settings_store.c firmware/patches.c firmware/patch.c firmware/patch_store.c firmware/ui_save.c firmware/ui_seq.c
+FW_HDR     = firmware/cpu_test.h firmware/play.h firmware/ui.h firmware/ui_params.h firmware/patches.h firmware/patch_fields.h firmware/patch_store.h firmware/patch_store_tags.h firmware/seq.h firmware/pattern_now.h firmware/handoff_test.h firmware/pattern_store.h firmware/settings_store.h firmware/ui_save.h firmware/ui_seq.h firmware/skyline.h docs/ui/mockups/skyline_art.h
 
 ENGINE_OBJ = $(ENGINE_SRC:%.c=$(BUILD)/%.o)
 HOST_OBJ   = $(HOST_SRC:%.c=$(BUILD)/%.o)
@@ -58,7 +61,7 @@ FW_OBJ     = $(FW_SRC:%.c=$(BUILD)/%.o)
 RENDER     = $(BUILD)/fm1-8p-render
 BENCH      = $(BUILD)/fm1-8p-bench
 
-.PHONY: all bench bench-full test check check-float-free check-fm1-build check-runner check-patches check-font check-draw-colors generate ui-golden render-demo clean \
+.PHONY: all bench bench-full test check check-float-free check-fm1-build check-runner check-patches check-font check-skyline check-draw-colors check-site-js generate ui-golden render-demo clean \
 	gate check-gate scorecard check-scorecard
 
 all: $(RENDER) $(BENCH)
@@ -130,6 +133,8 @@ check-fm1-build:
 check-runner:
 	sh tests/test_run_tests.sh
 	sh tests/test_build_outputs.sh
+	sh tests/test_ci_scope.sh
+	sh tests/test_check_site_js.sh
 
 # the files tools/params.py makes (engine/fm1_8p_params.h, engine/params.c) and firmware/patches.c
 generate:
@@ -144,11 +149,25 @@ check-patches:
 check-font:
 	PYTHON="$(PYTHON)" sh tests/test_display_font.sh
 
+# the skyline art: docs/ui/mockups/skyline_art.h is skyline.py --table's, unedited
+check-skyline:
+	PYTHON="$(PYTHON)" sh tests/test_skyline_art.sh
+
 # the screen draws only in its theme's colors (#54)
 check-draw-colors:
 	sh tests/test_draw_colors.sh
 
-check: test check-runner check-float-free check-fm1-build check-patches check-font check-draw-colors
+# the project page's browser installer (#356): node is optional on a desktop, required under CI (CI set)
+check-site-js:
+	@if command -v node >/dev/null 2>&1; then \
+		node --test tests/js/*.test.mjs; \
+	elif [ -n "$$CI" ]; then \
+		echo "check-site-js: node not found, and CI is set: the installer's tests must run" >&2; exit 1; \
+	else \
+		echo "check-site-js: node not found, skipped (CI runs it)"; \
+	fi
+
+check: test check-runner check-float-free check-fm1-build check-patches check-font check-skyline check-draw-colors check-site-js
 
 gate:
 	@test -n "$(BASE)" || { echo "usage: make gate BASE=<commit> [HEAD=<commit>]" >&2; exit 2; }
