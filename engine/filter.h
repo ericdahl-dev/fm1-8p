@@ -14,6 +14,7 @@
 #define FM_FILTER_H
 
 #include <stdint.h>
+#include "placement.h"
 #ifdef FM_CHECK_BUSY
 #include <assert.h>
 #endif
@@ -173,7 +174,7 @@ int32_t fm_filter_process(fm_filter *f, int32_t in);
  * 0: at 44.1 to 48 kHz that is no more resonance than the low top's, 90, as
  * with more the open cutoff keeps PG-8X's level cut; at other rates the old
  * top's wire at any resonance): the one place that decides it. */
-static inline int fm_filter_is_wire(const fm_filter *f)
+static FM_BOTH int fm_filter_is_wire(const fm_filter *f)
 {
     return f->fade == 0 && f->hp_g == 0;
 }
@@ -195,7 +196,7 @@ static inline int32_t fm_filter_run(fm_filter *f, int32_t in)
         f->s[3] = in;
         return in;
     }
-    return fm_filter_process(f, in);
+    return FM_FAR(fm_filter_process)(f, in);
 }
 
 /* `last`, the last of samples that passed the filter as a wire without
