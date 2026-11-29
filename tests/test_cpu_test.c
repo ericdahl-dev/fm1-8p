@@ -487,10 +487,11 @@ TT_TEST(cpu_test_fade_patch_sweeps_the_filter_through_its_fade)
 
 /* The fade patch also times the handover between the two tops (#168, the firmware review's M1): its resonance
  * sits inside 90..112, so with the cutoff near the top every voice works out both, the costliest new path. Once
- * the resonance has glided in (from block 20), each voice's handover weight is strictly between its ends. */
+ * the resonance has glided in (from block 20), each voice's handover weight is strictly between its ends, and
+ * while the envelope holds the cutoff in the top the fade to the input is strictly between its ends too. */
 TT_TEST(cpu_test_fade_patch_plays_inside_the_handover)
 {
-    uint32_t i, b, inside = 0, n = 0;
+    uint32_t i, b, inside = 0, both = 0, n = 0;
     TT_CHECK_EQ(cpu_test_init(&ct_a), 0);
     cpu_test_use_fade_patch(&ct_a, 1);
     cpu_test_request_voices(&ct_a, (int32_t)CT_FULL);
@@ -500,10 +501,12 @@ TT_TEST(cpu_test_fade_patch_plays_inside_the_handover)
         for (i = 0; i < ct_a.engine.voice_count; i++) {
             const fm_filter *f = fm_vfilter_filter(fm_voice_filter(&ct_a.engine.voices[i]));
             inside += f->ur > 0 && f->ur < FM_FILTER_UR_ONE;
+            both += f->ur > 0 && f->ur < FM_FILTER_UR_ONE && f->fade > 0 && f->fade < (1 << 30);
             n++;
         }
     }
     TT_CHECK_EQ(inside, n);
+    TT_CHECK(both > 0);     /* and in some, the fade to the input too: both tops' work in one apply() */
 }
 
 static void run_cpu_test_tests(void)

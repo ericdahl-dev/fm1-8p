@@ -698,25 +698,27 @@ int fm_filter_handover_step(fm_filter *f)
  *   its output is clamped to +-IN_MAX (64.0). The input level is at most
  *   1.0, so the sections' input is held to +-16.0, Q9.23's 8.0.
  * - Section 1: its input is held to +-16.0 before and after the level, so
- *   it is within 8.0 (Q9.23); its states, linear in it, reach at most 95
- *   (worst-case gain over rate, cutoff and resonance: 189 at +-32.0, the
- *   firmware review's), inside Q9.23's 256.
- * - Section 2: its states are held to +-32.0 (SEC2_MAX). Its input, section
- *   1's output (v2 plus section 1's zeros: z3 dv - zt ic1, z3 at most 1.881
- *   and zt at most 1.078 with the resonant top's tables, #168), is within
- *   24 for any input within the hold: the largest sum of |h| from the input
- *   to it over rate, cutoff and resonance, at 44.1 kHz, resonance 90, cutoff
- *   14399, the low-resonance top's (#151; 16.5 where the resonant top's
- *   tables play). So v3 is within 56. With each setting's own a1, a2, a3 and
- *   t (the worst bound a setting gives, measured by a sweep at 44.1, 46 and
- *   48 kHz, cutoff by 50 cents and resonance by 10, 2026-11-29; other rates
- *   keep the top they had before #151),
- *   2 v - ic, the next state before its hold, is within 184: inside Q9.23's
+ *   it is within 8.0 (Q9.23); its states, linear in it, are within 62 and
+ *   its output, section 2's input u (v2 plus its zeros: z3 dv - zt ic1, z3
+ *   at most 1.881 and zt at most 1.078 with the resonant top's tables,
+ *   #168), within 24.3: the largest sums of |h| from the held input, over
+ *   rate (44.1, 46 and 48 kHz), cutoff (11000 to 14399 by 25 cents, and the
+ *   open cutoff, 14400), resonance (by 10) and the handover anywhere between
+ *   its ends (a resonance turned on a sounding voice leaves it behind;
+ *   measured 2026-11-29); over the whole range (cutoff from 0 by 100 cents,
+ *   resonance by 25) the states read within 44 and u within 21.7. Other
+ *   rates keep the coefficients they had before #151, whose bound this was
+ *   (95; 189 at +-32.0, the firmware review's), inside Q9.23's 256.
+ * - Section 2: its states are held to +-32.0 (SEC2_MAX), so v3 = u - ic2 is
+ *   within 24.3 + 32 = 56.3. Taken with each setting's own a1, a2, a3 and t
+ *   over the same sweep (v1 = a1 ic1 + a2 v3, v2 = ic2 + a2 ic1 + a3 v3),
+ *   2 v - ic, the next state before its hold, is within 191: inside Q9.23's
  *   256. The output, v2 + 3 (v2 - ic2) - t ic1, is summed in 32 bits as
- *   ic2 - t ic1 (t within 6.31, D_MAX's: 32 + 6.31 x 32 = 234, inside Q9.23's
- *   256), halved, plus 4 dv in Q10.22 (dv = v2 - ic2 = a2 ic1 + a3 v3): with
- *   each setting's own t (4.96 at most), a2 and a3, within 325: inside
- *   Q10.22's 512. Then it is held to +-16.0 (U_MAX >> 2 in Q10.22).
+ *   ic2 - t ic1 (t at most 5.47, at the open cutoff at 48 kHz; tan_of holds
+ *   its t to D_MAX's 6.31 and tools/res_top.py's generator the tables' to
+ *   6.72: 32 + 6.72 x 32 = 247, inside Q9.23's 256), halved, plus 4 dv in
+ *   Q10.22 (dv = v2 - ic2 = a2 ic1 + a3 v3): within 359, inside Q10.22's
+ *   512. Then it is held to +-16.0 (U_MAX >> 2 in Q10.22).
  *   (tests/test_filter_oracle.c's loud_input_matches_the_reference_at_the_
  *   resonant_top runs +-31.9 through the top at both rates, bit for bit.)
  * - The products: a1, a2 and a3 are within 1.0, the states within 256 and
@@ -833,7 +835,7 @@ FM_HOT int32_t fm_filter_process(fm_filter *f, int32_t in)
         p = (int64_t)a2 * i1 + (int64_t)a3 * v3 + f->c[3];
         dv = (int32_t)(p >> 30);
         f->c[3] = (int32_t)(p & 0x3FFFFFFF);
-        /* zeros at the origin, v2 + 3 (v2 - i2) - t i1 = i2 + 4 dv - t i1, in Q10.22: within 470 (above),
+        /* zeros at the origin, v2 + 3 (v2 - i2) - t i1 = i2 + 4 dv - t i1, in Q10.22: within 359 (above),
          * under 512; 4 dv is even, so halving i2 - t i1 alone is exact */
         u = ((i2 - (int32_t)(((int64_t)f->t * i1) >> 27)) >> 1) + 2 * dv;
         v1 = 2 * v1 - i1;
