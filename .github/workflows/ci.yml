@@ -119,6 +119,12 @@ jobs:
         if: needs.scope.outputs.scope == 'full'
         run: make check-fm1-build
 
+      # make check-gate renders every gate clip several times (minutes), so CI runs only its first test: a
+      # copy of the tree, made as the gate's own tests make them, builds the renderer (#420)
+      - name: The gate's test trees build
+        if: needs.scope.outputs.scope == 'full'
+        run: make check-gate-tree
+
       - name: Test runner and killed-build checks
         if: needs.scope.outputs.scope == 'full'
         run: make check-runner
