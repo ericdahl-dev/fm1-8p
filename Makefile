@@ -22,6 +22,7 @@
 #                           clips reach each engine function (GATE_COVERAGE=0 skips that). Either may be
 #                           a source directory instead of a commit.
 #   make check-gate         test the gate itself (renders: minutes, so not part of make check)
+#   make check-gate-tree    only check-gate's first test, that its tree copies build (seconds; CI runs it)
 #   make scorecard COMMIT=<commit> [BASE=<commit>]
 #                           how close COMMIT's 32 factory tones are to PG-8X (tools/scorecard.sh: needs
 #                           SCORECARD_REF, the reference renders (default $FM1_REF/pg8x/scorecard/v5),
@@ -62,7 +63,7 @@ RENDER     = $(BUILD)/fm1-8p-render
 BENCH      = $(BUILD)/fm1-8p-bench
 
 .PHONY: all bench bench-full test check check-float-free check-fm1-build check-runner check-patches check-font check-skyline check-draw-colors check-site-js generate ui-golden render-demo clean \
-	gate check-gate scorecard check-scorecard
+	gate check-gate check-gate-tree scorecard check-scorecard
 
 all: $(RENDER) $(BENCH)
 
@@ -175,6 +176,9 @@ gate:
 
 check-gate:
 	sh tests/test_gate.sh
+
+check-gate-tree:
+	GATE_TREE_ONLY=1 sh tests/test_gate.sh
 
 scorecard:
 	@test -n "$(COMMIT)" || { echo "usage: make scorecard COMMIT=<commit> [BASE=<commit>]" >&2; exit 2; }
