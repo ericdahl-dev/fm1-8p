@@ -97,6 +97,21 @@ TT_TEST(save_algorithm_finds_empty_slots)
     TT_CHECK_EQ(ui_u.save_dest, 63u);           /* all used: stays */
 }
 
+/* Onto a patch with no name, the question has no gap before its "?": REPLACE 12? (#418) */
+TT_TEST(save_asks_replace_of_an_unnamed_patch_without_a_gap)
+{
+    static store_patch other;
+    save_setup();
+    store_from_factory(9, &other);
+    memset(other.name, 0, sizeof other.name);
+    TT_CHECK_EQ(store_slot_write(&store_lib_a, &store_fake_io, 1, &other), 0);
+    save_tap(UI_BTN_SAVE, 1000);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, 1, 1100);
+    save_tap(UI_BTN_SAVE, 1200);
+    TT_CHECK_EQ(ui_u.save_step, UI_SAVE_CONFIRM);
+    TT_CHECK(strcmp(ui_u.save_msg, "REPLACE 12?") == 0);
+}
+
 /* Onto a slot holding another patch, the first SAVE tap asks (REPLACE 12 OTHER?, then SAVE AGAIN on
  * the screen) and writes nothing; the second writes. Onto the slot the patch came from, one tap writes. */
 TT_TEST(save_asks_before_replacing_another_patch)
@@ -812,6 +827,36 @@ TT_TEST(save_deleted_slot_is_empty_everywhere)
     TT_CHECK_EQ(play_prog(&ui_p), PLAY_PROG_P + PATCH_SOUNDTRACK);
 }
 
+/* An unnamed pattern's question has no name and no space before its "?": DELETE 11? (the FM-1 emulator
+ * showed "DELETE 11 ?", #303) */
+TT_TEST(save_asks_delete_of_an_unnamed_pattern_without_a_gap)
+{
+    save_seq_setup();
+    save_tap(UI_BTN_SAVE, 1000);
+    save_tap(UI_BTN_SAVE, 2000);                /* saved as it is: no name */
+    TT_CHECK(pat_slot_used(&save_plib, 0));
+    save_tap(UI_BTN_SAVE, 3000);
+    ui_event(&ui_u, UI_EV_BTN_DOWN | UI_BTN_SEL, 0, 3100);
+    ui_event(&ui_u, UI_EV_BTN_UP | UI_BTN_SEL, 0, 4700);
+    TT_CHECK(strcmp(ui_u.save_msg, "DELETE 11?") == 0);
+}
+
+/* Onto an unnamed pattern the REPLACE question has no gap before its "?" either: REPLACE 12? (#418) */
+TT_TEST(save_asks_replace_of_an_unnamed_pattern_without_a_gap)
+{
+    static seq_pattern there;
+    save_seq_setup();
+    seq_pattern_empty(&there);
+    there.length = 4;
+    TT_CHECK_EQ(pat_slot_write(&save_plib, &store_fake_io, 1, &there, ""), 0);
+    save_tap(UI_BTN_SAVE, 1000);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, 1, 1100);
+    TT_CHECK_EQ(ui_u.save_dest, 1u);
+    save_tap(UI_BTN_SAVE, 1300);
+    TT_CHECK_EQ(ui_u.save_step, (uint32_t)UI_SAVE_CONFIRM);
+    TT_CHECK(strcmp(ui_u.save_msg, "REPLACE 12?") == 0);
+}
+
 /* #303 in SEQ view's SAVE: SEL held asks DELETE PATTERN 11 B?; with the pattern playing the delete waits as a
  * save does (DELETING 11 WHEN SILENT) and the playing copy plays on; stopped and silent, the slot is empty
  * (DELETED PATTERN 11), the pattern in the sequencer is as it was, now edited (the slot would load empty) */
@@ -1088,6 +1133,9 @@ static void run_ui_save_tests(void)
     TT_RUN(save_delete_question_cancels);
     TT_RUN(save_delete_of_the_loaded_slot_keeps_the_sound_edited);
     TT_RUN(save_deleted_slot_is_empty_everywhere);
+    TT_RUN(save_asks_delete_of_an_unnamed_pattern_without_a_gap);
+    TT_RUN(save_asks_replace_of_an_unnamed_pattern_without_a_gap);
+    TT_RUN(save_asks_replace_of_an_unnamed_patch_without_a_gap);
     TT_RUN(save_in_seq_view_deletes_the_playing_pattern);
     TT_RUN(save_delete_question_fits_the_screen);
     TT_RUN(save_sel_held_from_before_save_does_not_ask);
