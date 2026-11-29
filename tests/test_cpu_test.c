@@ -453,13 +453,26 @@ TT_TEST(cpu_test_full_patch_filter_is_off_the_fast_path)
     }
 }
 
-/* F times the lowpass's costlier general path: the envelope sweeps the cutoff into the top of its range
- * (the fade, 0 < fade < 1.0, where every stage weighs its previous input), not only the cheaper path
- * below it. */
-TT_TEST(cpu_test_full_patch_sweeps_the_filter_through_its_fade)
+/* F's resonance stays 700, as it has been since the F rows began, so the rows read across history (#168:
+ * the fade's own path is timed by the fade patch's row, cpu_test_fade_patch). */
+TT_TEST(cpu_test_full_patch_plays_resonance_700)
+{
+    TT_CHECK_EQ(cpu_test_init(&ct_a), 0);
+    cpu_test_request_voices(&ct_a, (int32_t)CT_FULL);
+    cpu_test_render(&ct_a, ct_out, CT_BLOCK);
+    TT_CHECK(!cpu_test_failed(&ct_a, CT_FULL));
+    TT_CHECK_EQ(fm_engine_get_param(&ct_a.engine, FM_PARAM_FILTER_RESONANCE), 700);
+}
+
+/* The fade patch (cpu_test_use_fade_patch; its own CPU row, "fade" in tools/gate_cpu.sh) times the lowpass's
+ * costlier general path: F's patch at resonance 90, whose envelope sweeps the cutoff into the top of its range (the fade,
+ * 0 < fade < 1.0, where every stage weighs its previous input), not only the cheaper path below it. Since
+ * #168 F's own resonance (700) reaches the resonant top, which has no fade. */
+TT_TEST(cpu_test_fade_patch_sweeps_the_filter_through_its_fade)
 {
     uint32_t i, b, faded = 0;
     TT_CHECK_EQ(cpu_test_init(&ct_a), 0);
+    cpu_test_use_fade_patch(&ct_a, 1);
     cpu_test_request_voices(&ct_a, (int32_t)CT_FULL);
     for (b = 0; b < 200; b++) {                                 /* through attack and decay to sustain */
         cpu_test_render(&ct_a, ct_out, CT_BLOCK);
@@ -474,7 +487,8 @@ TT_TEST(cpu_test_full_patch_sweeps_the_filter_through_its_fade)
 
 static void run_cpu_test_tests(void)
 {
-    TT_RUN(cpu_test_full_patch_sweeps_the_filter_through_its_fade);
+    TT_RUN(cpu_test_full_patch_plays_resonance_700);
+    TT_RUN(cpu_test_fade_patch_sweeps_the_filter_through_its_fade);
     TT_RUN(cpu_test_full_patch_filter_is_off_the_fast_path);
     TT_RUN(cpu_test_full_patch_plays_the_bass_boost);
     TT_RUN(cpu_test_full_patch_that_fails_is_not_timed);
