@@ -101,9 +101,11 @@ mkdir -p "$T/fm1/dock" "$T/fm1/tc" "$T/fm1/sdk" && : >"$T/fm1/live"
 fm1env() { env JIELI_TOOLCHAIN="$T/fm1/tc" AC79_SDK="$T/fm1/sdk" FM1_DOCK="$T/fm1/dock" FM1_LIVE="$T/fm1/live" "$@"; }
 expect_ok "the CPU rows stage without an emulator" fm1env GATE_CPU_PREPARE_ONLY=1 GATE_CPU_LAYOUTS="0 512 2048" \
     sh tools/gate_cpu.sh "$T/base" "$T/cpu"
-expect_ok "every row at every layout" sh -c "for r in plain sync xmod ring ui seq plain-hn sync-hn xmod-hn ring-hn ui-hn seq-hn; do for n in 0 512 2048; do test -d '$T/cpu/'\$r@\$n/src || exit 1; done; done"
+expect_ok "every row at every layout" sh -c "for r in plain sync xmod ring ui seq fade plain-hn sync-hn xmod-hn ring-hn ui-hn seq-hn fade-hn; do for n in 0 512 2048; do test -d '$T/cpu/'\$r@\$n/src || exit 1; done; done"
 expect_ok "SYNC 2's step F has sync then the ring" sh -c "grep -A2 '{FM_PARAM_HIGHPASS_STEP, [A-Z0-9_]*},' '$T/cpu/ring@0/src/firmware/cpu_test.c' | tr -d '\\n ' | grep -q 'OSC_SYNC,1},{FM_PARAM_OSC_RING,1}'"
 expect_ok "plain's step F is the tree's own" cmp "$T/base/firmware/cpu_test.c" "$T/cpu/plain@0/src/firmware/cpu_test.c"
+# The fade row (#168): plain, with step F at the fade's resonance, so F times the top's fade to the input
+expect_ok "the fade row's step F plays the fade patch" grep -q '^    t->fade = 1; ' "$T/cpu/fade@0/src/firmware/cpu_test.c"
 expect_ok "a layout's dead code is that many bytes, and linked" sh -c "grep -q '\.space 512' '$T/cpu/plain@512/src/engine/aa_pad.c' && grep -q '\.space 2048' '$T/cpu/seq-hn@2048/src/engine/aa_pad.c' && grep -q 'fm1_8p_gate_pad(3)' '$T/cpu/seq-hn@2048/src/firmware/fm1_8p_cpu/fm1_8p_cpu.c'"
 expect_fail "and layout 0 has none" sh -c "ls '$T/cpu/plain@0/src/engine/aa_pad.c' '$T/cpu/ui@0/src/engine/aa_pad.c'"
 # The high-note rows (#269): each mode again with the chord at notes 115..125 (F plays its first four on

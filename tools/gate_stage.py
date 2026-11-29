@@ -4,7 +4,7 @@
 each edit's line must be there exactly once, or it stops (a second match edited quietly would time
 another patch). Standard library only.
 
-usage: gate_stage.py DIR MODE BYTES PAD      (DIR: the copy; MODE: plain, sync, xmod, ring, ui, seq, each
+usage: gate_stage.py DIR MODE BYTES PAD      (DIR: the copy; MODE: plain, sync, xmod, ring, ui, seq, fade, each
                                              maybe -hn; BYTES: never-run code ahead of the engine, 0 none;
                                              PAD: tools/gate_pad.c)
 """
@@ -17,11 +17,14 @@ CPU_MOD = os.path.join("firmware", "fm1_8p_cpu", "fm1_8p_cpu.c")
 # The high-note rows' chord (#269): notes 115..125, of which step F plays 115..121
 HN_CHORD = ("static const uint8_t CHORD[FM_MAX_VOICES] = {115, 117, 119, 121, 122, 123, 124, 125};"
             "   /* #269: the high notes */")
-ADD = {"plain": [], "ui": [],
+ADD = {"plain": [], "ui": [], "fade": [],
        "sync": ["    {FM_PARAM_OSC_SYNC, 1},"],
        "xmod": ["    {FM_PARAM_OSC_RING, 1},"],
        "ring": ["    {FM_PARAM_OSC_SYNC, 1},", "    {FM_PARAM_OSC_RING, 1},"],
        "seq": ["    {FM_PARAM_OSC_SYNC, 1},", "    {FM_PARAM_OSC_RING, 1},"]}   # (seq: ring too)
+# The fade row (#168): plain, with step F's patch at the fade's resonance (cpu_test_use_fade_patch), so F times
+# the top's fade to the input, which F's own resonance (700) no longer reaches
+FADE_ON = "    t->fade = 1;                              /* the fade row (#168) */"
 
 
 class StageError(Exception):
@@ -59,6 +62,8 @@ def stage(d, mode, nbytes, pad):
     if mode.endswith("-hn"):
         s = _once(s, r"^static const uint8_t CHORD\[FM_MAX_VOICES\] = \{[0-9, ]*\};.*$", "step F's chord",
                   lambda m: HN_CHORD)
+    if base == "fade":
+        s = _once(s, r"^    t->fade = 0;$", "the fade patch's switch", lambda m: FADE_ON)
     if ADD[base]:
         # step F's highpass line, whatever its step (1 before #136, the bass boost after): the params after it
         s = _once(s, r"^    \{FM_PARAM_HIGHPASS_STEP, [A-Z0-9_]*\},$", "step F's patch",
