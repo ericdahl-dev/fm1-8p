@@ -15,10 +15,15 @@ keep()        { [ -f "$T/out" ] && mv "$T/out" "$T/out.last"; return 0; }
 expect_ok()   { t_name=$1; shift; keep; if "$@" >"$T/out" 2>&1; then ok "$t_name"; else fail "$t_name"; tail -20 "$T/out"; fi; }
 expect_fail() { t_name=$1; shift; keep; if "$@" >"$T/out" 2>&1; then fail "$t_name"; tail -20 "$T/out"; else ok "$t_name"; fi; }
 
-# tree NAME: a copy of this checkout's sources in $T/NAME (no build output)
+# tree NAME: a copy of this checkout's sources in $T/NAME (no build output): every top-level file and folder
+# git tracks, as they are here (edits too; one deleted here is left out), so a folder the build comes to read
+# is copied with the rest (#420)
 tree() {
     mkdir -p "$T/$1"
-    for d in Makefile engine host firmware tools data examples tests; do cp -R "$d" "$T/$1/"; done
+    git ls-files | sed 's,/.*,,' | sort -u | while IFS= read -r d; do
+        [ -e "$d" ] || continue
+        cp -R "$d" "$T/$1/" || exit 1
+    done
 }
 export GATE_DIR="$T/gate"
 
@@ -44,8 +49,14 @@ caught() {
     return $r
 }
 
-tree base
-tree same
+tree base || { echo "tree base: the copy failed"; exit 2; }
+# A tree builds the renderer, as the gate builds it: tree() copies everything the build reads (#420: since
+# #416 the firmware includes a header under docs/, which the copy left out, so every render failed).
+expect_ok "a tree copy builds the renderer (#420)" make -s -C "$T/base" BUILD="$T/base-build" "$T/base-build/fm1-8p-render"
+rm -rf "${T:?}/base-build"
+# GATE_TREE_ONLY=1 stops here (make check-gate-tree): seconds, so every full-scope CI run runs it
+if [ "${GATE_TREE_ONLY:-0}" = 1 ]; then echo; echo "$run tests, $failed failed"; [ "$failed" -eq 0 ]; exit; fi
+tree same || { echo "tree same: the copy failed"; exit 2; }
 expect_ok "two identical trees pass" sh tools/gate.sh "$T/base" "$T/same"
 cp "$T/out" "$T/report"
 expect_ok "and the report says nothing differs" grep -q "^0 of [0-9]* clips differ" "$T/report"
