@@ -122,8 +122,9 @@ static void ask(ui *u, const char *what, uint32_t step)
         *s++ = *w++;
     ui_prog_number(u->save_dest, s);
     s += 2;                                     /* a user slot: two digits (a scan here is strlen to clang) */
-    *s++ = ' ';
     (void)ui_save_slot_used(u, u->save_dest, there);
+    if (there[0])                               /* no name: no gap before the "?" (#418) */
+        *s++ = ' ';
     for (i = 0; i < STORE_NAME_LEN && there[i]; i++)
         *s++ = there[i];
     *s++ = '?';

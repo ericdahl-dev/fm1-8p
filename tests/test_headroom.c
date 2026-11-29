@@ -91,7 +91,7 @@ TT_TEST(headroom_soundtrack_velocity_127_chords_pinned)
 {
     /* Measured with the source lowpass (#299), which takes a little off the chords' top band and so off their
      * peaks and the knee, and with #151's top of the cutoff range, which these envelopes pass through. In
-     * brackets: #299 alone (849e06d), then main 8f9b933 before both. The third chord's knee band is re-centered
+     * brackets: main b11c3cf (#299 alone, #388), then 8f9b933 before it. The third chord's knee band is re-centered
      * on #151's figure and tight enough that #299's 0.951 does not pass: that move is #151's. */
     static const hr_pin c[] = {
         { "C3 E3 G3 C4", { 48, 52, 55, 60 }, 4, 34, 127, 0, 0, -2.05, -0.95, 0.18, 0.21 },  /* peak -1.51 dBFS, knee 0.194 % (-1.51, 0.195; -1.51, 0.195) */
