@@ -238,7 +238,9 @@ void fm_filter_reset(fm_filter *f)
     f->hp_g = 0;
 }
 
-FM_HOT static int32_t mul_q30(int32_t a, int32_t b)
+/* both sides call it: fm_filter_process in RAM text, and apply() and the resonant top's readers in flash (#168),
+ * which can't reach RAM text by a direct call (#391): inlined into each */
+static FM_BOTH int32_t mul_q30(int32_t a, int32_t b)
 {
     return (int32_t)(((int64_t)a * b) >> 30);
 }
@@ -418,9 +420,9 @@ static int32_t k_of(int32_t pm)
  * the fade's share and not the sections under it.
  *
  * Flash code and flash data: nothing of this is read per sample, and nothing is in RAM but the int16 f->ur.
- * (When the per-sample loops move to RAM text, #304: apply(), rt_read, rt_get, k_of and tan_of stay flash
- * functions, the tables flash data, and mul_q30, which fm_filter_process uses too, must then be shared by
- * both sides.)
+ * With the per-sample loops in RAM text (#304, #391), apply(), rt_read, rt_get, k_of and tan_of are flash
+ * functions and the tables flash data; mul_q30, which fm_filter_process uses too, is FM_BOTH, inlined into
+ * each side.
  */
 #define RT_C0 11500
 #define RT_C1 12100
