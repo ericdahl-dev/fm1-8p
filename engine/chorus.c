@@ -111,7 +111,7 @@ void fm_chorus_set_mode(fm_chorus *c, uint8_t mode)
 }
 
 /* One step of a 1-pole: *y toward x by k (Q16), Q8.24. */
-static inline int32_t pole(int32_t *y, int32_t x, int32_t k)
+FM_HOT static int32_t pole(int32_t *y, int32_t x, int32_t k)
 {
     /* rounded away from 0, toward x: a step never stalls a unit short of x
      * (round-to-nearest left a -1 LSB tail after silence, FW review of
