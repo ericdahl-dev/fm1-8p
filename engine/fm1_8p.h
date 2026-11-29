@@ -65,8 +65,11 @@ typedef enum {
  * the chorus) must raise the base. The FM-1 build checks the 32-bit budget
  * (engine/engine.c), the host tests the 64-bit one (tests/test_chorus.c).
  */
-#define FM_ENGINE_BUDGET_BASE_32 6768u     /* +4: the start phase table's pointer (#154), on a layout where it doesn't fit padding (apcs-gnu) */
-#define FM_ENGINE_BUDGET_BASE_64 6940u     /* +8: the start phase table's pointer (#154); each voice's fresh flag fits in padding */
+#define FM_ENGINE_BUDGET_BASE_32 6788u     /* +20: the chorus wet path (#312): its coefficient and four 1-pole states;
+                                            * +4: the start phase table's pointer (#154), on a layout where it doesn't
+                                            * fit padding (apcs-gnu) */
+#define FM_ENGINE_BUDGET_BASE_64 6960u     /* +20: the chorus wet path (#312), as on 32-bit; +8: the start phase
+                                            * table's pointer (#154); each voice's fresh flag fits in padding */
 #define FM_ENGINE_BUDGET_32 (FM_ENGINE_BUDGET_BASE_32 + 4u * (unsigned)FM_PARAM_COUNT)
 #define FM_ENGINE_BUDGET_64 (FM_ENGINE_BUDGET_BASE_64 + 4u * (unsigned)FM_PARAM_COUNT)
 
@@ -89,6 +92,8 @@ typedef struct {
     uint8_t out_shift; /* fm_engine_set_output_shift (#342) */
     int32_t params[FM_PARAM_COUNT];
     int32_t mix_gain; /* Q1.30, applied to the sum of the voices */
+    int32_t source_lp; /* the source lowpass's last input, Q8.24 (engine/output.h, #299) */
+    int32_t source_lp_a; /* and its weight for this sample rate, Q15 */
     uint32_t stamp;   /* counts note ons and offs, to age the voices */
     fm_env_settings amp_set;    /* every voice's amp envelope reads these */
     fm_env_settings filter_set; /* and its filter envelope these (#19) */

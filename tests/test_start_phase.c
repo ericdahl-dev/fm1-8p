@@ -198,7 +198,7 @@ static uint32_t stp_score(const fm_start_table *first, const fm_start_table *aft
     return h;
 }
 
-#define STP_BASE_HASH 0x5ed5f11du
+#define STP_BASE_HASH 0x4ead0915u
 
 /* 5. the phases are set once a voice's life: swapping the table after every voice's first note changes
  * nothing that follows (a steal, a take back, the same key again, a retrigger, all sound off, unison) */
@@ -211,7 +211,8 @@ TT_TEST(start_phases_are_set_once_a_voice_life)
 
 /* 6. with every table entry 0 the mechanism is neutral: the score renders bit for bit as before #154
  * (its FNV-1a at 2de60a2, #309 with main 80b8d9b: the base; the same at 7b7a116, #309 with main 81185d7,
- * since the score runs at the engine's default CHORUS_MODE 0. To re-pin after main moves the default render:
+ * since the score runs at the engine's default CHORUS_MODE 0; re-pinned at 7a12203, #309 with main b11c3cf,
+ * whose source lowpass (#388) moves every sample; such a driver read 0x4ead0915 there. To re-pin after main moves the default render:
  * build stp_score with STP_BASE defined on the base tree, in a driver that supplies #154's fm_start_table) */
 TT_TEST(an_all_zero_table_renders_as_before)
 {
