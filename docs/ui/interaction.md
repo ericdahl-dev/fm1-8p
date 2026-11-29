@@ -395,7 +395,8 @@ view. The flow is the same for both; only the slots differ.
      while naming it. Their LEDs follow their usual rules.
    - Every other button does nothing in SAVE, and its LED is off.
 3. **SAVE tap again** writes the patch. If the destination holds another
-   patch, the first tap shows `REPLACE 23 <NAME>?`, `SAVE AGAIN TO REPLACE`,
+   patch, the first tap shows `REPLACE 23 <NAME>?` (`REPLACE 23?` when it has
+   no name), `SAVE AGAIN TO REPLACE`,
    `HOME CANCELS` and `PRESETS: OTHER SLOT`, and the second tap writes.
    - **The screen:** `TO 23` with what is there now (or `EMPTY`) at the right,
      and `+ EDITS` after the number when the edit buffer is edited, so a
@@ -432,7 +433,8 @@ view. The flow is the same for both; only the slots differ.
    - A failed write shows `SAVE FAILED` and keeps the edit buffer dirty.
 
 7. **Delete (#303):** SEL held 1.5 s (on its release, as SEQ view's clear) on
-   a destination that holds a patch (or pattern) asks `DELETE 23 <NAME>?`,
+   a destination that holds a patch (or pattern) asks `DELETE 23 <NAME>?`
+   (`DELETE 23?` when it has no name, #418),
    `SEL AGAIN TO DELETE` and `HOME CANCELS` (30 characters at most: SEQ's SAVE
    screen already says it is a pattern). On an
    `EMPTY` slot, and on a short tap, SEL does nothing. P slots can't be
