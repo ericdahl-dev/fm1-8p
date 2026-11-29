@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The skyline with a laser line (Eric, 2026-11-27): Night Panel's art on PLAY and on the boot screen
-(Membrane keeps its sunset: Eric, 2026-11-29). A night city of towers with lit windows against the theme's dusk bands, one
-neon laser line across the sky behind the towers, with a four-point flare in a gap between them, and a neon
-street line. Every shape is a fill (no sun, no perspective grid: those read as other hub firmwares).
+(Membrane keeps its sunset: Eric, 2026-11-29). A night city of towers with lit windows against the theme's
+dusk bands, one neon laser line across the sky behind the towers, with a four-point flare in a gap between
+them, and a neon street line. Every shape is a fill (no sun, no perspective grid: those read as other hub firmwares).
 
     python3 docs/ui/mockups/skyline/skyline.py [--font PATH/TO/felucca_font.h]
 

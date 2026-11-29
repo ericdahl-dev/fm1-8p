@@ -69,6 +69,7 @@ TT_TEST(skyline_play_slot_is_the_mockups_pixels_in_both_themes)
     TT_CHECK_EQ(sky_draw_hash(SKYLINE_PLAY, UI_NIGHT_PANEL.sky, UI_NIGHT_PANEL.bg, SLOT, 1, SKY_PLAY_TOP,
                               SKY_PLAY_ROWS), SKY_PLAY_NIGHT_PANEL_HASH);
     TT_CHECK_EQ(SKY_PLAY_NIGHT_PANEL_HASH, 0x894025D3u);  /* Night Panel's skyline as #416 drew it */
+    TT_CHECK_EQ(SKY_PLAY_MEMBRANE_HASH, 0xBD3DD4E9u);     /* Membrane's sunset bands as before #416 */
 }
 
 TT_TEST(skyline_boot_art_is_the_mockups_pixels_in_both_themes)
@@ -79,6 +80,7 @@ TT_TEST(skyline_boot_art_is_the_mockups_pixels_in_both_themes)
     TT_CHECK_EQ(sky_draw_hash(SKYLINE_BOOT, UI_NIGHT_PANEL.sky, UI_NIGHT_PANEL.bg, BOOT, 2, SKY_BOOT_TOP,
                               SKY_BOOT_ROWS), SKY_BOOT_NIGHT_PANEL_HASH);
     TT_CHECK_EQ(SKY_BOOT_NIGHT_PANEL_HASH, 0x93D2CE05u);  /* Night Panel's skyline as #416 drew it */
+    TT_CHECK_EQ(SKY_BOOT_MEMBRANE_HASH, 0x98B3B065u);     /* Membrane's sunset bands as before #416 */
 }
 
 /* A strip costs its own fills only: those that reach none of its rows aren't drawn (each is a cv_rect call

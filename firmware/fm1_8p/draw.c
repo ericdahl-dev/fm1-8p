@@ -988,11 +988,12 @@ static void seq_part(uint32_t b, uint32_t part)
 }
 
 /* ---------------------------------------------------------------- the boot screen (#50, Eric's A: Horizon)
- * skyline.py's boot screen: the theme's art over rows 0..139 (Membrane's sunset bands over 0..126; Night
- * Panel's skyline with a laser line over 20..131, PLAY's strip proportions doubled: Eric, 2026-11-28), then
- * FM1-8P in D24, the device line, the flash banks' load bar and the version, at the rows that art's layout
- * gives (skyline_boot_text). Four strips of the FULL band (a canvas is at most 240 x 96); the bar is its
- * FOOT band, redrawn as the banks are read. Drawn once: no part is per frame. */
+ * render.py's boot screen (scr_boot_a, baked by skyline.py): the theme's art over rows 0..139 (Membrane's
+ * sunset bands over 0..126; Night Panel's skyline with a laser line over 20..131, PLAY's strip proportions
+ * doubled: Eric, 2026-11-28), then FM1-8P in D24, the device line, the flash banks' load bar and the
+ * version, at the rows that art's layout gives (skyline_boot_text). Four strips of the FULL band (a canvas
+ * is at most 240 x 96); the bar is its FOOT band, redrawn as the banks are read. Drawn once: no part is
+ * per frame. */
 static void boot_part(uint32_t b, uint32_t part)
 {
     static const int32_t TOP[4] = {0, 80, 140, 204}, HT[4] = {80, 60, 64, 36};
