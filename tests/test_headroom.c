@@ -89,10 +89,12 @@ static int hr_check_all(const hr_pin *p, size_t n)
  */
 TT_TEST(headroom_soundtrack_velocity_127_chords_pinned)
 {
+    /* Measured with the source lowpass (#299), which takes a little off the chords' top band and so off their
+     * peaks and the knee; main 8f9b933, before it, in brackets. The bands are main's; every figure is inside. */
     static const hr_pin c[] = {
-        { "C3 E3 G3 C4", { 48, 52, 55, 60 }, 4, 34, 127, 0, 0, -2.05, -0.95, 0.18, 0.21 },  /* peak -1.51 dBFS, knee 0.195 % (#319's wet path) */
-        { "C2 C3 G5 G6", { 36, 48, 79, 91 }, 4, 34, 127, 0, 0, -1.5, -0.4, 0.37, 0.43 },    /* peak -0.96 dBFS, knee 0.398 % */
-        { "C1 C2 C7 C8", { 24, 36, 96, 108 }, 4, 34, 127, 0, 0, -1.45, -0.35, 0.92, 1.02 }, /* peak -0.89 dBFS, knee 0.969 % */
+        { "C3 E3 G3 C4", { 48, 52, 55, 60 }, 4, 34, 127, 0, 0, -2.05, -0.95, 0.18, 0.21 },  /* peak -1.51 dBFS, knee 0.195 % (main: -1.51, 0.195; #319's wet path) */
+        { "C2 C3 G5 G6", { 36, 48, 79, 91 }, 4, 34, 127, 0, 0, -1.5, -0.4, 0.37, 0.43 },    /* peak -0.96 dBFS, knee 0.397 % (main: -0.96, 0.398) */
+        { "C1 C2 C7 C8", { 24, 36, 96, 108 }, 4, 34, 127, 0, 0, -1.45, -0.35, 0.92, 1.02 }, /* peak -0.90 dBFS, knee 0.951 % (main: -0.89, 0.969) */
     };
     TT_CHECK(hr_check_all(c, sizeof c / sizeof c[0]));
 }
@@ -102,9 +104,9 @@ TT_TEST(headroom_soundtrack_velocity_127_chords_pinned)
 TT_TEST(headroom_soundtrack_velocity_100_pinned)
 {
     static const hr_pin c[] = {
-        { "C4", { 60 }, 1, 10, 100, 0, 0, -12.05, -10.95, -1, -1 },                  /* peak -11.50 dBFS (#319's wet path) */
-        { "C4 E4 G4", { 60, 64, 67 }, 3, 10, 100, 0, 0, -6.15, -5.05, -1, -1 },      /* peak -5.61 dBFS */
-        { "C3 E3 G3 C4", { 48, 52, 55, 60 }, 4, 10, 100, 0, 0, -3.35, -2.25, -1, -1 }, /* peak -2.81 dBFS */
+        { "C4", { 60 }, 1, 10, 100, 0, 0, -12.05, -10.95, -1, -1 },                  /* peak -11.50 dBFS (main: -11.50; #319's wet path) */
+        { "C4 E4 G4", { 60, 64, 67 }, 3, 10, 100, 0, 0, -6.15, -5.05, -1, -1 },      /* peak -5.61 dBFS (main: -5.61) */
+        { "C3 E3 G3 C4", { 48, 52, 55, 60 }, 4, 10, 100, 0, 0, -3.35, -2.25, -1, -1 }, /* peak -2.81 dBFS (main: -2.81) */
     };
     TT_CHECK(hr_check_all(c, sizeof c / sizeof c[0]));
 }
