@@ -97,6 +97,21 @@ TT_TEST(save_algorithm_finds_empty_slots)
     TT_CHECK_EQ(ui_u.save_dest, 63u);           /* all used: stays */
 }
 
+/* Onto a patch with no name, the question has no gap before its "?": REPLACE 12? (#418) */
+TT_TEST(save_asks_replace_of_an_unnamed_patch_without_a_gap)
+{
+    static store_patch other;
+    save_setup();
+    store_from_factory(9, &other);
+    memset(other.name, 0, sizeof other.name);
+    TT_CHECK_EQ(store_slot_write(&store_lib_a, &store_fake_io, 1, &other), 0);
+    save_tap(UI_BTN_SAVE, 1000);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, 1, 1100);
+    save_tap(UI_BTN_SAVE, 1200);
+    TT_CHECK_EQ(ui_u.save_step, UI_SAVE_CONFIRM);
+    TT_CHECK(strcmp(ui_u.save_msg, "REPLACE 12?") == 0);
+}
+
 /* Onto a slot holding another patch, the first SAVE tap asks (REPLACE 12 OTHER?, then SAVE AGAIN on
  * the screen) and writes nothing; the second writes. Onto the slot the patch came from, one tap writes. */
 TT_TEST(save_asks_before_replacing_another_patch)
@@ -1120,6 +1135,7 @@ static void run_ui_save_tests(void)
     TT_RUN(save_deleted_slot_is_empty_everywhere);
     TT_RUN(save_asks_delete_of_an_unnamed_pattern_without_a_gap);
     TT_RUN(save_asks_replace_of_an_unnamed_pattern_without_a_gap);
+    TT_RUN(save_asks_replace_of_an_unnamed_patch_without_a_gap);
     TT_RUN(save_in_seq_view_deletes_the_playing_pattern);
     TT_RUN(save_delete_question_fits_the_screen);
     TT_RUN(save_sel_held_from_before_save_does_not_ask);
