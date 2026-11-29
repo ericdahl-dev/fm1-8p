@@ -107,6 +107,7 @@ for m in plain sync xmod ring ui seq fade; do
     case $m in
         ui) [ -d "$TREE/firmware/fm1_8p_cpu_ui" ] || { printf '%-10s n/a (no firmware/fm1_8p_cpu_ui in this tree)\n' ui; continue; } ;;
         seq) [ -d "$TREE/firmware/fm1_8p_cpu_seq" ] || { printf '%-10s n/a (no firmware/fm1_8p_cpu_seq in this tree)\n' seq; continue; } ;;
+        fade) grep -q '^    t->fade = 0;$' "$TREE/firmware/cpu_test.c" || { printf '%-10s n/a (no fade patch switch in this tree)\n' fade; continue; } ;;
     esac
     rows="$rows $m"
     [ "${GATE_CPU_HINOTE:-1}" = 0 ] || rows="$rows $m-hn"
