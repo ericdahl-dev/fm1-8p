@@ -109,9 +109,12 @@ _C1_BAND = ("low",)   # the sections that play C1, so count its band (s14): else
                       # (PSYCHMELLO's), not the note; those keep the grid from 39.4 Hz
 
 
+_NO_C1 = _BANDS[1:]   # the grid from 39.4 Hz: every other section's, and any caller's that names none
+
+
 def section_bands(section):
     """The band centers section SECTION is scored over."""
-    return _BANDS if section in _C1_BAND else _BANDS[1:]
+    return _BANDS if section in _C1_BAND else _NO_C1
 
 
 def power_spectrum(x):
@@ -138,7 +141,7 @@ def _floored(levels):
     return np.maximum(levels, levels.max() - FLOOR_DB)
 
 
-def spectral_distance(ours, pg, bands=_BANDS):
+def spectral_distance(ours, pg, bands=_NO_C1):
     """RMS of the band level differences over BANDS after taking their median out (level-matched), dB;
     each side's bands floored FLOOR_DB under its loudest."""
     d = _floored(band_levels(ours, bands)) - _floored(band_levels(pg, bands))

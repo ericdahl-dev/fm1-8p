@@ -61,6 +61,14 @@ class MetricTest(unittest.TestCase):
         self.assertLess(score(hi)["high"], 0.05)
         self.assertGreater(score(lo)["low"], 1.0)
 
+    # ... and a caller that names no bands gets the grid every section but the low one has, so a new
+    # figure can't take C1's band in by leaving it out (FW review of #405, Low)
+    def test_spectral_distance_without_bands_leaves_c1s_band_out(self):
+        np = self.np
+        t = np.arange(2 * SR) / SR
+        pg = 0.2 * np.sin(2 * np.pi * 1046.5 * t)
+        self.assertLess(self.sc.spectral_distance(pg + 0.05 * np.sin(2 * np.pi * 30.0 * t), pg), 0.05)
+
     # Envelope timing, sample-accurate (pg8x-measurement traps): the Hilbert magnitude, smoothed over two
     # periods of the note, so neither the waveform's ripple nor PG-8X's onset burst moves the reading.
     def saw_note(self, f0, burst_db, decay_s, off_s, release_s, total_s=2.5):
