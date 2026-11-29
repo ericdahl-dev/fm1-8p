@@ -202,7 +202,7 @@ check_module_symbols() {
 
 # FM_HOT_ENTRIES: the render's entry points engine/placement.h's FM_HOT puts in the module RAM text (#304);
 # flash code reaches them through FM_FAR. A new FM_HOT entry point goes here.
-FM_HOT_ENTRIES="fm_osc_pair_render fm_osc_pair_next fm_filter_process fm_chorus_process_block fm_out_block"
+FM_HOT_ENTRIES="fm_osc_pair_render fm_osc_pair_next fm_filter_process fm_chorus_process_block fm_out_block fm_out_mix_block"
 
 # check_ram_text DIR: #304. The engine's per-sample render loops run from fm1-dock's module RAM text, where
 # no flash-cache layout can slow them. It reads the linked image (DIR/module_02200000.elf), not the cflags:

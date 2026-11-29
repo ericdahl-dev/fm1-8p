@@ -89,7 +89,7 @@ expect_ok "check_inputs says when the toolchain has no nm" grep -q "no nm in $T/
 mkdir -p "$T/nm/mod"
 printf '#!/bin/sh\nfor f; do case "$f" in -*) ;; *) cat "$f.nm" ;; esac; done\n' >"$T/nm/nm"; chmod +x "$T/nm/nm"
 : >"$T/nm/mod/module_02200000.elf"; : >"$T/nm/mod/a.o"
-printf '02200000 T render\n02200100 t helper\n02200200 T __udivdi3\n02200300 T hb_module\n02200400 t _hb_text_end\n01c04000 T _hb_rt_start\n01c06000 T _hb_rt_end\n01c04010 T fm_osc_pair_render\n01c04010 T fm_osc_pair_next\n01c04010 T fm_filter_process\n01c04010 T fm_chorus_process_block\n01c04010 T fm_out_block\n' >"$T/nm/mod/module_02200000.elf.nm"
+printf '02200000 T render\n02200100 t helper\n02200200 T __udivdi3\n02200300 T hb_module\n02200400 t _hb_text_end\n01c04000 T _hb_rt_start\n01c06000 T _hb_rt_end\n01c04010 T fm_osc_pair_render\n01c04010 T fm_osc_pair_next\n01c04010 T fm_filter_process\n01c04010 T fm_chorus_process_block\n01c04010 T fm_out_block\n01c04010 T fm_out_mix_block\n' >"$T/nm/mod/module_02200000.elf.nm"
 printf '00000000 T render\n00000010 t helper\n         U __udivdi3\n' >"$T/nm/mod/a.o.nm"
 mkdir -p "$T/nm/tc/pi32v2/lib"                 # the toolchain's libraries, as nm lists them
 for l in compiler_rt m c; do : >"$T/nm/tc/pi32v2/lib/lib$l.a"; done
@@ -132,7 +132,7 @@ mkdir -p "$T/rt/mod" && : >"$T/rt/mod/module_02200000.elf"
 rt_syms() {
     printf '01c04000 T _hb_rt_start\n%s T _hb_rt_end\n02200000 T render\n' "$1" >"$T/rt/mod/module_02200000.elf.nm"
     [ "${2:-}" = none ] && return 0
-    for f in fm_osc_pair_render fm_osc_pair_next fm_filter_process fm_chorus_process_block fm_out_block; do
+    for f in fm_osc_pair_render fm_osc_pair_next fm_filter_process fm_chorus_process_block fm_out_block fm_out_mix_block; do
         [ "$f" = "${2:-}" ] && printf '02201000 T %s\n' "$f" || printf '01c04010 T %s\n' "$f"
     done >>"$T/rt/mod/module_02200000.elf.nm"
 }

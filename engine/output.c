@@ -25,7 +25,7 @@ int32_t fm_out_source_lp_weight(uint32_t sample_rate)
     return FM_OUT_SOURCE_LP_A_48K - (int32_t)(((int64_t)(hz - 48000) * 8146) >> 16);
 }
 
-void fm_out_mix_block(int32_t *mix, uint32_t n, int32_t gain, int32_t a, int32_t *last)
+FM_HOT void fm_out_mix_block(int32_t *mix, uint32_t n, int32_t gain, int32_t a, int32_t *last)
 {
     int32_t prev = *last;
     uint32_t i;

@@ -49,7 +49,7 @@ int32_t fm_out_source_lp_weight(uint32_t sample_rate);
  * fm_out_mix_block keeps to it for any sum.
  */
 #define FM_OUT_SOURCE_LP_MAX (1 << 30)
-static inline int32_t fm_out_source_lp(int32_t x, int32_t a, int32_t *last)
+static FM_BOTH int32_t fm_out_source_lp(int32_t x, int32_t a, int32_t *last)
 {
     int32_t d = x - *last;
     int32_t y = *last + (int32_t)(((int64_t)d * a) >> 15);
