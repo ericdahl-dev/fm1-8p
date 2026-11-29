@@ -437,8 +437,10 @@ static void play_part(uint32_t b, uint32_t part)
         (void)dfont_draw(&DFONT_D20, M + 72, 22, P->name, C_TEXT, H->cv_rect);   /* the name in D20 (visual.md); a user slot's own */
         blit(0, 28, 240, 50);
     } else if (b == UI_D_SLOT) {                /* rows 78..137: the art, drawn on a full redraw only */
-        H->cv_begin(240, 60, C_BG);             /* the skyline with a laser line (skyline.py's PLAY) */
+        H->cv_begin(240, 60, C_BG);             /* the theme's art (skyline.py's PLAY) */
         skyline_draw(SKYLINE_PLAY, T->sky, 78, 60, H->cv_rect);
+        if (skyline_art(T->sky) == SKYLINE_ART_SUNSET)  /* Membrane's badge: its name on the bands */
+            text_c(M, 240 - 2 * M, 9, 0, "FM1-8P  POLY SYNTH", T->ink);
         blit(0, 78, 240, 60);
     } else {
         for (k = 0; k < 4u; k++)                /* rows 138..221: the performance knobs */
@@ -986,13 +988,15 @@ static void seq_part(uint32_t b, uint32_t part)
 }
 
 /* ---------------------------------------------------------------- the boot screen (#50, Eric's A: Horizon)
- * skyline.py's boot screen: the skyline with a laser line over rows 20..131 (PLAY's strip proportions,
- * doubled: Eric, 2026-11-28), FM1-8P in D24, the device line, the flash banks' load bar and the version.
- * Four strips of the FULL band (a canvas is at most 240 x 96); the bar is its FOOT band, redrawn as the
- * banks are read. Drawn once: no part is per frame. */
+ * skyline.py's boot screen: the theme's art over rows 0..139 (Membrane's sunset bands over 0..126; Night
+ * Panel's skyline with a laser line over 20..131, PLAY's strip proportions doubled: Eric, 2026-11-28), then
+ * FM1-8P in D24, the device line, the flash banks' load bar and the version, at the rows that art's layout
+ * gives (skyline_boot_text). Four strips of the FULL band (a canvas is at most 240 x 96); the bar is its
+ * FOOT band, redrawn as the banks are read. Drawn once: no part is per frame. */
 static void boot_part(uint32_t b, uint32_t part)
 {
     static const int32_t TOP[4] = {0, 80, 140, 204}, HT[4] = {80, 60, 64, 36};
+    const uint8_t *row = skyline_boot_text(T->sky);
     char line[UI_VALUE_LEN * 3u], ver[UI_VALUE_LEN];
     int32_t oy;
     if (b == UI_D_FOOT)
@@ -1003,16 +1007,16 @@ static void boot_part(uint32_t b, uint32_t part)
     H->cv_begin(240, HT[part], C_BG);
     if (part < 2u) {
         skyline_draw(SKYLINE_BOOT, T->sky, oy, HT[part], H->cv_rect);
-    } else if (part == 2u) {
+    } else if (part == 2u) {                    /* (rows 140..203: FM1-8P and the line, either layout) */
         ui_boot_text(line, ver);
-        d24((240 - d24_w("FM1-8P")) / 2, 150 - oy, "FM1-8P", C_TEXT);
-        text_c(0, 240, 180 - oy, 0, line, C_DIM);
-    } else {
+        d24((240 - d24_w("FM1-8P")) / 2, row[0] - oy, "FM1-8P", C_TEXT);
+        text_c(0, 240, row[1] - oy, 0, line, C_DIM);
+    } else {                                    /* (rows 204..239: the bar and the version) */
         const int32_t w = 240 - 2 * M - 40;
         ui_boot_text(line, ver);
-        H->cv_rect(M + 20, 208 - oy, w, 2, C_LINE);
-        H->cv_rect(M + 20, 208 - oy, w * (int32_t)play_store_progress(P) / (int32_t)PLAY_STORE_BANKS, 2, C_PLAY);
-        text_c(0, 240, 220 - oy, 0, ver, C_DIM);
+        H->cv_rect(M + 20, row[2] - oy, w, 2, C_LINE);
+        H->cv_rect(M + 20, row[2] - oy, w * (int32_t)play_store_progress(P) / (int32_t)PLAY_STORE_BANKS, 2, C_PLAY);
+        text_c(0, 240, row[3] - oy, 0, ver, C_DIM);
     }
     blit(0, oy, 240, HT[part]);
 }

@@ -1,15 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The skyline with a laser line (Eric, 2026-11-27): the art that replaces the sunset on PLAY and on the
-boot screen, in both themes. A night city of towers with lit windows against the theme's dusk bands, one
+"""The skyline with a laser line (Eric, 2026-11-27): Night Panel's art on PLAY and on the boot screen
+(Membrane keeps its sunset: Eric, 2026-11-29). A night city of towers with lit windows against the theme's dusk bands, one
 neon laser line across the sky behind the towers, with a four-point flare in a gap between them, and a neon
 street line. Every shape is a fill (no sun, no perspective grid: those read as other hub firmwares).
 
     python3 docs/ui/mockups/skyline/skyline.py [--font PATH/TO/felucca_font.h]
 
-writes skyline-both-3x.png here: Membrane PLAY, Membrane boot, Night Panel PLAY, Night Panel boot. Uses
+writes skyline-both-3x.png here: the skyline on PLAY and the boot screen in both themes' colors (Membrane
+PLAY, Membrane boot, Night Panel PLAY, Night Panel boot), the design sheet; Membrane itself draws the sunset. Uses
 render.py's Screen, fonts and themes (Pillow and fm1-dock's host font, as render.py needs). The tower layout
 is seeded (seed 8), so the firmware can bake the same towers as a table: --table OUT writes
-skyline_art.h, the fills the firmware draws (no Pillow). The art itself is render.py's (scr_play, scr_boot_a)."""
+skyline_art.h, each theme's art as the fills the firmware draws (no Pillow). The art itself is render.py's
+(play_art, boot_art; scr_play and scr_boot_a draw them)."""
 import argparse, importlib.util, math, os, random, sys
 try:
     from PIL import Image
@@ -23,32 +25,33 @@ R.PATCH = ("17", "SOUNDTRACK", False)
 R.PATTERN = ("11", "PATTERN 11", False)
 
 
-art_skyline_laser_sky, boot_art = R.art_skyline_laser_sky, R.boot_art   # render.py draws the art
+play_art, boot_art = R.play_art, R.boot_art   # render.py draws the art, the theme's own
 
 
 def play_with(fonts, t):
-    return R.scr_play(fonts, t)
+    return R.scr_play(fonts, dict(t, art="skyline"))   # the design sheet: the skyline in t's colors
 
 
 def boot_with(fonts, t):
-    return R.scr_boot_a(fonts, t)
+    return R.scr_boot_a(fonts, dict(t, art="skyline"))
 
 
 # ---------------------------------------------------------------- the firmware's table (no Pillow)
-# The art as the firmware bakes it: each screen's fills, in order, as {x, y, w, h, color index}, and each
-# theme's palette (RGB565). Both themes make the same shapes (the seed draws them; only colors differ), so
-# one table serves both, a fill's index naming its (Membrane, Night Panel) colors. With each screen and
-# theme, the FNV-1a hash of the art's rows (PLAY 78..137, boot 0..139) as drawn here on the theme's bg.
-GEO = {"PLAY": (M, R.SLOT[0], W - 2 * M, R.SLOT[1], R.SLOT[0], 60), "BOOT": (0, 20, W, 112, 0, 140)}
+# The art as the firmware bakes it: each screen's fills in each theme's art (Membrane's sunset, Night Panel's
+# skyline), in order, as {x, y, w, h, color index}, and each theme's palette (RGB565). With each screen and
+# theme, the FNV-1a hash of the art's rows (PLAY 78..137, boot 0..139) as drawn here on the theme's bg; and
+# the theme's art and the boot screen's text rows under it, which draw.c reads.
+GEO = {"PLAY": (M, R.SLOT[0], W - 2 * M, R.SLOT[1], R.SLOT[0], 60), "BOOT": (0, 0, W, 140, 0, 140)}
+ARTS = ("sunset", "skyline")                     # skyline.h's SKYLINE_ART_SUNSET, SKYLINE_ART_SKYLINE
 
 
 def draw_art(key, f, t):
-    """screen key's art into f: PLAY's slot, or the boot screen's doubled strip"""
+    """screen key's art in t's art into f: PLAY's slot, or the boot screen's top"""
     if key == "BOOT":
         boot_art(f, t)
     else:
         x, y, w, h = GEO[key][:4]
-        art_skyline_laser_sky(f, t, x, y, w, h)
+        play_art(f, t, x, y, w, h)
 
 
 class Fills:
@@ -61,26 +64,25 @@ class Fills:
 
 
 def table():
+    """each screen's fills per theme, and each theme's palette (its colors in first-use order)"""
     themes = list(R.THEMES)
-    ops = {}
-    for key in GEO:
-        per = []
-        for name in themes:
+    ops = {key: [] for key in GEO}
+    pal = []
+    for name in themes:
+        colors = []
+        for key in GEO:
             f = Fills()
             draw_art(key, f, R.THEMES[name])
-            per.append(f.ops)
-        if any([o[:4] for o in p] != [o[:4] for o in per[0]] for p in per):
-            raise SystemExit("skyline.py: the themes draw different shapes; one table can't hold both")
-        ops[key] = per
-    pairs = []
-    for per in ops.values():
-        for col in zip(*per):
-            pair = tuple(o[4] for o in col)
-            if pair not in pairs:
-                pairs.append(pair)
-    if len(pairs) > 255:
-        raise SystemExit("skyline.py: %d colors, more than a byte holds" % len(pairs))
-    return themes, ops, pairs
+            for o in f.ops:
+                if o[4] not in colors:
+                    colors.append(o[4])
+                if not all(0 <= v <= 255 for v in o[:4]):
+                    raise SystemExit("skyline.py: a fill %r doesn't fit a byte" % (o[:4],))
+            ops[key].append(f.ops)
+        if len(colors) > 255:
+            raise SystemExit("skyline.py: %d colors in %s, more than a byte holds" % (len(colors), name))
+        pal.append(colors)
+    return themes, ops, pal
 
 
 def art_hash(ops, bg, top, rows):
@@ -99,45 +101,61 @@ def art_hash(ops, bg, top, rows):
 
 
 def write_table(path):
-    themes, ops, pairs = table()
+    themes, ops, pal = table()
     ident = [n.upper().replace("-", "_") for n in themes]
+    ncol = max(len(p) for p in pal)
     o = ["/* SPDX-License-Identifier: GPL-3.0-or-later */",
          "/* Generated by docs/ui/mockups/skyline/skyline.py --table; do not edit (tests/test_skyline_art.sh). */",
-         "/* The skyline with a laser line (Eric, 2026-11-27): each screen's fills {x, y, w, h, color}, in order,",
-         " * and each theme's palette. firmware/skyline.c draws them. */",
+         "/* PLAY's and the boot screen's art in each theme's own (Membrane's sunset, Night Panel's skyline with a",
+         " * laser line): each screen's fills {x, y, w, h, color} per theme, in order, and each theme's palette.",
+         " * firmware/skyline.c draws them. */",
          "#ifndef SKYLINE_ART_H", "#define SKYLINE_ART_H", "", "#include <stdint.h>", "",
-         "#define SKY_THEMES %d" % len(themes), "#define SKY_COLORS %d" % len(pairs)]
+         "#define SKY_THEMES %d" % len(themes), "#define SKY_COLORS %d" % ncol]
     for k, name in enumerate(themes):
         o.append("#define SKY_THEME_%s %d" % (ident[k], k))
+    for k, name in enumerate(themes):
+        a = R.THEMES[name]["art"]
+        o.append("#define SKY_ART_%s %d   /* %s */" % (ident[k], ARTS.index(a), a))
     o.append("static const uint16_t SKY_PAL[SKY_THEMES][SKY_COLORS] = {")
-    for k in range(len(themes)):
-        vals = ["0x%04Xu" % p[k] for p in pairs]
-        o.append("    {" + ", ".join(vals) + "},")
+    for p in pal:
+        vals = ["0x%04Xu" % c for c in p + [0] * (ncol - len(p))]
+        line = "    {"
+        for v in vals:
+            if len(line) + len(v) + 2 > 116:
+                o.append(line.rstrip())
+                line = "     "
+            line += v + ", "
+        o.append(line.rstrip(", ") + "},")
+    o.append("};")
+    o.append("/* the boot screen's rows under the art, per theme: FM1-8P (D24), the device line, the load bar, V1 */")
+    o.append("static const uint8_t SKY_BOOT_TEXT[SKY_THEMES][4] = {")
+    for name in themes:
+        o.append("    {%d, %d, %d, %d}," % R.BOOT_ROWS[R.THEMES[name]["art"]])
     o.append("};")
     for key, (x, y, w, h, top, rows) in GEO.items():
-        per = ops[key]
-        o.append("#define SKY_%s_N %d" % (key, len(per[0])))
         o.append("#define SKY_%s_TOP %d   /* the art's rows hashed: TOP .. TOP + ROWS - 1 */" % (key, top))
         o.append("#define SKY_%s_ROWS %d" % (key, rows))
-        o.append("static const uint8_t SKY_%s[SKY_%s_N][5] = {" % (key, key))
-        line = "   "
-        for col in zip(*per):
-            xx, yy, ww, hh = col[0][:4]
-            item = " {%d, %d, %d, %d, %d}," % (xx, yy, ww, hh, pairs.index(tuple(c[4] for c in col)))
-            if len(line) + len(item) > 116:
-                o.append(line)
-                line = "   "
-            line += item
-        o.append(line)
-        o.append("};")
         for k, name in enumerate(themes):
-            o.append("#define SKY_%s_HASH_%s 0x%08Xu" % (key, ident[k], art_hash(per[k], R.rgb565(R.THEMES[name]["bg"]), top, rows)))
+            f = ops[key][k]
+            tag = "%s_%s" % (key, ident[k])
+            o.append("#define SKY_%s_N %d" % (tag, len(f)))
+            o.append("static const uint8_t SKY_%s[SKY_%s_N][5] = {" % (tag, tag))
+            line = "   "
+            for xx, yy, ww, hh, c in f:
+                item = " {%d, %d, %d, %d, %d}," % (xx, yy, ww, hh, pal[k].index(c))
+                if len(line) + len(item) > 116:
+                    o.append(line)
+                    line = "   "
+                line += item
+            o.append(line)
+            o.append("};")
+            o.append("#define SKY_%s_HASH 0x%08Xu" % (tag, art_hash(f, R.rgb565(R.THEMES[name]["bg"]), top, rows)))
     for k, name in enumerate(themes):
         o.append("#define SKY_BG_%s 0x%04Xu   /* the bg the hashes are drawn on (ui_map.c's must match) */" % (ident[k], R.rgb565(R.THEMES[name]["bg"])))
     o += ["", "#endif", ""]
     with open(path, "w") as fh:
         fh.write("\n".join(o))
-    return sum(len(p[0]) for p in ops.values()), len(pairs)
+    return sum(len(f) for per in ops.values() for f in per), sum(len(p) for p in pal)
 
 
 def main():
