@@ -700,13 +700,15 @@ int fm_filter_handover_step(fm_filter *f)
  * - Section 1: its input is held to +-16.0 before and after the level, so
  *   it is within 8.0 (Q9.23); its states, linear in it, are within 62 and
  *   its output, section 2's input u (v2 plus its zeros: z3 dv - zt ic1, z3
- *   at most 1.881 and zt at most 1.078 with the resonant top's tables,
+ *   at most 1.890 and zt at most 1.086 with the resonant top's tables, at
+ *   the knot 14170 cents, resonance 795, 44.1 kHz,
  *   #168), within 24.3: the largest sums of |h| from the held input, over
  *   rate (44.1, 46 and 48 kHz), cutoff (11000 to 14399 by 25 cents, and the
  *   open cutoff, 14400), resonance (by 10) and the handover anywhere between
  *   its ends (a resonance turned on a sounding voice leaves it behind;
- *   measured 2026-11-29); over the whole range (cutoff from 0 by 100 cents,
- *   resonance by 25) the states read within 44 and u within 21.7. Other
+ *   measured 2026-11-29, and at every cutoff knot by 1 per mille of
+ *   resonance); over the whole range (cutoff from 0 by 100 cents, resonance
+ *   by 25) the states read within 55 and u within 23.3. Other
  *   rates keep the coefficients they had before #151, whose bound this was
  *   (95; 189 at +-32.0, the firmware review's), inside Q9.23's 256.
  * - Section 2: its states are held to +-32.0 (SEC2_MAX), so v3 = u - ic2 is
