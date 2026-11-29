@@ -108,10 +108,13 @@ C = {
 
 def emit_h():
     """engine/res_top_tables.h: the knots and the tables, int16, for engine/filter.c."""
-    for tab in (T, K, C):
+    # the engine's formats (engine/filter.c rt_top): int16; t under 6.72 (the tangent table's reach, Q5.27), k
+    # under 3.0 (Q27) and c at most 0.7, so that z3 = 2 c + c^2 stays under 2.0 in Q30 and zt = t c^2 under 3.3
+    # in Q5.27. Bilinear reads and the line between the rates stay inside the knots' range, so these hold there.
+    for tab, shift, top in ((T, T_SHIFT, 6.72), (K, K_SHIFT, 3.0), (C, C_SHIFT, 0.7001)):
         for rate in (44100, 48000):
             assert len(tab[rate]) == len(CUTOFF) and all(len(r) == len(RESONANCE) for r in tab[rate])
-            assert all(0 < v < 32768 for r in tab[rate] for v in r)
+            assert all(0 < v < 32768 and v / 2 ** shift < top for r in tab[rate] for v in r), (rate, shift)
     out = ["/* The resonant top's tables (#168): t, k and section 1's double zero c at the top of the cutoff",
            " * range with resonance, by cutoff knot (rows) and resonance knot (columns), for 44.1 kHz ([0]) and",
            " * 48 kHz ([1]). A fit to PG-8X 2.0.13, made outside the repository (tools/res_top.py says how).",

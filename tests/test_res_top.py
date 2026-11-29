@@ -42,5 +42,18 @@ class ResTopTest(unittest.TestCase):
                         self.assertTrue(0 < v < 32768 and v / 2 ** shift < top, (rate, v))
 
 
+    # the generator itself refuses values past those formats, so a refit can't emit a header whose z3 or t c^2
+    # would pass the engine's int32 fields (the firmware review's L7): a c of 0.71 at one knot stops it
+    def test_the_generator_refuses_a_value_past_the_formats(self):
+        rows = [list(r) for r in res_top.C[44100]]
+        saved = res_top.C[44100]
+        rows[3][4] = int(0.71 * 2 ** res_top.C_SHIFT)
+        res_top.C[44100] = tuple(tuple(r) for r in rows)
+        try:
+            with self.assertRaises(AssertionError):
+                res_top.emit_h()
+        finally:
+            res_top.C[44100] = saved
+
 if __name__ == "__main__":
     unittest.main()

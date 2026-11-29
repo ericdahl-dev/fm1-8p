@@ -426,6 +426,10 @@ static int32_t k_of(int32_t pm)
 #define RT_C1 12100
 typedef char fm_require_rt_cutoff_span_is_the_fades[RT_C1 - RT_C0 == FADE_CENTS ? 1 : -1];
 typedef char fm_require_rt_tables_end_at_open[RT_NC >= 2 && RT_NR >= 2 ? 1 : -1];
+/* rt_top shifts each read down to its format (t Q5.27, k Q27, c Q30): the tables' scales must reach it, so no
+ * shift is negative (the firmware review's L7) */
+typedef char fm_require_rt_shifts_reach_the_formats[RT_T_SHIFT + 15 >= 27 && RT_K_SHIFT + 15 >= 27 &&
+                                                    RT_C_SHIFT + 15 >= 30 ? 1 : -1];
 #define RT_UR_Q30   65600                       /* 2^30 / FM_FILTER_UR_ONE, rounded down: a unit of f->ur */
 typedef char fm_require_rt_ur_fits_q30[(int64_t)(FM_FILTER_UR_ONE - 1) * RT_UR_Q30 < ONE_Q30 ? 1 : -1];
 #define RT_K_LAST_INV 27490                     /* 2^12 / k(935): k(resonance) / k(935) by a multiply */
@@ -458,8 +462,8 @@ static int32_t tan_of(int32_t d)
 }
 
 /* The resonant top's own coefficients at cutoff c (over RT_C0) and f's resonance and rate: t (Q5.27), k
- * (Q27), section 1's double zero c (Q30) and the level (Q30). kraw is k_of(f->res), which the caller has. Two
- * 32-bit divides, for the knots' fractions. */
+ * (Q27), section 1's double zero c (Q30) and the level (Q30). kraw is k_of(f->res), which the caller has. Three
+ * 32-bit divides: the cutoff's and the resonance's knot fractions and the rate's. */
 static void rt_top(const fm_filter *f, int32_t c, int32_t kraw, int32_t *tn, int32_t *kn, int32_t *cn, int32_t *an)
 {
     int32_t res = f->res > rt_rk[RT_NR - 1] ? rt_rk[RT_NR - 1] : f->res < rt_rk[0] ? rt_rk[0] : f->res;
@@ -673,7 +677,7 @@ void fm_filter_turn_resonance(fm_filter *f, int32_t permille)
     if ((was <= FM_FILTER_TOP_RES_LO && permille >= FM_FILTER_TOP_RES_HI) ||
         (was >= FM_FILTER_TOP_RES_HI && permille <= FM_FILTER_TOP_RES_LO))
         f->ur = (int16_t)fm_filter_ur_target(f);
-    apply(f);                                   /* else it stays where it plays: fm_filter_handover_step */
+    apply(f);                                   /* else it stays where it plays: fm_filter_handover_advance */
 }
 
 int fm_filter_handover_step(fm_filter *f)
@@ -695,15 +699,24 @@ int fm_filter_handover_step(fm_filter *f)
  *   it is within 8.0 (Q9.23); its states, linear in it, reach at most 95
  *   (worst-case gain over rate, cutoff and resonance: 189 at +-32.0, the
  *   firmware review's), inside Q9.23's 256.
- * - Section 2: its states are held to +-32.0 (SEC2_MAX). Then v3 is within
- *   43, v1 within 32 + 0.5 x 43 = 53.5 and v2 within 32 + 16 + 43 = 91, so
- *   2 v - ic, the next state before its hold, is within 214: inside
- *   Q9.23's 256. The output, v2 + 3 (v2 - ic2) - t ic1, is summed in 32
- *   bits as ic2 - t ic1 (t within 6.31, D_MAX's: 32 + 6.31 x 32 = 234,
- *   inside Q9.23's 256), halved, plus 4 dv in Q10.22 (dv = v2 - ic2 =
- *   a2 ic1 + a3 v3, with a2 within 0.5 and a3 under 1.0: within 16 + 43
- *   = 59), so within 234 + 4 x 59 = 470: inside Q10.22's 512. Then it is
- *   held to +-16.0 (U_MAX >> 2 in Q10.22).
+ * - Section 2: its states are held to +-32.0 (SEC2_MAX). Its input, section
+ *   1's output (v2 plus section 1's zeros: z3 dv - zt ic1, z3 at most 1.881
+ *   and zt at most 1.078 with the resonant top's tables, #168), is within
+ *   24 for any input within the hold: the largest sum of |h| from the input
+ *   to it over rate, cutoff and resonance, at 44.1 kHz, resonance 90, cutoff
+ *   14399, the low-resonance top's (#151; 16.5 where the resonant top's
+ *   tables play). So v3 is within 56. With each setting's own a1, a2, a3 and
+ *   t (the worst bound a setting gives, measured by a sweep at 44.1, 46 and
+ *   48 kHz, cutoff by 50 cents and resonance by 10, 2026-11-29; other rates
+ *   keep the top they had before #151),
+ *   2 v - ic, the next state before its hold, is within 184: inside Q9.23's
+ *   256. The output, v2 + 3 (v2 - ic2) - t ic1, is summed in 32 bits as
+ *   ic2 - t ic1 (t within 6.31, D_MAX's: 32 + 6.31 x 32 = 234, inside Q9.23's
+ *   256), halved, plus 4 dv in Q10.22 (dv = v2 - ic2 = a2 ic1 + a3 v3): with
+ *   each setting's own t (4.96 at most), a2 and a3, within 325: inside
+ *   Q10.22's 512. Then it is held to +-16.0 (U_MAX >> 2 in Q10.22).
+ *   (tests/test_filter_oracle.c's loud_input_matches_the_reference_at_the_
+ *   resonant_top runs +-31.9 through the top at both rates, bit for bit.)
  * - The products: a1, a2 and a3 are within 1.0, the states within 256 and
  *   the carries under 2^30, so each 64-bit sum is under 2^40.
  */

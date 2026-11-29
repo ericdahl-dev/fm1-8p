@@ -91,7 +91,8 @@ void fm_filter_set_cutoff(fm_filter *f, int32_t cutoff_cents,
  * The handover is 22 per mille wide and takes the output from a wire to a filter, and a RES knob step is 10:
  * taken at once that is a click (4.8 % of the output's peak for 90 -> 100 at an open cutoff). So a resonance
  * turned on a sounding voice (fm_filter_turn_resonance) to or from the inside of the handover leaves f->ur
- * where it plays, and fm_filter_handover_step, once a control point, moves it FM_FILTER_UR_STEP at most: all
+ * where it plays, and the voice's control point (fm_vfilter_update: fm_filter_handover_advance, then the
+ * cutoff's one setting of the coefficients) moves it FM_FILTER_UR_STEP at most: all
  * of it in 32 control points (512 samples, 11.6 ms at 44.1 kHz), about PG-8X's own 16 ms glide of a setting.
  * A move clear across it in one go (from 90 or under to 112 or over, or back) takes it along at once, with
  * every other coefficient.
@@ -109,7 +110,7 @@ static inline int32_t fm_filter_ur_target(const fm_filter *f)
          : r * (FM_FILTER_UR_ONE / (FM_FILTER_TOP_RES_HI - FM_FILTER_TOP_RES_LO));
 }
 
-/* Nonzero while the handover is on its way (fm_filter_handover_step has steps to make). */
+/* Nonzero while the handover is on its way (fm_filter_handover_advance has steps to make). */
 static inline int fm_filter_handover_moving(const fm_filter *f)
 {
     return f->ur != fm_filter_ur_target(f);
@@ -146,11 +147,14 @@ static inline int fm_filter_handover_advance(fm_filter *f)
 void fm_filter_set_resonance(fm_filter *f, int32_t permille);
 
 /* The same on a sounding voice: every coefficient at once, as fm_filter_set_resonance, but the handover
- * (f->ur) stays where it plays, for fm_filter_handover_step to move, unless the move is clear across it. */
+ * (f->ur) stays where it plays, for the voice's control points to move (fm_filter_handover_advance), unless the
+ * move is clear across it. */
 void fm_filter_turn_resonance(fm_filter *f, int32_t permille);
 
-/* Once a control point while fm_filter_handover_moving: the handover one step on, and the coefficients with
- * it. Returns 0 if it was there already, else 1, plus 2 while there is further to go. Control rate. */
+/* The handover one step on, and the coefficients with it: fm_filter_handover_advance plus a setting. Returns 0
+ * if it was there already, else 1, plus 2 while there is further to go. Control rate. The engine does not call it
+ * (the voice advances the handover and sets the coefficients once with its cutoff); the tests drive a filter by
+ * it, so the gate lists it with the functions no clip reaches. */
 int fm_filter_handover_step(fm_filter *f);
 
 /* Highpass position 0..4 (higher is clamped to 4): 0 is off (a wire),
@@ -165,9 +169,10 @@ void fm_filter_set_highpass(fm_filter *f, uint8_t step, int32_t rate_cents);
  * output of the same filter computed in 64 bits. */
 int32_t fm_filter_process(fm_filter *f, int32_t in);
 
-/* Nonzero while the filter is a wire (fully open, highpass off, and no
- * more resonance than the low top's, 90: with more the open cutoff keeps
- * PG-8X's level cut and the fade is not 0): the one place that decides it. */
+/* Nonzero while the filter is a wire (fully open, highpass off, and its fade
+ * 0: at 44.1 to 48 kHz that is no more resonance than the low top's, 90, as
+ * with more the open cutoff keeps PG-8X's level cut; at other rates the old
+ * top's wire at any resonance): the one place that decides it. */
 static inline int fm_filter_is_wire(const fm_filter *f)
 {
     return f->fade == 0 && f->hp_g == 0;

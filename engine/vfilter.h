@@ -59,7 +59,7 @@ void fm_vfilter_clear(fm_vfilter *vf);
 void fm_vfilter_set_resonance(fm_vfilter *vf, int32_t permille);
 
 /* Resonance on a sounding voice (fm_filter_turn_resonance): at once but for the resonant top's handover
- * (#168), which fm_vfilter_handover_step then moves, a step a control point. */
+ * (#168), which fm_vfilter_update then moves, a step a control point (fm_filter_handover_advance). */
 void fm_vfilter_turn_resonance(fm_vfilter *vf, int32_t permille);
 
 /* The handover where its resonance says, at once (a note starts on a voice that wasn't sounding). Returns 1 if
@@ -74,7 +74,7 @@ void fm_vfilter_set_highpass(fm_vfilter *vf, uint8_t step);
  * voice's modulation of the cutoff, engine/mod.h) and sets the filter to
  * it if it moved. The one place the cutoff is composed. It also moves the
  * resonant top's handover a step on while that is on its way (#168,
- * fm_filter_handover_step). Returns 0 if the filter's coefficients stand,
+ * fm_filter_handover_advance). Returns 0 if the filter's coefficients stand,
  * else 1 (the filter was set), plus 2 while the handover has further to
  * go: the voice then keeps its control points coming.
  */
