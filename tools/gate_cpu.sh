@@ -4,7 +4,8 @@
 # where TREE has it, "ui": plain with FM1-8P's VCF page redrawing every
 # frame (firmware/fm1_8p_cpu_ui, #47), the F budget with the UI drawing; "seq": ring with step F
 # played by a running sequencer on the device's voices (firmware/fm1_8p_cpu_seq, #36); and "fade": plain
-# with step F's patch at resonance 90, where the top of the cutoff range fades to the input (#168: F's own
+# with step F's patch at resonance 100, inside the handover, where the top of the cutoff range still fades to
+# the input and the resonant top's tables are read too (#168: F's own
 # 700 reaches the resonant top, which has no fade). Device ~= emu x
 # 1.08 (FM-1, 2026-11-12). Each mode also runs as MODE-hn, the high-note row (#269), unpadded: the CPU
 # test's chord set to notes 115, 117, 119, 121, 122..125, where the oscillators and the filter cost most.

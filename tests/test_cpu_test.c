@@ -465,7 +465,7 @@ TT_TEST(cpu_test_full_patch_plays_resonance_700)
 }
 
 /* The fade patch (cpu_test_use_fade_patch; its own CPU row, "fade" in tools/gate_cpu.sh) times the lowpass's
- * costlier general path: F's patch at resonance 90, whose envelope sweeps the cutoff into the top of its range (the fade,
+ * costlier general path: F's patch at resonance 100 (CT_FADE_RESONANCE), whose envelope sweeps the cutoff into the top of its range (the fade,
  * 0 < fade < 1.0, where every stage weighs its previous input), not only the cheaper path below it. Since
  * #168 F's own resonance (700) reaches the resonant top, which has no fade. */
 TT_TEST(cpu_test_fade_patch_sweeps_the_filter_through_its_fade)
@@ -485,8 +485,30 @@ TT_TEST(cpu_test_fade_patch_sweeps_the_filter_through_its_fade)
     TT_CHECK(faded > 0);
 }
 
+/* The fade patch also times the handover between the two tops (#168, the firmware review's M1): its resonance
+ * sits inside 90..112, so with the cutoff near the top every voice works out both, the costliest new path. Once
+ * the resonance has glided in (from block 20), each voice's handover weight is strictly between its ends. */
+TT_TEST(cpu_test_fade_patch_plays_inside_the_handover)
+{
+    uint32_t i, b, inside = 0, n = 0;
+    TT_CHECK_EQ(cpu_test_init(&ct_a), 0);
+    cpu_test_use_fade_patch(&ct_a, 1);
+    cpu_test_request_voices(&ct_a, (int32_t)CT_FULL);
+    for (b = 0; b < 200; b++) {
+        cpu_test_render(&ct_a, ct_out, CT_BLOCK);
+        if (b < 20) continue;
+        for (i = 0; i < ct_a.engine.voice_count; i++) {
+            const fm_filter *f = fm_vfilter_filter(fm_voice_filter(&ct_a.engine.voices[i]));
+            inside += f->ur > 0 && f->ur < FM_FILTER_UR_ONE;
+            n++;
+        }
+    }
+    TT_CHECK_EQ(inside, n);
+}
+
 static void run_cpu_test_tests(void)
 {
+    TT_RUN(cpu_test_fade_patch_plays_inside_the_handover);
     TT_RUN(cpu_test_full_patch_plays_resonance_700);
     TT_RUN(cpu_test_fade_patch_sweeps_the_filter_through_its_fade);
     TT_RUN(cpu_test_full_patch_filter_is_off_the_fast_path);

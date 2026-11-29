@@ -33,10 +33,11 @@
 /* F's voices: PLAY_VOICES (play.h), the device's polyphony (#13; 6 until #269; tests/test_cpu_test.c ties them) */
 #define CT_FULL_VOICES 4u
 #define CT_LAST CT_FULL                 /* the sweep's last step: counts run 1..CT_LAST */
-/* The fade row's resonance (#168): the most at which the top of the cutoff range still fades to the input
- * (the lowpass's costlier general path, one multiply more a sample). F's own 700 reaches the resonant top,
- * which has no fade; up to 90 the filter is the one it was before #168, coefficient for coefficient. */
-#define CT_FADE_RESONANCE 90
+/* The fade row's resonance (#168): inside the handover between the two tops (90..112), so with the cutoff near
+ * the top every voice works out both, the low-resonance top's fade to the input (one multiply more a sample)
+ * and the resonant top's tables: the costliest path (the firmware review's M1). F's own 700 reaches the
+ * resonant top alone. A tree from before #168 has no handover and plays its old top here, as at 90. */
+#define CT_FADE_RESONANCE 100
 
 /* One param of a patch: fm_param_id and its value. */
 typedef struct {

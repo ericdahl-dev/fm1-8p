@@ -25,7 +25,7 @@ static const cpu_test_param FULL_PATCH[] = {
      * (#253): 3030 of them on 10500's base come to 14100, as 3600 cents did before.
      * Resonance 700, as since the F rows began, so they read across history. Since #168 the top of the
      * range with resonance is PG-8X's resonant one, which has no fade to the input; the fade's path is
-     * timed by its own row, at resonance 90 (cpu_test_use_fade_patch) */
+     * timed by its own row, at resonance 100, inside the handover (cpu_test_use_fade_patch) */
     {FM_PARAM_FILTER_CUTOFF_CENTS, 10500},
     {FM_PARAM_FILTER_RESONANCE, 700},
     {FM_PARAM_FILTER_ENV_AMOUNT_CENTS, 3030},
