@@ -400,6 +400,7 @@ THEMES = {
         fill_only=("DCO-1", "VCF ENV", "SEQ"),     # the red: too dark for text, its text the lettering
         fill_track="#050506",       # the meter track under a fill-only bar: the LED window
         sun=["#FFD040", "#FFB038", "#FF8C38", "#FF6848", "#F04870", "#D03890"],
+        art="sunset",               # PLAY's and the boot screen's art: the sunset bands (Eric, 2026-11-29)
     ),
     "night-panel": dict(
         name="NIGHT PANEL",
@@ -421,6 +422,7 @@ THEMES = {
         fill_only=(),
         fill_track="#2E2E4C",
         sun=["#FFD84A", "#FFB040", "#FF8840", "#FF5C60", "#F03C90", "#C030C0"],
+        art="skyline",              # the skyline with a laser line (Eric, 2026-11-27)
     ),
 }
 
@@ -691,8 +693,10 @@ def scr_play(fonts, t):
     if edited:
         sc.text(0, y, "EDITED", accent(t, "PLAY"), align="r", w=W - M)
     sc.dtext(M + 72, y + 22, "D20", name, t["text"])
-    # the art: drawn once on entry, never per frame (the skyline with a laser line, below)
-    art_skyline_laser_sky(sc, t, M, SLOT[0], W - 2 * M, SLOT[1])
+    # the art: drawn once on entry, never per frame (the theme's, below), and the badge's name on the sunset
+    play_art(sc, t, M, SLOT[0], W - 2 * M, SLOT[1])
+    if t["art"] == "sunset":
+        sc.text(M, SLOT[0] + 9, "fm1-8p  POLY SYNTH", t["ink"], align="c", w=W - 2 * M)
     knob_columns(sc, t, PERF, focus=-1, sec_of=lambda k: PERF[k][5])
     status_footer(sc, t)
     return sc
@@ -908,7 +912,7 @@ def scr_seq(fonts, t):
 BOOT_LOAD = 0.6                           # the mockups catch the flash banks 60 % read
 
 
-# The skyline with a laser line (Eric, 2026-11-27): the art on PLAY and on the boot screen, both themes. A
+# The skyline with a laser line (Eric, 2026-11-27): Night Panel's art on PLAY and on the boot screen. A
 # night city of towers with lit windows against the theme's dusk bands, one neon laser line across the sky
 # behind the towers with a four-point flare in a gap, a neon street line. Every shape is a fill (no sun, no
 # perspective grid: those read as other hub firmwares). The towers are seeded (seed 8): skyline/skyline.py
@@ -990,9 +994,48 @@ class Doubled:
             self.sc.fill(self.ox + 2 * x0, self.oy + 2 * y0, 2 * (x1 - x0), 2 * (y1 - y0), c)
 
 
+# Membrane's sunset (Eric, 2026-11-29: "old graphics in membrane"): the art it had before the skyline (#416),
+# six bands of the theme's sun colors, the lower ones thinner, a 1 px gap under each of the lower three.
+def badge_bands(sc, t, x, y, w):
+    """PLAY's badge: the bands 11, 11, 11, 9, 7, 4 px from the slot's top"""
+    yy = y
+    for c, hgt in zip(t["sun"], (11, 11, 11, 9, 7, 4)):
+        sc.fill(x, yy, w, hgt, c)
+        yy += hgt + (0 if yy - y < 22 else 1)
+
+
+def art_sunset(sc, t, x, y, w, h):
+    """the bands at any height h (the boot screen's)"""
+    weights = (11, 11, 11, 9, 7, 4)
+    total = sum(weights) + 3
+    yy = y
+    for k, (c, wt) in enumerate(zip(t["sun"], weights)):
+        hgt = max(2, round(wt * h / total))
+        sc.fill(x, yy, w, hgt, c)
+        yy += hgt + (1 if k >= 2 else 0)
+    return yy
+
+
+def play_art(sc, t, x, y, w, h):
+    """PLAY's slot art in the theme's art: fills only (skyline/skyline.py --table bakes them)"""
+    if t["art"] == "sunset":
+        badge_bands(sc, t, x, y, w)
+    else:
+        art_skyline_laser_sky(sc, t, x, y, w, h)
+
+
 def boot_art(sc, t):
-    """the boot screen's art: the strip doubled across rows 20..131"""
-    art_skyline_laser_sky(Doubled(sc, 0, 20), t, 0, 0, Doubled.SW, Doubled.SH)
+    """the boot screen's art in the theme's art: the sunset over rows 0..131, or the skyline strip doubled
+    across rows 20..131; fills only"""
+    if t["art"] == "sunset":
+        art_sunset(sc, t, 0, 0, W, 132)
+    else:
+        art_skyline_laser_sky(Doubled(sc, 0, 20), t, 0, 0, Doubled.SW, Doubled.SH)
+
+
+# the boot screen's rows under the art, per art: FM1-8P (D24), the device line, the load bar, the version.
+# The sunset keeps its layout from before the skyline; the skyline's moved up (Eric, 2026-11-28).
+BOOT_ROWS = {"sunset": (156, 186, 214, 222), "skyline": (150, 180, 208, 220)}
 
 
 def boot_bar(sc, t, y):
@@ -1002,14 +1045,15 @@ def boot_bar(sc, t, y):
 
 
 def scr_boot_a(fonts, t):
-    """A, Horizon (#50), with the skyline (Eric, 2026-11-28): the art across rows 20..131, the name in D24
-    under it, a load bar."""
+    """A, Horizon (#50): the theme's art across the top (Membrane's sunset, or the skyline: Eric, 2026-11-28),
+    the name in D24 under it, a load bar."""
     sc = Screen(fonts, t["bg"])
     boot_art(sc, t)
-    sc.dtext(0, 150, "D24", "FM1-8P", t["text"], align="c", w=W)
-    sc.text(0, 180, "POLY SYNTH  4 VOICES", t["dim"], align="c", w=W)
-    boot_bar(sc, t, 208)
-    sc.text(0, 220, "V1", t["dim"], align="c", w=W)
+    name, line, bar, ver = BOOT_ROWS[t["art"]]
+    sc.dtext(0, name, "D24", "FM1-8P", t["text"], align="c", w=W)
+    sc.text(0, line, "POLY SYNTH  4 VOICES", t["dim"], align="c", w=W)
+    boot_bar(sc, t, bar)
+    sc.text(0, ver, "V1", t["dim"], align="c", w=W)
     return sc
 
 
