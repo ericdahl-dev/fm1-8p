@@ -67,4 +67,28 @@ git -C "$T" mv engine/a.c site/a.c; git -C "$T" commit -qm move
 report "$(scope "$base")" full "BASE: code moved into site/ is a code change (no rename detection)"
 report "$(scope 0000000000000000000000000000000000000000)" full "BASE: a base that isn't there runs everything"
 report "$(scope "")" full "BASE: an empty base runs everything"
+
+# --scorecard (#407): the scorecard's tests (numpy, about 10 minutes) run only when a change touches their
+# inputs; a push to main runs them always (the workflow)
+sc() { report "$(printf '%s' "$2" | sh "$ROOT/tools/ci_scope.sh" --scorecard)" "$1" "$3"; }
+sc skip "firmware/seq.c${nl}firmware/ui.c" "--scorecard: firmware code: skip"
+sc skip "README.md" "--scorecard: a doc: skip"
+for f in tools/scorecard.py tools/scorecard_cmd.py tools/scorecard.sh tools/gate_midi.py tools/jx8p.py \
+         tools/params.py tools/cutoff_curve.py tools/scorecard-pins.env engine/voice.c engine/filter.h \
+         host/render.c host/args.c Makefile data/jx8p-factory-1-32.syx tests/test_scorecard.py \
+         .github/workflows/ci.yml; do
+    sc scorecard "firmware/seq.c${nl}$f" "--scorecard: $f: scorecard"
+done
+sc skip "firmware/pins.env" "--scorecard: pins.env (the firmware's pins; numpy and scipy have their own file): skip"
+sc scorecard "" "--scorecard: no list: scorecard"
+scs() { (cd "$T" && sh "$ROOT/tools/ci_scope.sh" --scorecard "$1"); }
+mkdir -p "$T/firmware" "$T/tools" && echo PILLOW_VERSION=1 >"$T/firmware/pins.env"
+echo NUMPY_VERSION=1 >"$T/tools/scorecard-pins.env"
+git -C "$T" add -A && git -C "$T" commit -qm pins
+b2=$(git -C "$T" rev-parse HEAD)
+echo PILLOW_VERSION=2 >"$T/firmware/pins.env"; git -C "$T" commit -qam pillow
+report "$(scs "$b2")" skip "--scorecard BASE: pins.env's Pillow: skip"
+echo NUMPY_VERSION=2 >"$T/tools/scorecard-pins.env"; git -C "$T" commit -qam numpy
+report "$(scs "$b2")" scorecard "--scorecard BASE: the scorecard's numpy pin: scorecard"
+report "$(scs "")" scorecard "--scorecard BASE: an empty base: scorecard"
 exit $fail
