@@ -64,8 +64,33 @@ TT_TEST(vcf_lfo_swings_the_cutoff_by_its_depth_each_way)
     TT_CHECK_EQ(lo, down);
 }
 
+/* The depth turned up while a note is held (slot 54's knob, or the wheel): that note's cutoff follows
+ * from then on, as one set before the note does. */
+TT_TEST(vcf_lfo_set_mid_note_moves_the_held_notes_cutoff)
+{
+    int32_t lo = INT32_MAX, hi = INT32_MIN, up = vcl_env_cutoff(1200), down = vcl_env_cutoff(-1200);
+    uint32_t t;
+    TT_CHECK_EQ(fm_engine_init(&vcl_eng, VCL_RATE, 1), FM_OK);
+    fm_engine_set_param(&vcl_eng, FM_PARAM_FILTER_CUTOFF_CENTS, 6000);
+    fm_engine_set_param(&vcl_eng, FM_PARAM_LFO_WAVE, FM_LFO_SQUARE);
+    fm_engine_set_param(&vcl_eng, FM_PARAM_LFO_RATE_CENTIHZ, 200);
+    fm_engine_note_on(&vcl_eng, 60, 100);
+    fm_engine_render(&vcl_eng, vcl_buf, VCL_RATE / 10);
+    fm_engine_set_param(&vcl_eng, FM_PARAM_LFO_CUTOFF_CENTS, 1200);
+    for (t = 0; t < VCL_RATE; t += FM_LFO_TICK_FRAMES) {
+        int32_t c;
+        fm_engine_render(&vcl_eng, vcl_buf, FM_LFO_TICK_FRAMES);
+        c = fm_vfilter_cutoff(fm_voice_filter(&vcl_eng.voices[0]));
+        if (c < lo) lo = c;
+        if (c > hi) hi = c;
+    }
+    TT_CHECK_EQ(hi, up);
+    TT_CHECK_EQ(lo, down);
+}
+
 static void run_vcf_lfo_tests(void)
 {
     TT_RUN(vcf_lfo_at_zero_leaves_the_cutoff);
     TT_RUN(vcf_lfo_swings_the_cutoff_by_its_depth_each_way);
+    TT_RUN(vcf_lfo_set_mid_note_moves_the_held_notes_cutoff);
 }

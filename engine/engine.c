@@ -327,6 +327,7 @@ static void apply_param(fm_engine *e, uint16_t id);
 static void lfo_routes(fm_engine *e)
 {
     uint8_t i;
+    int32_t cut;
     int32_t add = e->params[FM_PARAM_WHEEL_PITCH_CENTS] * e->wheel / WHEEL_FULL;
     int32_t c1 = e->params[FM_PARAM_LFO_PITCH_CENTS];
     int32_t c2 = e->params[FM_PARAM_LFO_PITCH_OSC2_CENTS];
@@ -340,9 +341,11 @@ static void lfo_routes(fm_engine *e)
                      (c2 + add) * 65536 / 1200);
     fm_mod_set_route(&e->mod.routes, FM_MOD_SRC_LFO, FM_MOD_PW,
                      pw * 42949673);
-    fm_mod_set_route(&e->mod.routes, FM_MOD_SRC_LFO, FM_MOD_CUTOFF,
-                     e->params[FM_PARAM_LFO_CUTOFF_CENTS] +
-                         e->params[FM_PARAM_WHEEL_CUTOFF_CENTS] * e->wheel / WHEEL_FULL);
+    cut = e->params[FM_PARAM_LFO_CUTOFF_CENTS] +
+          e->params[FM_PARAM_WHEEL_CUTOFF_CENTS] * e->wheel / WHEEL_FULL;
+    if (cut == e->mod.routes.depth[FM_MOD_SRC_LFO][FM_MOD_CUTOFF])
+        return; /* (a wheel tick or a pitch or PW edit: the voices stay on their path) */
+    fm_mod_set_route(&e->mod.routes, FM_MOD_SRC_LFO, FM_MOD_CUTOFF, cut);
     for (i = 0; i < e->voice_count; i++)
         fm_voice_mark(&e->voices[i], FM_BUSY_CUTOFF, 1);
 }
