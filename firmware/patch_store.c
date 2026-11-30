@@ -28,66 +28,60 @@ static int is_record(const uint8_t *rec, uint32_t n)
     return n >= HEADER && rec[1] == VERSION && rec[0] <= n && rec[0] == HEADER + ENTRY * rec[14];
 }
 
-#define BANKS (STORE_USER_SLOTS / STORE_BANK_SLOTS)
-
 void store_lib_load_bank(store_lib *l, const store_io *io, uint32_t b)
 {
-    uint32_t i;
-    if (b >= BANKS)
-        return;
-    for (i = 0; i < STORE_BANK_BYTES; i++)      /* no bank, or a short one: empty slots */
-        l->img[b][i] = 0;
-    (void)io->load(io->ctx, 1u + b, l->img[b], STORE_BANK_BYTES);
+    sb_load_bank(&l->k, io, STORE_BANK0, b);
 }
 
 void store_lib_load(store_lib *l, const store_io *io)
 {
     uint32_t b;
-    for (b = 0; b < BANKS; b++)
+    for (b = 0; b < SB_BANKS; b++)
         store_lib_load_bank(l, io, b);
 }
 
 int store_slot_read(const store_lib *l, uint32_t s, store_patch *p)
 {
-    return store_decode(l->img[s / STORE_BANK_SLOTS] + STORE_SLOT_BYTES * (s % STORE_BANK_SLOTS),
-                        STORE_SLOT_BYTES, p);
+    const uint8_t *rec = sb_slot(&l->k, s);
+    return rec ? store_decode(rec, STORE_SLOT_BYTES, p) : -1;
 }
 
 int store_slot_used(const store_lib *l, uint32_t s)
 {
-    return is_record(l->img[s / STORE_BANK_SLOTS] + STORE_SLOT_BYTES * (s % STORE_BANK_SLOTS),
-                     STORE_SLOT_BYTES);
+    const uint8_t *rec = sb_slot(&l->k, s);
+    return rec && is_record(rec, STORE_SLOT_BYTES);
 }
 
-/* User slot s becomes p's record, or (p NULL) empty: zeros, as a bank never saved reads; then its
- * bank to flash */
-static int slot_set(store_lib *l, const store_io *io, uint32_t s, const store_patch *p)
+/* a patch's record, for the slot bank */
+static void patch_rec(uint8_t *rec, const void *p, const void *unused)
 {
-    uint32_t b = s / STORE_BANK_SLOTS, i;
-    uint8_t *rec = l->img[b] + STORE_SLOT_BYTES * (s % STORE_BANK_SLOTS);
-    uint8_t was[STORE_SLOT_BYTES];
-    for (i = 0; i < STORE_SLOT_BYTES; i++)
-        was[i] = rec[i];
-    if (p)
-        (void)store_encode(p, rec);
-    else
-        for (i = 0; i < STORE_SLOT_BYTES; i++)
-            rec[i] = 0;
-    if (io->save(io->ctx, 1u + b, l->img[b], STORE_BANK_BYTES) == 0)
-        return 0;
-    for (i = 0; i < STORE_SLOT_BYTES; i++)      /* not written: RAM keeps what flash has */
-        rec[i] = was[i];
-    return -1;
+    (void)unused;
+    (void)store_encode(p, rec);
 }
 
 int store_slot_write(store_lib *l, const store_io *io, uint32_t s, const store_patch *p)
 {
-    return slot_set(l, io, s, p);
+    return sb_slot_set(&l->k, io, STORE_BANK0, s, patch_rec, p, 0);
 }
 
 int store_slot_clear(store_lib *l, const store_io *io, uint32_t s)
 {
-    return slot_set(l, io, s, 0);
+    return sb_slot_set(&l->k, io, STORE_BANK0, s, 0, 0, 0);
+}
+
+void store_slot_put(store_lib *l, uint32_t s, const store_patch *p)
+{
+    sb_slot_put(&l->k, s, patch_rec, p, 0);
+}
+
+int store_bank_save(const store_lib *l, const store_io *io, uint32_t b)
+{
+    return sb_bank_save(&l->k, io, STORE_BANK0, b);
+}
+
+int store_bank_in_flash(const store_io *io, uint32_t b)
+{
+    return sb_bank_in_flash(io, STORE_BANK0, b);
 }
 
 uint16_t store_tag_param(uint32_t tag)
