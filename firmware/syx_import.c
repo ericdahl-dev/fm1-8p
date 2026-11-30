@@ -70,10 +70,8 @@ static int32_t tones(syx_import *im, play *p, int put)
                     store_patch sp;
                     uint32_t c;
                     jx8p_tone(m + 7, &t);
-                    for (c = 0; c <= STORE_NAME_LEN; c++)
-                        sp.name[c] = c < PATCH_NAME_MAX && t.name[c] ? t.name[c] : '\0';
-                    for (c = 0; c < STORE_NAME_LEN && sp.name[c]; c++)
-                        ;
+                    for (c = 0; c < STORE_NAME_LEN && t.name[c]; c++)   /* (10 at most: an APR's) */
+                        sp.name[c] = t.name[c];
                     for (; c <= STORE_NAME_LEN; c++)
                         sp.name[c] = '\0';
                     patch_values(&t, sp.v);
