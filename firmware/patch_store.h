@@ -53,5 +53,9 @@ int store_slot_write(store_lib *l, const store_io *io, uint32_t s, const store_p
 /* Empties user slot s (#303), and its bank to flash: 0, or -1 when the write failed (the slot is
  * then as it was). */
 int store_slot_clear(store_lib *l, const store_io *io, uint32_t s);
+/* p into user slot s in RAM only (an import's many slots, then each bank written once) */
+void store_slot_put(store_lib *l, uint32_t s, const store_patch *p);
+/* user bank b (0, 1) to flash as RAM has it: 0, or -1 when the write failed */
+int store_bank_save(const store_lib *l, const store_io *io, uint32_t b);
 
 #endif

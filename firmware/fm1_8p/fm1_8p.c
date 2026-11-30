@@ -15,13 +15,16 @@
  *          warns and the next one the same way within 2 s discards them (firmware/ui.c).
  * The screen is the module's (HB_F_SCREEN), drawn in a docs/ui/visual.md theme (its style table,
  * firmware/ui_map.c: Membrane until Night Panel's table is added), and
- * only what changed is redrawn (firmware/ui.c says what), never once per audio block. */
+ * only what changed is redrawn (firmware/ui.c says what), never once per audio block.
+ *   SysEx  a file of JX-8P tones from the computer (fm1-dock's tools/dock.py send FILE --arg 11..88)
+ *          goes into the user slots from that one on (firmware/syx_import.c), written when silent. */
 #include "hb_module.h"
 #include "play.h"
 #include "ui.h"
 #include "ui_seq.h"
 #include "draw.h"
 #include "settings_store.h"
+#include "syx_import.h"
 
 static const hb_host_t *H;
 static play P;                                  /* static: the engine's 5 KiB must not sit on a stack */
@@ -223,6 +226,36 @@ static void set_save(void *ctx, const void *p, uint32_t n)
 }
 static const settings_io SETTINGS = { set_load, set_save, 0 };
 
+/* A SysEx import (firmware/syx_import.c): fm1-dock's MODULE frames of a file from the computer */
+static syx_import IMP;
+static void import_tick(void)
+{
+    char s[24];
+    uint32_t t = syx_tick(&IMP, &P);
+    if (t == SYX_TICK_NONE)
+        return;
+    syx_note(&IMP, s);
+    ui_note(&U, s, H->ms());
+    H->log_u32(t == SYX_TICK_WRITTEN ? "fm1-8p: import written, tones" : "fm1-8p: import NOT written, tones",
+               IMP.count);
+}
+static int data(const uint8_t *p, uint32_t n)
+{
+    int rc = syx_data(&IMP, &P, p, n, ui_import_busy(&U));
+    if (rc) {
+        if (!IMP.quiet) {                       /* (the rest of a refused file: the first reason stays) */
+            ui_note(&U, syx_refusal(rc), H->ms());
+            H->log_u32("fm1-8p: import refused, code", (uint32_t)rc);
+        }
+    } else if (n && p[0] == HB_FILE_END) {
+        H->log_u32("fm1-8p: import into slot (0..63)", IMP.first);
+        H->log_u32("fm1-8p: import tones", IMP.count);
+        if (IMP.dropped)
+            H->log_u32("fm1-8p: import tones past 88, left out", IMP.dropped);
+    }
+    return rc;
+}
+
 /* The host calls draw() from its main loop: the LEDs on a full redraw, then the screen (draw.c) */
 static void draw(uint32_t full)
 {
@@ -261,6 +294,7 @@ static void draw(uint32_t full)
     (void)pattern_takeover(play_patterns(&P));  /* a queued pattern that took over (#40, #324) */
     seq_clock_poll(play_seq(&P), H->ticks());   /* a MIDI clock gone stops what it ran (#38) */
     (void)settings_tick(&U.set, &U.set_dirty, U.set_changed_ms, H->ms(), play_silent(&P), &SETTINGS);
+    import_tick();
     sense_curve();                              /* (G31, loaded or turned) */
     if (full) {
         octave_shown();                         /* (back from the picker, which had the LEDs) */
@@ -292,6 +326,7 @@ static int init(const hb_host_t *h)
 {
     H = h;
     keys_down = 0;
+    syx_init(&IMP);
     set_loaded = 0;                             /* read on the first draw, as the slots */
     curve_sent = UI_SENSE_CURVE_HOST;           /* (the host starts each module at its own curve) */
     ui_draw_init(h, &P, &U);
@@ -332,7 +367,10 @@ static void release(void)
     seq_clock_out_stop(play_seq(&P));           /* (#286: before seq_stop, so one stop, not two) */
     seq_stop(play_seq(&P));
     clock_out();
+    if (P.lib && P.io)
+        syx_flush(&IMP, &P);                    /* (an import that waits: written now, the notes cut) */
 }
 
-/* no cc(): midi() takes every channel message */
-HB_DESC = {HB_ABI, "FM1-8P", init, release, note, 0, render, ui_ev, draw, 0, 0, HB_F_SCREEN | HB_F_PANEL, midi};
+/* no cc(): midi() takes every channel message; data(): a SysEx import's file */
+HB_DESC = {HB_ABI, "FM1-8P", init, release, note, 0, render, ui_ev, draw, 0, 0,
+           HB_F_SCREEN | HB_F_PANEL | HB_F_DATA, midi, data};
