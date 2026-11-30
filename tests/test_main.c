@@ -59,6 +59,7 @@
 #include "test_source_lp.c"
 #include "test_vcf_top.c"
 #include "test_jx8p.c"
+#include "test_syx_import.c"
 
 int main(void)
 {
@@ -107,5 +108,6 @@ int main(void)
     run_source_lp_tests();
     run_vcf_top_tests();
     run_jx8p_tests();
+    run_syx_import_tests();
     return tt_report();
 }

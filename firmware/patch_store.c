@@ -73,11 +73,21 @@ static int slot_set(store_lib *l, const store_io *io, uint32_t s, const store_pa
     else
         for (i = 0; i < STORE_SLOT_BYTES; i++)
             rec[i] = 0;
-    if (io->save(io->ctx, 1u + b, l->img[b], STORE_BANK_BYTES) == 0)
+    if (store_bank_save(l, io, b) == 0)
         return 0;
     for (i = 0; i < STORE_SLOT_BYTES; i++)      /* not written: RAM keeps what flash has */
         rec[i] = was[i];
     return -1;
+}
+
+void store_slot_put(store_lib *l, uint32_t s, const store_patch *p)
+{
+    (void)store_encode(p, l->img[s / STORE_BANK_SLOTS] + STORE_SLOT_BYTES * (s % STORE_BANK_SLOTS));
+}
+
+int store_bank_save(const store_lib *l, const store_io *io, uint32_t b)
+{
+    return io->save(io->ctx, 1u + b, l->img[b], STORE_BANK_BYTES);
 }
 
 int store_slot_write(store_lib *l, const store_io *io, uint32_t s, const store_patch *p)
