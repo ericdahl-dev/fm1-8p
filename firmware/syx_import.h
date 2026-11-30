@@ -48,6 +48,9 @@ enum { SYX_TICK_NONE = 0, SYX_TICK_WRITTEN = 1, SYX_TICK_FAILED = 2 };
  * last one is; SYX_TICK_FAILED when one failed (its slots then hold what flash has). */
 uint32_t syx_tick(syx_import *im, play *p);
 
+/* Switched away (release): every bank that waits is written now, sounding or not (the notes are cut
+ * then, and the RAM slots go with the module); a file half sent is dropped. */
+void syx_flush(syx_import *im, play *p);
 /* After SYX_TICK_WRITTEN or _FAILED: the screen's note into s (24 bytes): "IMPORTED 32 11-48", or
  * "IMPORT NOT SAVED" */
 void syx_note(const syx_import *im, char *s);

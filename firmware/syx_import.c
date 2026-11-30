@@ -174,6 +174,16 @@ uint32_t syx_tick(syx_import *im, play *p)
     return im->failed ? SYX_TICK_FAILED : SYX_TICK_WRITTEN;
 }
 
+void syx_flush(syx_import *im, play *p)
+{
+    uint32_t b;
+    im->open = 0;
+    for (b = 0; b < BANKS; b++)
+        if (im->dirty >> b & 1u && store_bank_save(p->lib, p->io, b) != 0)
+            store_lib_load_bank(p->lib, p->io, b);
+    im->dirty = 0;
+}
+
 /* n's digits at s: past them */
 static char *put_u(char *s, uint32_t n)
 {

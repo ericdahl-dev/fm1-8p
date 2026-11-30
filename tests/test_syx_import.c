@@ -446,8 +446,28 @@ TT_TEST(syx_the_ui_shows_the_note_and_is_busy_in_save)
     TT_CHECK(ui_import_busy(&ui_u));
 }
 
+/* Switched away (release: the notes are cut) with a bank still waiting: it is written then, sounding
+ * or not, as the RAM slots go with the module; the file half sent goes too. */
+TT_TEST(syx_release_writes_what_waits)
+{
+    uint32_t n;
+    syx_setup();
+    n = syx_tones(syx_file, 0, 16);
+    play_note(&ui_p, 60, 100);
+    save_render(1);
+    TT_CHECK_EQ(syx_send(syx_file, n, 41, 256), SYX_OK);
+    TT_CHECK_EQ(syx_tick(&syx_im, &ui_p), SYX_TICK_NONE);
+    syx_flush(&syx_im, &ui_p);
+    TT_CHECK_EQ(store_flash.saves, 2u);
+    TT_CHECK(strcmp(syx_flash_name(39), PATCHES[15].name) == 0);
+    TT_CHECK_EQ(syx_tick(&syx_im, &ui_p), SYX_TICK_NONE);
+    TT_CHECK_EQ(store_flash.saves, 2u);
+    TT_CHECK_EQ(syx_im.open, 0u);
+}
+
 static void run_syx_import_tests(void)
 {
+    TT_RUN(syx_release_writes_what_waits);
     TT_RUN(syx_notes_say_what_went_where_and_why_not);
     TT_RUN(syx_the_ui_shows_the_note_and_is_busy_in_save);
     TT_RUN(syx_a_dump_fills_the_slots_from_arg_and_writes_the_bank_once);
