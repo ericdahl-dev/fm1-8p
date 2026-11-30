@@ -304,15 +304,15 @@ static const ufw_row UFW_GOLDEN[UFW_GOLDEN_N] = {
         "100 % | 100 %",           /* osc_xmod_permille 1000 */
         "0 % | 0 %",               /* osc_xmod_permille 0, the default */
     }},
-    {25, "filter_cutoff_cents", 14405u, 0xD59A732Eu, {
-        "8.18 Hz | 8.18",          /* filter_cutoff_cents 0 */
-        "23.1 Hz | 23.1",          /* filter_cutoff_cents 1800 */
-        "65.4 Hz | 65.4",          /* filter_cutoff_cents 3600 */
-        "185 Hz | 185",            /* filter_cutoff_cents 5400 */
-        "523 Hz | 523",            /* filter_cutoff_cents 7200 */
-        "1.48 kHz | 1.48 k",       /* filter_cutoff_cents 9000 */
-        "4.19 kHz | 4.19 k",       /* filter_cutoff_cents 10800 */
-        "11.8 kHz | 11.8 k",       /* filter_cutoff_cents 12600 */
+    {25, "filter_cutoff_cents", 15879u, 0x8B59DB72u, {
+        "8.18 Hz | 8.18",          /* filter_cutoff_cents -1474 */
+        "11.0 Hz | 11.0",          /* filter_cutoff_cents 510 */
+        "34.5 Hz | 34.5",          /* filter_cutoff_cents 2494 */
+        "109 Hz | 109",            /* filter_cutoff_cents 4478 */
+        "342 Hz | 342",            /* filter_cutoff_cents 6463 */
+        "1.08 kHz | 1.08 k",       /* filter_cutoff_cents 8447 */
+        "3.38 kHz | 3.38 k",       /* filter_cutoff_cents 10431 */
+        "10.6 kHz | 10.6 k",       /* filter_cutoff_cents 12415 */
         "OPEN | OPEN",             /* filter_cutoff_cents 14400 */
         "OPEN | OPEN",             /* filter_cutoff_cents 14400, the default */
     }},

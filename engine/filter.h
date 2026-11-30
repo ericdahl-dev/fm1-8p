@@ -21,6 +21,10 @@
 
 /* At or above this cutoff the lowpass is fully open: a plain wire. */
 #define FM_FILTER_OPEN_CENTS 14400
+/* The lowest cutoff setting: VCF FREQ 0 on the cutoff curve (tools/cutoff_curve.py), under the lowest cutoff
+ * the filter plays (note 0). A setting under 0 plays as 0 alone, but sets where the envelope and key tracking
+ * lift it to: PG-8X 2.0.13 adds them to VCF FREQ in knob steps and clamps only the sum. */
+#define FM_FILTER_BASE_MIN_CENTS (-1474)
 
 typedef struct {
     /* the sections' states, Q9.23: section 1's ic1 (bandpass) and ic2

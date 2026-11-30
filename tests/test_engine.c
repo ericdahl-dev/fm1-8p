@@ -794,8 +794,41 @@ TT_TEST(gate_mode_runs_envelope_2_for_the_mix)
              got < FM_OSC_LEVEL_FULL / 2 + FM_OSC_LEVEL_FULL / 1000);
 }
 
+/*
+ * VCF FREQ under 13 is below the engine's lowest cutoff, but PG-8X 2.0.13 adds VCF ENV and KEY to it in knob
+ * steps and clamps only the sum, so a low FREQ still sets where the envelope lifts the cutoff to (a user bank
+ * tone at FREQ 0 + ENV 87 opened up to an octave brighter than PG-8X's with the base clamped). The cutoff
+ * setting takes the curve's value there, -1474 cents at FREQ 0: held at the same envelope lift, it plays lower
+ * than a setting of 0.
+ */
+static int32_t lifted_cutoff(int32_t setting, fm_status *set)
+{
+    fm_engine_init(&eng, RATE, 1);
+    *set = fm_engine_set_param(&eng, FM_PARAM_FILTER_CUTOFF_CENTS, setting);
+    fm_engine_set_param(&eng, FM_PARAM_FILTER_ENV_AMOUNT_CENTS, 10008);
+    fm_engine_set_param(&eng, FM_PARAM_FILTER_ENV_ATTACK_MS, 0);
+    fm_engine_set_param(&eng, FM_PARAM_FILTER_ENV_DECAY_MS, 0);
+    fm_engine_set_param(&eng, FM_PARAM_FILTER_ENV_SUSTAIN, 1000);
+    fm_engine_set_param(&eng, FM_PARAM_SETTING_GLIDE, 0);
+    fm_engine_note_on(&eng, 60, 127);
+    fm_engine_render(&eng, buf, RATE / 5);
+    return fm_vfilter_cutoff(fm_voice_filter(&eng.voices[0]));
+}
+
+TT_TEST(a_cutoff_setting_below_the_lowest_cutoff_still_sets_where_the_envelope_lifts_it)
+{
+    fm_status set_low, set_zero;
+    int32_t low = lifted_cutoff(-1474, &set_low), zero = lifted_cutoff(0, &set_zero);
+    printf("    envelope +10008 held: from -1474 %d cents, from 0 %d cents\n", (int)low, (int)zero);
+    TT_CHECK_EQ(set_low, FM_OK);
+    TT_CHECK_EQ(set_zero, FM_OK);
+    TT_CHECK(low < zero - 500);
+    TT_CHECK(low > 0);
+}
+
 static void run_engine_tests(void)
 {
+    TT_RUN(a_cutoff_setting_below_the_lowest_cutoff_still_sets_where_the_envelope_lifts_it);
     TT_RUN(output_makeup_is_6_db_below_the_knee);
     TT_RUN(output_soft_clip_is_monotonic_and_short_of_full_scale);
     TT_RUN(note_on_plays_saw_at_note_pitch);

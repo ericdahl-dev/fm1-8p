@@ -542,7 +542,7 @@ class RangeTest(unittest.TestCase):
     def test_engine_ranges_are_read_from_params_c(self):
         ranges = jx8p.engine_ranges()
         self.assertEqual(ranges["OSC1_WAVE"], (0, 4))                       # FM_WAVE_COUNT - 1
-        self.assertEqual(ranges["FILTER_CUTOFF_CENTS"], (0, 14400))         # FM_FILTER_OPEN_CENTS
+        self.assertEqual(ranges["FILTER_CUTOFF_CENTS"], (-1474, 14400))     # FM_FILTER_BASE_MIN_CENTS, FM_FILTER_OPEN_CENTS
         self.assertEqual(ranges["HIGHPASS_STEP"], (0, 4))                     # FM_FILTER_HIGHPASS_STEPS - 1
         self.assertEqual(ranges["OSC_MIX_ENV"], (-1000, 1000))
         for f in jx8p.FIELDS:

@@ -75,7 +75,7 @@ PARAMS = [
       '1: osc2 restarts with every cycle of osc1'),
     P(24, 'OSC_XMOD', 'osc_xmod_permille', '0', '1000', '0', 24,
       "per mille: osc1 bends osc2's frequency by up to +-100 %"),
-    P(25, 'FILTER_CUTOFF_CENTS', 'filter_cutoff_cents', '0', 'FM_FILTER_OPEN_CENTS', 'FM_FILTER_OPEN_CENTS', 25,
+    P(25, 'FILTER_CUTOFF_CENTS', 'filter_cutoff_cents', 'FM_FILTER_BASE_MIN_CENTS', 'FM_FILTER_OPEN_CENTS', 'FM_FILTER_OPEN_CENTS', 25,
       'lowpass cutoff at note 60 with no modulation, cents above MIDI note 0 (6900 = 440 Hz); FM_FILTER_OPEN_CENTS (the maximum) is fully open'),
     P(26, 'FILTER_RESONANCE', 'filter_resonance_permille', '0', '1000', '0', 26,
       'per mille; 1000 self-oscillates'),
