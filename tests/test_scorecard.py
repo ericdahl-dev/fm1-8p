@@ -8,6 +8,10 @@ import sys
 import unittest
 
 HAVE_NUMPY = all(importlib.util.find_spec(m) for m in ("numpy", "scipy"))
+# CI sets SCORECARD_REQUIRE_NUMPY=1 and installs both (tools/scorecard-pins.env): there a missing one is a
+# failure, not 59 skipped tests that look green (#404: a broken test merged that way)
+if os.environ.get("SCORECARD_REQUIRE_NUMPY") == "1" and not HAVE_NUMPY:
+    raise ImportError("tests/test_scorecard.py: SCORECARD_REQUIRE_NUMPY=1, but numpy or scipy is missing")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
 
 SR = 48000
@@ -26,13 +30,44 @@ class MetricTest(unittest.TestCase):
         gap = self.sc.loudness_gap(self.tone * 0.5, self.tone)
         self.assertAlmostEqual(gap, -6.02, places=1)
 
-    # The #8 clips' method: RMS dB difference of 1/3-octave bands, 60 Hz .. 8 kHz, level-matched.
+    # The #8 clips' method: RMS dB difference of 1/3-octave bands, 31.5 Hz .. 8 kHz, level-matched.
     def test_spectral_distance_ignores_level_and_sees_tone(self):
         from scipy import signal
         self.assertAlmostEqual(self.sc.spectral_distance(self.tone * 0.3, self.tone), 0.0, places=6)
         b, a = signal.butter(2, 600 / (SR / 2))
         darker = signal.lfilter(b, a, self.tone + 0.05 * self.np.random.default_rng(1).standard_normal(len(self.tone)))
         self.assertGreater(self.sc.spectral_distance(darker, self.tone + 0.05 * self.np.random.default_rng(1).standard_normal(len(self.tone))), 3.0)
+
+    # The low section's fundamental, C1 (C2 played an octave down: 32.70 Hz), has a band of its own (#326):
+    # a sine there reads as loud as one at C2 (65.41 Hz), not only as a skirt in the band above it
+    def test_c1_has_a_band(self):
+        np = self.np
+        t = np.arange(4 * SR) / SR
+        c1 = self.sc.band_levels(0.25 * np.sin(2 * np.pi * 32.703 * t)).max()
+        c2 = self.sc.band_levels(0.25 * np.sin(2 * np.pi * 65.406 * t)).max()
+        self.assertAlmostEqual(c1, c2, delta=0.5)
+
+    # ... and only where C1 is played: the low section. Elsewhere that band holds a tone's sub-audible
+    # content (RES BELL's high note's 18 Hz skirt) or re-anchors the floor (PSYCHMELLO's), not the note
+    def test_c1s_band_counts_in_the_low_section_only(self):
+        np = self.np
+        t = np.arange(12 * SR) / SR
+        pg = 0.2 * np.sin(2 * np.pi * 1046.5 * t) + 0.1 * np.sin(2 * np.pi * 65.406 * t)
+        sub = 0.05 * np.sin(2 * np.pi * 30.0 * t)   # inside C1's band, clear of the one above it
+        lo, hi = self.sc.SECTIONS["low"], self.sc.SECTIONS["high"]
+        def score(win):
+            ours = pg + sub * ((t >= win[0] - 0.2) & (t < win[1] + 0.2))
+            return self.sc.score_tone(np.stack([ours, ours], 1), np.stack([pg, pg], 1), harmonic=False)["spectral_db"]
+        self.assertLess(score(hi)["high"], 0.05)
+        self.assertGreater(score(lo)["low"], 1.0)
+
+    # ... and a caller that names no bands gets the grid every section but the low one has, so a new
+    # figure can't take C1's band in by leaving it out (FW review of #405, Low)
+    def test_spectral_distance_without_bands_leaves_c1s_band_out(self):
+        np = self.np
+        t = np.arange(2 * SR) / SR
+        pg = 0.2 * np.sin(2 * np.pi * 1046.5 * t)
+        self.assertLess(self.sc.spectral_distance(pg + 0.05 * np.sin(2 * np.pi * 30.0 * t), pg), 0.05)
 
     # Envelope timing, sample-accurate (pg8x-measurement traps): the Hilbert magnitude, smoothed over two
     # periods of the note, so neither the waveform's ripple nor PG-8X's onset burst moves the reading.
@@ -159,7 +194,7 @@ class MetricTest(unittest.TestCase):
         ours = np.clip(np.floor(ours * 32768), -32768, 32767) / 32768
         s = self.sc.score_tone(np.stack([ours, ours], 1), np.stack([pg, pg], 1), harmonic=False)
         for k, w in self.sc.SECTIONS.items():
-            raw = self.sc.spectral_distance(self.sc._cut(ours, *w), self.sc._cut(pg, *w))
+            raw = self.sc.spectral_distance(self.sc._cut(ours, *w), self.sc._cut(pg, *w), self.sc.section_bands(k))
             self.assertGreater(raw, 5.0, k)
             self.assertAlmostEqual(s["spectral_db"][k], raw, delta=0.05, msg=k)
 
@@ -174,7 +209,7 @@ class MetricTest(unittest.TestCase):
         pg = 0.9 * np.sin(2 * np.pi * 200 * t) * ((t * 5) % 1.0 < 0.1)  # bursts: peaks 3.3x ours at our RMS
         s = self.sc.score_tone(np.stack([ours, ours], 1), np.stack([pg, pg], 1), harmonic=False)
         for k, w in self.sc.SECTIONS.items():
-            raw = self.sc.spectral_distance(self.sc._cut(ours, *w), self.sc._cut(pg, *w))
+            raw = self.sc.spectral_distance(self.sc._cut(ours, *w), self.sc._cut(pg, *w), self.sc.section_bands(k))
             self.assertAlmostEqual(s["spectral_db"][k], raw, delta=0.05, msg=k)
 
     # Codex (s10, P3-1): PG-8X's side is scaled to our level section by section, not over the whole
@@ -444,7 +479,7 @@ class HistoryTest(unittest.TestCase):
     def test_a_tone_row_has_its_schema_commit_tone_and_metrics(self):
         score = {"loudness_gap_lu": -1.5, "spectral_db_mean": 12.0}
         row = self.sc.tone_row("a254bee", "2026-11-12T23:00:00-05:00", 25, "SYNC LEAD", score, "ref-1")
-        self.assertEqual(row["schema"], 13)
+        self.assertEqual(row["schema"], 14)
         self.assertEqual(row["kind"], "tone")
         self.assertEqual((row["commit"], row["tone"], row["name"], row["ref"]), ("a254bee", 25, "SYNC LEAD", "ref-1"))
         self.assertEqual(row["loudness_gap_lu"], -1.5)
@@ -493,7 +528,7 @@ class HistoryTest(unittest.TestCase):
                   "judge": {"track_84_re_36": {"err": -14.64, "at": 127, "ratio": 14.64, "n": 9}},
                   "tones_affected": ["PIANO 1", "PIANO 2"], "rows": [[0, 1, 2]]}
         row = self.sc.param_row("a254bee", "2026-11-12T23:00:00-05:00", result)
-        self.assertEqual((row["schema"], row["kind"], row["param"], row["group"]), (13, "param", "VCF_KEY", "VCF"))
+        self.assertEqual((row["schema"], row["kind"], row["param"], row["group"]), (14, "param", "VCF_KEY", "VCF"))
         self.assertEqual(row["status"], "CURVE OFF")
         self.assertEqual(row["worst"], {"track_84_re_36": {"err": -14.64, "at": 127, "unit": "st", "tol": 1}})
         self.assertEqual((row["tones_over"], row["tones"]), (2, ["PIANO 1", "PIANO 2"]))
@@ -707,7 +742,7 @@ class RunTest(unittest.TestCase):
     def test_a_row_says_which_draws_it_was_scored_over(self):
         rows = self.sc.run(self.repo, "deadbee", self.ref, os.path.join(self.tmp.name, "hd.jsonl"),
                            work=os.path.join(self.tmp.name, "wd"))
-        self.assertEqual(rows[0]["schema"], 13)
+        self.assertEqual(rows[0]["schema"], 14)
         self.assertEqual(rows[0]["draws"], {"ours_leads_ticks": [0] * 8,
                                             "ours_offsets_milli": [0, 125, 250, 375, 500, 625, 750, 875],
                                             "pg_shifts_ticks": [0] * 8})
@@ -835,26 +870,45 @@ class RunTest(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_NUMPY, "needs numpy and scipy (make check-scorecard): tools/scorecard.py imports them")
 class BaseNoteTest(unittest.TestCase):
-    """A head that lacks commits its base has isn't a fair comparison: the note names the merge base."""
+    """A head that lacks commits its base has isn't a fair comparison: the note names the merge base.
+    The history is a scratch repository's, so a shallow clone (CI's) runs these too: they never skip."""
 
     def setUp(self):
         import subprocess
-        self.root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-        have = lambda c: subprocess.run(["git", "-C", self.root, "cat-file", "-e", c + "^{commit}"],
-                                        capture_output=True).returncode == 0
-        if not all(have(c) for c in ("47823da", "f1d85f4", "a254bee")):
-            self.skipTest("needs the repo's history (a full clone)")
-        sys.path.insert(0, os.path.join(self.root, "tools"))
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+        # the developer's own git config stays out (a global commit.gpgsign or core.hooksPath would break or
+        # hook these commits); a CI runner has no user.name, so the identity is set here
+        env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+                   GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+        def git(*a):
+            return subprocess.run(["git", "-C", self.root, *a], capture_output=True, text=True, check=True,
+                                  env=env).stdout.strip()
+        def commit(msg):
+            git("commit", "-q", "--allow-empty", "-m", msg)
+            return git("rev-parse", "HEAD")
+        git("init", "-q")
+        self.fork = commit("fork")
+        for i in range(5):   # main goes on 5 commits past the fork
+            self.main = commit(f"main {i}")
+        git("checkout", "-q", "-b", "behind", self.fork)
+        self.behind = commit("a branch from the fork, behind main")
+        git("checkout", "-q", "-b", "ahead", self.main)
+        self.ahead = commit("a branch from main")
+        self.fork_short = git("rev-parse", "--short=7", self.fork)
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
         import scorecard
         self.sc = scorecard
 
     def test_a_head_behind_its_base_is_pointed_at_the_merge_base(self):
-        note = self.sc.base_note(self.root, "47823da", "f1d85f4")
+        note = self.sc.base_note(self.root, self.behind, self.main)
         self.assertIn("lacks 5 commits", note)
-        self.assertIn("ebbbad9", note)
+        self.assertIn(self.fork_short, note)
 
     def test_a_head_on_its_base_needs_no_note(self):
-        self.assertIsNone(self.sc.base_note(self.root, "f1d85f4", "a254bee"))
+        self.assertIsNone(self.sc.base_note(self.root, self.ahead, self.main))
 
 
 class ScoreMidiTest(unittest.TestCase):

@@ -128,10 +128,10 @@ the two themes:
 | `meter_segments`, `meter_gap` | 0, 0 (one bar) | 8, 2 (an LED ladder) | the knob meter |
 | `focus` | `(1.0, 1.0)` | `(1.0, 0.45, 0.2)` | frames inward from the focused element's edge, as mixes from `bg` to the accent: a 2 px frame, or a glow |
 | `hatch` | 0 | 16 % | the fill under graph curves |
-| `art` | `badge` | `sun` | the PLAY slot: six sunset bands with the device name, or the striped sun over a perspective grid |
+| `art` (render.py) | `sunset` | `skyline` | PLAY's and the boot screen's art: six sunset bands (on PLAY with the device name: the badge), or the skyline with a laser line (Eric, 2026-11-27; `docs/ui/mockups/skyline/`). Membrane keeps the sunset (Eric, 2026-11-29: "old graphics in membrane and skyline in night panel") |
+| `sky` (firmware) | `SKYLINE_MEMBRANE` | `SKYLINE_NIGHT_PANEL` | the theme's art and its palette, baked as a table per theme (`docs/ui/mockups/skyline_art.h`: its fills, `SKY_PAL`, and the boot screen's text rows) |
 | `playhead`, `cursor` | `F7BE`, `DB0B` | `2EDF`, `EF7F` | the SEQ playhead and step cursor |
-| `sun` | `FE88 FD87 FC67 FB49 F24E D1D2` | `FEC9 FD88 FC48 FAEC F1F2 C198` | the sunset bands (PLAY only) |
-| `grid`, `horizon` | none | `5953`, `F9FB` | the perspective grid (PLAY only) |
+| `sun` | `FE88 FD87 FC67 FB49 F24E D1D2` | `FEC9 FD88 FC48 FAEC F1F2 C198` | the art's colors: Membrane's six sunset bands; the skyline's neon, its lit windows, the laser line, its flare and the street line (render.py's; `skyline.py --table` bakes them into `SKY_PAL`, so the firmware's themes don't carry them) |
 
 All values are RGB565, which is what `HB_RGB()` produces.
 
@@ -188,8 +188,11 @@ The theme changes only the following, and none of it moves anything:
    text. Both are 24 px tall, and the text starts at the same row.
 3. **Focus.** Membrane draws a 2 px frame and Night Panel draws a 3-step glow. Both are frames
    drawn inward from the column's edge, at most 12 fills.
-4. **The PLAY art.** Membrane fills the slot with the badge and Night Panel with the sun. Both
-   fill the same slot and are drawn once.
+4. **The PLAY art.** Membrane fills the slot with the badge, six sunset bands with the device name,
+   and Night Panel with the skyline with a laser line. Both fill the same slot and are drawn once.
+   On the boot screen Membrane's bands fill rows 0..126 and Night Panel's skyline rows 20..131, so
+   the text under the art sits lower on Membrane (FM1-8P at 156, the bar at 214) than on Night
+   Panel (150, 208).
 
 The text sizes, the positions, the fonts, the 7-segment window, the graphs, the piano roll and
 the key strip are identical.
@@ -336,8 +339,10 @@ The meaning stays the same in both themes:
   - a 158 x 24 blit for the focus value;
   - the slot canvas (230 x 56, about 12.9 k pixels), only when the parameter shapes the graph:
     41 and 42 for the filter response, 51-54 and 61-64 for the ADSR.
-- **The sun, the grid and the badge** are drawn once, on entering PLAY: about 90 row fills
-  and 25 lines. A patch change redraws only the name and the LED digits. No frame is ever a
+- **The art** is drawn once, on entering PLAY, from a const table: Membrane's sunset is 6 fills
+  and the badge's name, Night Panel's skyline 204 fills. On the boot screen Membrane's 6 bands
+  take 4 calls in its first strip and 3 in its second; Night Panel's 147 (the strip doubled) take
+  87 and 69. A patch change redraws only the name and the LED digits. No frame is ever a
   full-screen gradient.
 - **Every gradient is deliberate, hard-edged bands,** one fill per band, so RGB565 banding is
   part of the look and costs nothing per frame.
