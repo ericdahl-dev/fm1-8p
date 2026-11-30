@@ -184,6 +184,7 @@ typedef struct {
     uint8_t data[6][8176];
     int32_t len[6];
     int fail;
+    int fail_erases;                    /* with fail: the bank is gone too, as an erase that went and a write that did not */
     uint32_t saves;
     uint32_t loads;
 } store_fake;
@@ -200,6 +201,7 @@ static int store_fake_load(void *ctx, uint32_t idx, void *p, uint32_t n)
 static int store_fake_save(void *ctx, uint32_t idx, const void *p, uint32_t n)
 {
     store_fake *f = ctx;
+    if (idx < 6 && f->fail && f->fail_erases) f->len[idx] = -1;
     if (idx >= 6 || f->fail || n > 8176) return -1;
     memcpy(f->data[idx], p, n);
     f->len[idx] = (int32_t)n;
@@ -217,6 +219,7 @@ static void store_flash_blank(void)
     memset(&store_flash, 0xFF, sizeof store_flash);
     for (i = 0; i < 6; i++) store_flash.len[i] = -1;
     store_flash.fail = 0;
+    store_flash.fail_erases = 0;
     store_flash.saves = 0;
     store_flash.loads = 0;
 }

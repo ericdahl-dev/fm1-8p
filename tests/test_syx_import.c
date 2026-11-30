@@ -196,9 +196,6 @@ TT_TEST(syx_a_garbled_file_is_taken_not_at_all)
     TT_CHECK_EQ(syx_send(syx_file, n, 11, 256), SYX_E_GARBLED);
     n = syx_tones(syx_file, 0, 3);
     TT_CHECK_EQ(syx_send(syx_file, n - 1u, 11, 256), SYX_E_GARBLED);   /* no last F7 */
-    n = syx_tones(syx_file, 0, 3);
-    syx_file[JX8P_APR_LEN + 4u] = 0x22;                                  /* not a tone's header */
-    TT_CHECK_EQ(syx_send(syx_file, n, 11, 256), SYX_E_GARBLED);
     TT_CHECK(syx_empty(0, 63));
     TT_CHECK_EQ(syx_tick(&syx_im, &ui_p), SYX_TICK_NONE);
     TT_CHECK_EQ(store_flash.saves, 0u);
@@ -465,8 +462,136 @@ TT_TEST(syx_release_writes_what_waits)
     TT_CHECK_EQ(syx_im.open, 0u);
 }
 
+/* A write that fails after its erase leaves no bank in flash: then RAM keeps the slots (the old ones
+ * and the import's: their only copy), not empty ones read from nothing (FW review, finding 1); and
+ * the slot playing, if in that bank, is no longer what it holds. */
+TT_TEST(syx_a_write_that_erased_the_bank_keeps_ram)
+{
+    static store_patch keep, out;
+    uint32_t n, i;
+    syx_setup();
+    patch_values(&PATCHES[20], keep.v);
+    memcpy(keep.name, "KEEP ME", 8);
+    for (i = 8; i <= STORE_NAME_LEN; i++) keep.name[i] = 0;
+    TT_CHECK_EQ(store_slot_write(ui_p.lib, ui_p.io, 9, &keep), 0);   /* 22: not imported over */
+    n = syx_tones(syx_file, 0, 3);
+    TT_CHECK_EQ(syx_send(syx_file, n, 11, 256), SYX_OK);
+    store_flash.fail = store_flash.fail_erases = 1;
+    TT_CHECK_EQ(syx_tick(&syx_im, &ui_p), SYX_TICK_FAILED);
+    TT_CHECK_EQ(store_slot_read(ui_p.lib, 9, &out), 0);
+    TT_CHECK(strcmp(out.name, "KEEP ME") == 0);
+    TT_CHECK_EQ(store_slot_read(ui_p.lib, 0, &out), 0);
+    TT_CHECK(strcmp(out.name, PATCHES[0].name) == 0);
+}
+
+/* A failed write reloads what flash has; the slot playing, in that bank, then isn't what it holds. */
+TT_TEST(syx_a_failed_write_under_the_slot_playing_leaves_it_edited)
+{
+    static store_patch keep;
+    uint32_t n, i;
+    syx_setup();
+    patch_values(&PATCHES[20], keep.v);
+    memcpy(keep.name, "KEEP ME", 8);
+    for (i = 8; i <= STORE_NAME_LEN; i++) keep.name[i] = 0;
+    TT_CHECK_EQ(store_slot_write(ui_p.lib, ui_p.io, 20, &keep), 0);  /* (bank 1 in flash) */
+    n = syx_tones(syx_file, 0, 3);
+    TT_CHECK_EQ(syx_send(syx_file, n, 11, 256), SYX_OK);
+    TT_CHECK_EQ(play_load_prog(&ui_p, 1), 0);                  /* the imported 12, loaded */
+    TT_CHECK_EQ(ui_p.prog_gone, 0u);
+    store_flash.fail = 1;
+    TT_CHECK_EQ(syx_tick(&syx_im, &ui_p), SYX_TICK_FAILED);
+    TT_CHECK(!store_slot_used(ui_p.lib, 1));
+    TT_CHECK_EQ(ui_p.prog_gone, 1u);
+}
+
+/* Two banks, one written and one not: the note says part was saved. */
+TT_TEST(syx_one_bank_of_two_failed_says_part_saved)
+{
+    char s[32];
+    uint32_t n;
+    syx_setup();
+    n = syx_tones(syx_file, 0, 16);
+    TT_CHECK_EQ(syx_send(syx_file, n, 41, 256), SYX_OK);
+    TT_CHECK_EQ(syx_tick(&syx_im, &ui_p), SYX_TICK_NONE);
+    store_flash.fail = 1;
+    TT_CHECK_EQ(syx_tick(&syx_im, &ui_p), SYX_TICK_FAILED);
+    syx_note(&syx_im, s);
+    TT_CHECK(strcmp(s, "IMPORT PART SAVED") == 0);
+}
+
+/* Other F0 41 35 messages (another level or format than a JX-8P tone's 21 20 01) are skipped as
+ * jx8p.py skips them; a 21 20 01 tone of the wrong length is still garbled. A file of exactly the
+ * limit is taken; a 'D' at the end with no bytes is fine. */
+TT_TEST(syx_other_roland_messages_are_skipped)
+{
+    static const uint8_t other[12] = {0xF0, 0x41, 0x35, 0x00, 0x24, 0x20, 0x01, 1, 2, 3, 4, 0xF7};
+    uint8_t fr[16];
+    uint32_t n = 0;
+    syx_setup();
+    memcpy(syx_file, other, sizeof other);
+    n += (uint32_t)sizeof other;
+    n += syx_tones(syx_file + n, 0, 2);
+    TT_CHECK_EQ(syx_send(syx_file, n, 11, 256), SYX_OK);
+    TT_CHECK_EQ(syx_im.count, 2u);
+    TT_CHECK_EQ(syx_tick(&syx_im, &ui_p), SYX_TICK_WRITTEN);
+    syx_setup();
+    memset(syx_file, 0, SYX_FILE_MAX);
+    (void)syx_tones(syx_file + SYX_FILE_MAX - JX8P_APR_LEN, 0, 1);
+    TT_CHECK_EQ(syx_send(syx_file, SYX_FILE_MAX, 11, 256), SYX_OK);
+    TT_CHECK_EQ(syx_im.count, 1u);
+    TT_CHECK_EQ(syx_tick(&syx_im, &ui_p), SYX_TICK_WRITTEN);
+    syx_setup();
+    n = syx_tones(syx_file, 0, 1);
+    fr[0] = 'B'; syx_put32(fr + 1, n); syx_put32(fr + 5, 11);
+    TT_CHECK_EQ(syx_data(&syx_im, &ui_p, fr, 9, 0), SYX_OK);
+    {
+        uint8_t d[5u + JX8P_APR_LEN];
+        d[0] = 'D'; syx_put32(d + 1, 0); memcpy(d + 5, syx_file, n);
+        TT_CHECK_EQ(syx_data(&syx_im, &ui_p, d, 5u + n, 0), SYX_OK);
+    }
+    fr[0] = 'D'; syx_put32(fr + 1, n);
+    TT_CHECK_EQ(syx_data(&syx_im, &ui_p, fr, 5, 0), SYX_OK);
+    fr[0] = 'E';
+    TT_CHECK_EQ(syx_data(&syx_im, &ui_p, fr, 1, 0), SYX_OK);
+}
+
+/* A sender that gets no answers (the DIN jack, a page that goes on) sends the rest of a refused file:
+ * those frames are refused too, but quietly (syx_import.quiet), so the screen keeps the first reason
+ * (fm1-live run 3: NO SLOT gave way to SEND BROKE OFF). A new 'B' starts afresh. */
+TT_TEST(syx_frames_after_a_refusal_are_refused_quietly)
+{
+    uint8_t fr[16];
+    syx_setup();
+    fr[0] = 'B'; syx_put32(fr + 1, 67); syx_put32(fr + 5, 0);
+    TT_CHECK_EQ(syx_data(&syx_im, &ui_p, fr, 9, 0), SYX_E_SLOT);
+    TT_CHECK_EQ(syx_im.quiet, 0u);
+    fr[0] = 'D'; syx_put32(fr + 1, 0);
+    TT_CHECK_EQ(syx_data(&syx_im, &ui_p, fr, 9, 0), SYX_E_ORDER);
+    TT_CHECK_EQ(syx_im.quiet, 1u);
+    fr[0] = 'E';
+    TT_CHECK_EQ(syx_data(&syx_im, &ui_p, fr, 1, 0), SYX_E_ORDER);
+    TT_CHECK_EQ(syx_im.quiet, 1u);
+    fr[0] = 'B'; syx_put32(fr + 1, 67); syx_put32(fr + 5, 11);
+    TT_CHECK_EQ(syx_data(&syx_im, &ui_p, fr, 9, 0), SYX_OK);
+    fr[0] = 'D'; syx_put32(fr + 1, 5);
+    TT_CHECK_EQ(syx_data(&syx_im, &ui_p, fr, 9, 0), SYX_E_ORDER);   /* a gap: news */
+    TT_CHECK_EQ(syx_im.quiet, 0u);
+    fr[0] = 'E';
+    TT_CHECK_EQ(syx_data(&syx_im, &ui_p, fr, 1, 0), SYX_E_ORDER);
+    TT_CHECK_EQ(syx_im.quiet, 1u);
+    syx_setup();
+    fr[0] = 'E';                                                     /* a stray 'E', nothing before */
+    TT_CHECK_EQ(syx_data(&syx_im, &ui_p, fr, 1, 0), SYX_E_ORDER);
+    TT_CHECK_EQ(syx_im.quiet, 0u);
+}
+
 static void run_syx_import_tests(void)
 {
+    TT_RUN(syx_frames_after_a_refusal_are_refused_quietly);
+    TT_RUN(syx_a_write_that_erased_the_bank_keeps_ram);
+    TT_RUN(syx_a_failed_write_under_the_slot_playing_leaves_it_edited);
+    TT_RUN(syx_one_bank_of_two_failed_says_part_saved);
+    TT_RUN(syx_other_roland_messages_are_skipped);
     TT_RUN(syx_release_writes_what_waits);
     TT_RUN(syx_notes_say_what_went_where_and_why_not);
     TT_RUN(syx_the_ui_shows_the_note_and_is_busy_in_save);

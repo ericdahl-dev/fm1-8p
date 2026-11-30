@@ -35,6 +35,10 @@ typedef struct {
     uint32_t count;                     /* the tones the last import put in */
     uint32_t dropped;                   /* and those past slot 88, left out */
     uint32_t failed;                    /* 1: a bank of the last import was not written */
+    uint32_t saved;                     /* bit b: user bank b of the last import was written */
+    uint32_t refused;                   /* 1: a frame was refused since the last 'B' taken */
+    uint32_t quiet;                     /* 1: the last refusal only follows one before it (the rest of a
+                                         * refused file, from a sender that goes on): not news */
 } syx_import;
 
 void syx_init(syx_import *im);
@@ -51,8 +55,8 @@ uint32_t syx_tick(syx_import *im, play *p);
 /* Switched away (release): every bank that waits is written now, sounding or not (the notes are cut
  * then, and the RAM slots go with the module); a file half sent is dropped. */
 void syx_flush(syx_import *im, play *p);
-/* After SYX_TICK_WRITTEN or _FAILED: the screen's note into s (24 bytes): "IMPORTED 32 11-48", or
- * "IMPORT NOT SAVED" */
+/* After SYX_TICK_WRITTEN or _FAILED: the screen's note into s (24 bytes): "IMPORTED 32 11-48",
+ * "IMPORT NOT SAVED", or with two banks and one written "IMPORT PART SAVED" */
 void syx_note(const syx_import *im, char *s);
 /* a refusal's reason (syx_data's code), as the screen says it */
 const char *syx_refusal(int code);

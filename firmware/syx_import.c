@@ -8,7 +8,7 @@
 void syx_init(syx_import *im)
 {
     im->size = im->got = im->first = im->open = im->dirty = 0;
-    im->count = im->dropped = im->failed = 0;
+    im->count = im->dropped = im->failed = im->saved = im->refused = im->quiet = 0;
 }
 
 static uint32_t rd32(const uint8_t *b)
@@ -39,12 +39,14 @@ static uint32_t msg_len(const uint8_t *f, uint32_t size, uint32_t i)
     return 0;
 }
 
-/* 1 when the message at m (len bytes) is a tone: F0 41 35 0n 21 20 01, 59 data bytes, F7 */
-static int is_apr_head(const uint8_t *m) { return m[1] == 0x41u && m[2] == 0x35u; }
-static int is_apr(const uint8_t *m, uint32_t len)
+/* 1 when the message at m (len bytes, F0 .. F7) says it is a JX-8P tone: F0 41 35 0n 21 20 01 (other
+ * Roland messages are skipped, as tools/jx8p.py skips them); is_apr: and has a tone's 67 bytes */
+static int is_apr_head(const uint8_t *m, uint32_t len)
 {
-    return len == JX8P_APR_LEN && (m[3] & 0xF0u) == 0 && m[4] == 0x21u && m[5] == 0x20u && m[6] == 0x01u;
+    return len >= 8u && m[1] == 0x41u && m[2] == 0x35u && (m[3] & 0xF0u) == 0 && m[4] == 0x21u &&
+           m[5] == 0x20u && m[6] == 0x01u;
 }
+static int is_apr(uint32_t len) { return len == JX8P_APR_LEN; }
 
 /* The whole file checked, then (put) its tones into the slots: the tones, or -SYX_E_* */
 static int32_t tones(syx_import *im, play *p, int put)
@@ -60,8 +62,8 @@ static int32_t tones(syx_import *im, play *p, int put)
         len = msg_len(im->buf, im->size, i);
         if (!len)
             return -SYX_E_GARBLED;
-        if (is_apr_head(m)) {
-            if (!is_apr(m, len))
+        if (is_apr_head(m, len)) {
+            if (!is_apr(len))
                 return -SYX_E_GARBLED;
             if (put) {
                 uint32_t s = im->first + n;
@@ -90,7 +92,7 @@ static int32_t tones(syx_import *im, play *p, int put)
     return (int32_t)n;
 }
 
-int syx_data(syx_import *im, play *p, const uint8_t *m, uint32_t n, int busy)
+static int take(syx_import *im, play *p, const uint8_t *m, uint32_t n, int busy)
 {
     int32_t r;
     if (!n)
@@ -148,13 +150,37 @@ int syx_data(syx_import *im, play *p, const uint8_t *m, uint32_t n, int busy)
             return (int)-r;
         if (r == 0)
             return SYX_E_NONE;
-        im->count = im->dropped = im->failed = 0;
+        im->count = im->dropped = im->failed = im->saved = 0;
         (void)tones(im, p, 1);
         return SYX_OK;
     default:
         im->open = 0;
         return SYX_E_FRAME;
     }
+}
+
+int syx_data(syx_import *im, play *p, const uint8_t *m, uint32_t n, int busy)
+{
+    int rc = take(im, p, m, n, busy);
+    im->quiet = rc == SYX_E_ORDER && im->refused;
+    if (n && m[0] == 'B' && rc == SYX_OK)
+        im->refused = 0;
+    else if (rc)
+        im->refused = 1;
+    return rc;
+}
+
+/* A bank's write failed: the slots hold what flash has, when flash still has the bank; when the
+ * write took the bank with it (erased, then not written), RAM keeps them, their only copy (the next
+ * save into the bank writes them). The slot playing, if in it, no longer holds its sound. */
+static void write_failed(syx_import *im, play *p, uint32_t b)
+{
+    im->failed = 1;
+    if (p->io->load(p->io->ctx, 1u + b, im->buf, 0) < 0)
+        return;
+    store_lib_load_bank(p->lib, p->io, b);
+    if (p->prog / STORE_BANK_SLOTS == b)
+        p->prog_gone = 1;
 }
 
 uint32_t syx_tick(syx_import *im, play *p)
@@ -165,10 +191,10 @@ uint32_t syx_tick(syx_import *im, play *p)
     for (b = 0; !(im->dirty >> b & 1u); b++)
         ;
     im->dirty &= ~(1u << b);
-    if (store_bank_save(p->lib, p->io, b) != 0) {
-        store_lib_load_bank(p->lib, p->io, b);  /* not written: the slots hold what flash has */
-        im->failed = 1;
-    }
+    if (store_bank_save(p->lib, p->io, b) != 0)
+        write_failed(im, p, b);
+    else
+        im->saved |= 1u << b;
     if (im->dirty)
         return SYX_TICK_NONE;                   /* (the next bank on a later pass: one stall each) */
     return im->failed ? SYX_TICK_FAILED : SYX_TICK_WRITTEN;
@@ -180,7 +206,7 @@ void syx_flush(syx_import *im, play *p)
     im->open = 0;
     for (b = 0; b < BANKS; b++)
         if (im->dirty >> b & 1u && store_bank_save(p->lib, p->io, b) != 0)
-            store_lib_load_bank(p->lib, p->io, b);
+            write_failed(im, p, b);
     im->dirty = 0;
 }
 
@@ -206,7 +232,7 @@ static uint32_t panel(uint32_t s) { return 10u * (s / 8u + 1u) + s % 8u + 1u; }
 void syx_note(const syx_import *im, char *s)
 {
     if (im->failed || !im->count) {
-        *put_s(s, "IMPORT NOT SAVED") = '\0';
+        *put_s(s, im->saved ? "IMPORT PART SAVED" : "IMPORT NOT SAVED") = '\0';
         return;
     }
     s = put_s(s, "IMPORTED ");
