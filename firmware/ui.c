@@ -287,6 +287,8 @@ int32_t ui_curve_db(const ui_curve *c, uint32_t i)
  * tracking lift the cutoff from), but only a converted tone sets that: the panel and CC keep 0..the top. */
 static int32_t knob_lo(uint16_t id, const fm_param_info *in)
 {
+    if (!in)                                    /* (an unknown param: no bottom; on the FM-1 a NULL read faults) */
+        return INT32_MIN;
     return id == FM_PARAM_FILTER_CUTOFF_CENTS ? 0 : in->min;
 }
 
@@ -1022,8 +1024,9 @@ static int cc_pick(ui *u, const ui_slot *s, uint32_t i, uint32_t v)
 {
     uint32_t a = v, b = v, j;
     int32_t cur = ui_slot_value(u, s);
-    if (s->how == UI_HOW_PLAIN && cur < knob_lo(s->id, fm_param_info_get(s->id)))
-        cur = knob_lo(s->id, fm_param_info_get(s->id));   /* (a converted CUTOFF base under 0: at the bottom) */
+    int32_t lo = s->how == UI_HOW_PLAIN ? knob_lo(s->id, fm_param_info_get(s->id)) : INT32_MIN;
+    if (cur < lo)
+        cur = lo;                               /* (a converted CUTOFF base under 0: at the bottom) */
     if (u->cc_loads != u->p->loads) {
         for (j = 0; j < sizeof u->cc_picked / sizeof u->cc_picked[0]; j++)
             u->cc_picked[j] = 0;
