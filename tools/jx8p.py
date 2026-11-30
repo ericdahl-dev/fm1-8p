@@ -225,7 +225,7 @@ def emit_patches_md():
     n_fields, n_params = len(params.PATCH_FIELDS), len(params.PARAMS)
     patch_bytes = NAME_MAX + 1 + (NAME_MAX + 1) % 2 + 2 * n_fields   # the name, its pad, the fields
     header, entry = _c_define("firmware/patch_store.c", "HEADER"), _c_define("firmware/patch_store.c", "ENTRY")
-    slot = _c_define("firmware/patch_store.h", "STORE_SLOT_BYTES")
+    slot = _c_define("firmware/slot_bank.h", "SB_SLOT_BYTES")
     blocks = [
         "Each patch is its name (12 characters and the end) and one `uint16_t` per field, %d fields:\n"
         "%d bytes, %d bytes for the 32." % (n_fields, patch_bytes, 32 * patch_bytes),
