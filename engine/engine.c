@@ -1101,12 +1101,12 @@ void fm_engine_render(fm_engine *e, int16_t *out, uint32_t frames)
             if (fm_voice_active(&e->voices[k]))
                 fm_voice_render_add(&e->voices[k], &e->mod, e->mix, e->mix_right, n);
         /* sum of the voices (Q8.24) times the mix gain (Q1.30), through the source lowpass (#299) */
-        fm_out_mix_block(e->mix, n, e->mix_gain, e->source_lp_a, &e->source_lp);
+        FM_FAR(fm_out_mix_block)(e->mix, n, e->mix_gain, e->source_lp_a, &e->source_lp);
         if (fm_chorus_is_on(&e->chorus)) {
-            fm_chorus_process_block(&e->chorus, e->mix, e->mix_right, n);
-            fm_out_block(out, e->mix, e->mix_right, n, e->out_shift);
+            FM_FAR(fm_chorus_process_block)(&e->chorus, e->mix, e->mix_right, n);
+            FM_FAR(fm_out_block)(out, e->mix, e->mix_right, n, e->out_shift);
         } else {
-            fm_out_block(out, e->mix, NULL, n, e->out_shift);
+            FM_FAR(fm_out_block)(out, e->mix, NULL, n, e->out_shift);
         }
         advance_ticks(e, n);
         out += 2 * n;
