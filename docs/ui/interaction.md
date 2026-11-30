@@ -145,7 +145,7 @@ both 15 and 27.
 | No. | Knob | Engine parameter | Label | Shown as | Step / fast |
 | --- | --- | --- | --- | --- | --- |
 | 51 | K1 | `highpass_step` | HPF | BOOST, FLAT, 240 Hz, 560 Hz (JX order, #138) | 1 / 1 |
-| 52 | K2 | `filter_cutoff_cents` | CUTOFF | Hz, 3 significant digits; `OPEN` at 14400 | 100 ct / 400 ct |
+| 52 | K2 | `filter_cutoff_cents` | CUTOFF | Hz, 3 significant digits; `OPEN` at 14400. The knob, meter and CC span 0..14400; a converted tone's setting under 0 (VCF FREQ under 13) shows 8.18 Hz and stays on a turn down | 100 ct / 400 ct |
 | 53 | K3 | `filter_resonance_permille` | RES | 0..100 (100 self-oscillates) | 1 / 5 |
 | 54 | K4 | LFO to cutoff (pending, #172) | LFO | -- | - |
 | 55 | K1 | `filter_env_amount_cents` (its size) | ENV | 0..164 st | 1 st / 6 st |

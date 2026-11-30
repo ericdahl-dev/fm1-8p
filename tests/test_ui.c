@@ -2128,7 +2128,7 @@ TT_TEST(ui_fill_only_meters_have_a_dark_track)
 }
 
 /* #49: an incoming CC sets its parameter, 0..127 across the knob's range (interaction.md 8): CC 52 is
- * VCF CUTOFF, 0 its bottom, 127 its top, 64 in between. */
+ * VCF CUTOFF, 0 its knob's bottom, 127 its top, 64 in between. */
 TT_TEST(ui_cc_sets_its_parameter)
 {
     const fm_param_info *in = fm_param_info_get(FM_PARAM_FILTER_CUTOFF_CENTS);
@@ -2138,10 +2138,61 @@ TT_TEST(ui_cc_sets_its_parameter)
     ui_cc(&ui_u, 52, 127, 1000);
     TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS), in->max);
     ui_cc(&ui_u, 52, 0, 1100);
-    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS), in->min);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS), 0);     /* the knob's bottom */
     ui_cc(&ui_u, 52, 64, 1200);
     mid = play_get_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS);
-    TT_CHECK(mid > in->min + (in->max - in->min) * 2 / 5 && mid < in->min + (in->max - in->min) * 3 / 5);
+    TT_CHECK(mid > in->max * 2 / 5 && mid < in->max * 3 / 5);
+}
+
+/* The CUTOFF knob turns over 0..its top, as before the setting went below 0 (FM_FILTER_BASE_MIN_CENTS is for
+ * converted tones at VCF FREQ under 13): down from 0 stays 0, a click up from it is 100, and the meter and bar
+ * read 0..14400. A converted base under 0 stays where it is on a turn down (no turn down raises the cutoff);
+ * a turn up lands on the knob's range. */
+TT_TEST(ui_cutoff_knob_and_meter_read_as_before)
+{
+    uint32_t enc;
+    int32_t a, b;
+    ui_setup();
+    enc = ui_goto(FM_PARAM_FILTER_CUTOFF_CENTS);
+    ui_event(&ui_u, UI_EV_ENC | enc, -400, 100);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS), 0);
+    ui_event(&ui_u, UI_EV_ENC | enc, 1, 200);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS), 100);
+    TT_CHECK_EQ(ui_meter(FM_PARAM_FILTER_CUTOFF_CENTS, 7200),
+                (1u << ((2u * UI_METER_SEGS * 7200u + 14400u) / (2u * 14400u))) - 1u);
+    TT_CHECK_EQ(ui_meter(FM_PARAM_FILTER_CUTOFF_CENTS, 0), 0u);
+    ui_meter_bar(FM_PARAM_FILTER_CUTOFF_CENTS, 7200, 44, &a, &b);
+    TT_CHECK_EQ(b, 22);
+    ui_meter_bar(FM_PARAM_FILTER_CUTOFF_CENTS, -634, 44, &a, &b);
+    TT_CHECK_EQ(b, 0);
+    play_set_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS, -634);
+    ui_event(&ui_u, UI_EV_ENC | enc, -1, 300);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS), -634);
+    ui_event(&ui_u, UI_EV_ENC | enc, 1, 400);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS), 0);
+}
+
+/* CUTOFF's setting goes below 0 (FM_FILTER_BASE_MIN_CENTS, where VCF FREQ under 13 sits: it plays as 0 alone),
+ * but its CC spans 0..its top, as before: CC 0 is the lowest cutoff and CC 64 lands where it did, not ~7
+ * semitones darker with a stretch of CC values that do nothing alone. A setting at or under 0 sends CC 0. */
+TT_TEST(ui_cc_spans_the_cutoff_from_0)
+{
+    uint32_t ui_out_ms = 100000u, enc, cc = 0, v = 99;
+    ui_setup();
+    ui_u.set.cc_map = UI_CC_MAP_JX;
+    ui_cc(&ui_u, 52, 127, 1000);
+    ui_cc(&ui_u, 52, 0, 1100);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS), 0);
+    ui_cc(&ui_u, 52, 64, 1200);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS), (14400 * 64 + 63) / 127);
+    ui_u.set.cc_send = 1;
+    enc = ui_goto(FM_PARAM_FILTER_CUTOFF_CENTS);
+    play_set_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS, FM_FILTER_BASE_MIN_CENTS);   /* a converted base */
+    ui_event(&ui_u, UI_EV_ENC | enc, -1, 1300);                /* (a turn down: it stays, and sends) */
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS), FM_FILTER_BASE_MIN_CENTS);
+    TT_CHECK(ui_cc_out(&ui_u, ui_out_ms += 20u, &cc, &v));
+    TT_CHECK_EQ(cc, 52u);
+    TT_CHECK_EQ(v, 0u);
 }
 
 /* The mod wheel (#41): neither CC map takes CC1 (JX moves the 0x section away, STANDARD has none), so
@@ -2670,8 +2721,8 @@ TT_TEST(ui_cc_map_standard_is_kiwis_with_the_common_four)
     ui_setup();                                                          /* (the default map) */
     ui_cc(&ui_u, 74, 127, 0);                                            /* a generic cutoff knob */
     TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS), fm_param_info_get(FM_PARAM_FILTER_CUTOFF_CENTS)->max);
-    ui_cc(&ui_u, 23, 0, 100);                                            /* Kiwi's */
-    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS), fm_param_info_get(FM_PARAM_FILTER_CUTOFF_CENTS)->min);
+    ui_cc(&ui_u, 23, 0, 100);                                            /* Kiwi's: the knob's bottom */
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS), 0);
     TT_CHECK(!ui_cc(&ui_u, 52, 127, 200));                               /* JX's number: nothing here */
     ui_u.set.cc_send = 1;                                                /* out on Kiwi's number */
     ui_event(&ui_u, UI_EV_ENC | ui_goto(FM_PARAM_FILTER_CUTOFF_CENTS), 3, 300);
@@ -2943,6 +2994,8 @@ static void run_ui_tests(void)
     TT_RUN(ui_cc_send_sends_knob_turns);
     TT_RUN(ui_cc_send_is_rate_bounded);
     TT_RUN(ui_cc_sets_its_parameter);
+    TT_RUN(ui_cc_spans_the_cutoff_from_0);
+    TT_RUN(ui_cutoff_knob_and_meter_read_as_before);
     TT_RUN(ui_cc_redraws_its_column_and_keeps_the_focus);
     TT_RUN(ui_cc_choices_take_bands_and_times_their_table);
     TT_RUN(ui_cc_pickup_waits_for_the_value);

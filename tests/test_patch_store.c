@@ -135,6 +135,22 @@ TT_TEST(store_value_out_of_range_loads_clamped)
     TT_CHECK(lo);
 }
 
+/* A saved cutoff loads as it was saved: values from before the setting went below 0 (0..14400) as they were,
+ * and a converted base under 0 (down to FM_FILTER_BASE_MIN_CENTS) as itself, not clamped to 0. */
+TT_TEST(store_cutoff_loads_as_saved)
+{
+    static store_patch in, out;
+    static const int32_t CUT[] = { 0, 100, 7257, 14400, -634, FM_FILTER_BASE_MIN_CENTS };
+    uint32_t k, used;
+    for (k = 0; k < sizeof CUT / sizeof CUT[0]; k++) {
+        store_from_factory(7, &in);
+        in.v[FM_PARAM_FILTER_CUTOFF_CENTS] = CUT[k];
+        used = store_encode(&in, store_rec);
+        TT_CHECK_EQ(store_decode(store_rec, used, &out), 0);
+        TT_CHECK_EQ(out.v[FM_PARAM_FILTER_CUTOFF_CENTS], CUT[k]);
+    }
+}
+
 /* The tags never move: a record saved today must load into the same params on every later firmware.
  * Tag n's param, by its engine name, as first released (append new tags at the end only). */
 static const char *const STORE_TAG_NAMES[] = {
@@ -416,6 +432,7 @@ static void run_patch_store_tests(void)
     TT_RUN(store_record_from_newer_firmware_skips_unknown_params);
     TT_RUN(store_empty_or_damaged_slot_reads_empty);
     TT_RUN(store_value_out_of_range_loads_clamped);
+    TT_RUN(store_cutoff_loads_as_saved);
     TT_RUN(store_tags_keep_their_params);
     TT_RUN(store_every_param_has_one_tag_and_fits_int16);
     TT_RUN(store_slot_survives_a_power_cycle);
