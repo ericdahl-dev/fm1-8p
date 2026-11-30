@@ -304,6 +304,7 @@ def generated_params():
             "firmware/patch_store_tags.h": emit_store_tags_h(),
             "firmware/ui_params.h": emit_ui_params_h(),
             "engine/cutoff_curve.h": cutoff_curve.emit_h(),
+            "firmware/jx8p_tables.h": emit_jx8p_tables_h(),
             "docs/patches.md": emit_patches_md()}
 
 
@@ -548,6 +549,28 @@ def octave_and_semis(total):
     return octave, total - 12 * octave
 
 
+def fine_cents(v):
+    """DCO-2 FINE, 0..127, in cents. PG-8X centers FINE at 67, about 100 cents over 0..127 (#256,
+    measured on PG-8X 3.0: -54.2 at 0, -4.5 at 64, +45.7 at 127 re A440, with DCO-1 itself 1.5 flat
+    there)."""
+    return rnd((v - 67) * 100 / 127)
+
+
+def lfo_rate_centihz(v):
+    """LFO RATE, 0..127, in hundredths of a Hz. PG-8X 2.0.13: 0.537 Hz at 64, x 2.664 every 16 steps
+    (25.4 Hz at 127), from 32 up. Below 32 PG-8X flattens near 0.05 Hz (0.050 Hz measured at 16):
+    the curve stops there (at 25)."""
+    return max(5, rnd(53.7 * 2.664 ** ((v - 64) / 16)))
+
+
+def lfo_pitch_cents(v):
+    """DCO-1 or DCO-2 LFO, 0..127, as the vibrato's peak in cents (#58). PG-8X 2.0.13: linear, 4.72
+    cents of peak per step (599 cents at 127), the same law for both. #330: the 2..98 % spread read
+    4.5 a step, but it reads a triangle's peak about 0.95 low; the same measure on ours read 0.952 of
+    PG-8X's at bytes 32, 64, 127."""
+    return rnd(4.72 * v)
+
+
 def to_engine(tone):
     """One tone's engine values: {field name: value}, field names as in firmware/patches.h."""
     p = tone.params
@@ -560,15 +583,13 @@ def to_engine(tone):
     # each DCO plays its own range and tune: octave plus coarse semitones (#108)
     e["OSC1_OCTAVE"], e["OSC1_COARSE_SEMIS"] = octave_and_semis(pitch_semis(p[DCO1_RANGE], p[DCO1_TUNE]))
     e["OSC2_OCTAVE"], e["OSC2_COARSE_SEMIS"] = octave_and_semis(pitch_semis(p[DCO2_RANGE], p[DCO2_TUNE]))
-    # PG-8X centers FINE at 67, about 100 cents over 0..127 (#256, measured on PG-8X 3.0: -54.2 at 0,
-    # -4.5 at 64, +45.7 at 127 re A440, with DCO-1 itself 1.5 flat there)
-    e["OSC2_FINE_CENTS"] = rnd((p[DCO2_FINE] - 67) * 100 / 127)
+    e["OSC2_FINE_CENTS"] = fine_cents(p[DCO2_FINE])
     # The mixer sums the DCOs, each at its level byte over 127. MIX ENV adds depth x envelope to
     # DCO-2's byte (inverted: takes it away), clamped to 0..127: PG-8X 2.0.13, measured (#102).
     l1, l2 = p[MIX_DCO1], p[MIX_DCO2]
     src, sign = env_mode(p[MIX_ENV_MODE])
-    e["OSC1_LEVEL_PERMILLE"], e["OSC2_LEVEL_PERMILLE"] = rnd(1000 * l1 / 127), rnd(1000 * l2 / 127)
-    e["OSC_MIX_ENV_PERMILLE"] = sign * rnd(1000 * p[MIX_ENV] / 127)
+    e["OSC1_LEVEL_PERMILLE"], e["OSC2_LEVEL_PERMILLE"] = permille(l1), permille(l2)
+    e["OSC_MIX_ENV_PERMILLE"] = sign * permille(p[MIX_ENV])
     e["OSC_MIX_ENV_SOURCE"] = 1 if src == ENV2 else 0     # envelope 2, apart from a gate (#63)
     xmod = switch(p[DCO_XMOD])
     e["OSC_SYNC"] = 1 if xmod in (1, 2) else 0
@@ -596,15 +617,10 @@ def to_engine(tone):
              FILTER_ENV_SOURCE=1 if src == ENV2 else 0,                   # as MIX ENV's
              FILTER_ENV_AMOUNT_CENTS=sign * filter_env_cents(p[VCF_ENV]))
     e["LFO_WAVE"] = LFO_WAVE[switch(p[LFO_WF])]
-    # PG-8X 2.0.13: 0.537 Hz at 64, x 2.664 every 16 steps (25.4 Hz at 127), from 32 up. Below 32
-    # PG-8X flattens near 0.05 Hz (0.050 Hz measured at 16): the curve stops there (at 25)
-    e["LFO_RATE_CENTIHZ"] = max(5, rnd(53.7 * 2.664 ** ((p[LFO_RATE] - 64) / 16)))
-    e["LFO_DELAY_MS"] = rnd(1000 * p[LFO_DELAY] / 127)   # PG-8X 2.0.13 (#384); the fade takes twice that
-    # a vibrato depth per oscillator (#58). PG-8X 2.0.13: linear, 4.72 cents of peak per step (599
-    # cents at 127), the same law for both. #330: the 2..98 % spread read 4.5 a step, but it reads a
-    # triangle's peak about 0.95 low; the same measure on ours read 0.952 of PG-8X's at bytes 32, 64, 127
-    e["LFO_PITCH_CENTS"] = rnd(4.72 * p[DCO1_LFO])
-    e["LFO_PITCH_OSC2_CENTS"] = rnd(4.72 * p[DCO2_LFO])
+    e["LFO_RATE_CENTIHZ"] = lfo_rate_centihz(p[LFO_RATE])
+    e["LFO_DELAY_MS"] = permille(p[LFO_DELAY])  # ms: PG-8X 2.0.13 (#384); the fade takes twice that
+    e["LFO_PITCH_CENTS"] = lfo_pitch_cents(p[DCO1_LFO])
+    e["LFO_PITCH_OSC2_CENTS"] = lfo_pitch_cents(p[DCO2_LFO])
     e["CHORUS_MODE"] = min(switch(p[CHORUS]), 2)
     e["AMP_DYNA"] = switch(p[VCA_DYNA])         # the DYNAMICS curve (engine/dyna.c), as PG-8X plays it
     # DCO ENV (#58, #328): dco_env_cents at full envelope, linear in the envelope, the same on
@@ -620,6 +636,45 @@ def to_engine(tone):
     e["FILTER_ENV_DYNA"] = switch(p[VCF_DYNA])    # the engine's DYNAMICS curve (engine/dyna.c)
     e["AMP_LEVEL_PERMILLE"] = amp_level_permille(p[VCA_LEVEL])
     return e
+
+
+# The per-byte curves the device's converter (firmware/jx8p.c) reads from tables: (C name, the
+# function, what it gives). The rest of to_engine is switches and integer sums, written there again.
+DEVICE_TABLES = (
+    ("JX8P_ATTACK_MS", attack_ms, "ENV ATTACK as ms (attack_ms)"),
+    ("JX8P_DECAY_MS", decay_ms, "ENV DECAY as tau in ms (decay_ms)"),
+    ("JX8P_RELEASE_MS", release_ms, "ENV RELEASE as tau in ms (release_ms)"),
+    ("JX8P_PERMILLE", permille, "a knob as 0..1000: levels, sustain, MIX ENV, VCF LFO, LFO DELAY ms"),
+    ("JX8P_AMP_LEVEL", amp_level_permille, "VCA LEVEL as per mille (amp_level_permille)"),
+    ("JX8P_RESONANCE", resonance_permille, "VCF RES as per mille (resonance_permille)"),
+    ("JX8P_KEY_TRACK", key_track_permille, "VCF KEY as the key track (key_track_permille)"),
+    ("JX8P_FILTER_ENV", filter_env_cents, "VCF ENV as linear cents (filter_env_cents)"),
+    ("JX8P_DCO_ENV", dco_env_cents, "DCO ENV as cents (dco_env_cents)"),
+    ("JX8P_LFO_RATE", lfo_rate_centihz, "LFO RATE as 1/100 Hz (lfo_rate_centihz)"),
+    ("JX8P_LFO_PITCH", lfo_pitch_cents, "DCO LFO as vibrato cents (lfo_pitch_cents)"),
+    ("JX8P_FINE", fine_cents, "DCO-2 FINE as cents (fine_cents)"),
+)
+
+
+def emit_jx8p_tables_h():
+    """firmware/jx8p_tables.h: DEVICE_TABLES, each byte 0..127's value."""
+    out = ["/* The JX-8P converter's per-byte curves for the device (firmware/jx8p.c), each byte 0..127's",
+           " * value. Generated by tools/jx8p.py (DEVICE_TABLES): do not edit, run `make generate`. */",
+           "#ifndef FM1_8P_JX8P_TABLES_H",
+           "#define FM1_8P_JX8P_TABLES_H",
+           "#include <stdint.h>",
+           ""]
+    for name, fn, what in DEVICE_TABLES:
+        vals = [fn(v) for v in range(128)]
+        assert all(-32768 <= x <= 32767 for x in vals), name
+        out.append("/* %s */" % what)
+        out.append("static const int16_t %s[128] = {" % name)
+        for i in range(0, 128, 16):
+            out.append("    " + ", ".join(str(x) for x in vals[i:i + 16]) + ",")
+        out.append("};")
+        out.append("")
+    out.append("#endif")
+    return "\n".join(out) + "\n"
 
 
 def generate(syx_path):
