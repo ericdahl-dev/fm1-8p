@@ -43,7 +43,35 @@ TT_TEST(jx8p_tone_converts_the_factory_dump_as_jx8p_py_does)
     TT_CHECK_EQ(off, 0);
 }
 
+/* a tone named by the 10 bytes n, the rest the factory tone 1's: its name as converted */
+static const char *named(const char *n, char *out)
+{
+    static uint8_t d[40][JX8P_APR_DATA];
+    patch t;
+    if (factory_aprs(d, 40) != PATCH_COUNT)
+        return "(no factory dump)";
+    memcpy(d[0], n, 10);
+    jx8p_tone(d[0], &t);
+    memcpy(out, t.name, sizeof t.name);
+    return out;
+}
+
+/* A dump's names are not the factory's: a NUL inside, lower case, spaces at the start, bytes past
+ * 7 bits. A name keeps what the display font draws, upper case, trimmed. */
+TT_TEST(jx8p_tone_names_keep_what_the_font_draws_in_upper_case)
+{
+    char n[PATCH_NAME_MAX + 1u];
+    TT_CHECK(strcmp(named("GARLAND\0E ", n), "GARLAND E") == 0);
+    TT_CHECK(strcmp(named(" INIT     ", n), "INIT") == 0);
+    TT_CHECK(strcmp(named("soft pad 2", n), "SOFT PAD 2") == 0);
+    TT_CHECK(strcmp(named("A\x7f\xff\x01" "B-C.  ", n), "A   B-C.") == 0);
+    TT_CHECK(strcmp(named("          ", n), "") == 0);
+    TT_CHECK(strcmp(named("\0\0\0\0\0\0\0\0\0\0", n), "") == 0);
+    TT_CHECK(strcmp(named("ABCDEFGHIJ", n), "ABCDEFGHIJ") == 0);
+}
+
 static void run_jx8p_tests(void)
 {
     TT_RUN(jx8p_tone_converts_the_factory_dump_as_jx8p_py_does);
+    TT_RUN(jx8p_tone_names_keep_what_the_font_draws_in_upper_case);
 }
