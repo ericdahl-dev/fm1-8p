@@ -45,7 +45,7 @@ expect_ok "each with its own reference, and a user bank with its .syx and name" 
 : >"$T/log"; echo 3 >"$T/fail-user1"
 sh tools/scorecard-banks.sh "$T/banks" abc1234 >"$T/run" 2>&1; got=$?
 if [ "$got" -eq 3 ]; then ok "a failing bank stops the run with its status"; else fail "a failing bank stops the run with its status (got $got)"; fi
-expect_ok "and the banks after it are not scored" test "$(wc -l <"$T/log")" -eq 2
+expect_ok "and the banks after it are not scored" test "$(($(wc -l <"$T/log")))" -eq 2
 expect_ok "and the run says which bank failed" grep -q "bank user1 failed" "$T/run"
 rm -f "$T/fail-user1"
 
@@ -78,13 +78,13 @@ expect_ok "still scores the factory line as the factory bank" \
 : >"$T/log"
 printf '#!/bin/sh\ncat >/dev/null\nexec sh "%s" "$@"\n' "$T/stub.sh" >"$T/reader.sh"
 expect_ok "a run whose scorecard reads stdin" env SCORECARD_SH="$T/reader.sh" sh tools/scorecard-banks.sh "$T/banks" abc1234
-expect_ok "still scores every bank" test "$(wc -l <"$T/log")" -eq 3
+expect_ok "still scores every bank" test "$(($(wc -l <"$T/log")))" -eq 3
 
 # Comment lines (#) and blank lines are skipped.
 : >"$T/log"
 { echo "# the banks, factory first"; echo; cat "$T/banks"; echo; } >"$T/banks-commented"
 expect_ok "a list with comments and blank lines" sh tools/scorecard-banks.sh "$T/banks-commented" abc1234
-expect_ok "scores just its banks" test "$(wc -l <"$T/log")" -eq 3
+expect_ok "scores just its banks" test "$(($(wc -l <"$T/log")))" -eq 3
 
 # No list, or one that can't be read: a usage error, and nothing scored.
 : >"$T/log"
@@ -94,6 +94,14 @@ expect_ok "that says how to call it" grep -q "usage: tools/scorecard-banks.sh LI
 sh tools/scorecard-banks.sh "$T/none" abc1234 >"$T/run" 2>&1; got=$?
 if [ "$got" -eq 2 ]; then ok "a list that can't be read stops before scoring (exit 2)"; else fail "a list that can't be read stops before scoring (exit 2, got $got)"; fi
 expect_ok "and scores nothing" test ! -s "$T/log"
+printf '# nothing yet\n\n' >"$T/empty"
+sh tools/scorecard-banks.sh "$T/empty" abc1234 >"$T/run" 2>&1; got=$?
+if [ "$got" -eq 2 ]; then ok "a list with no banks is an error (exit 2), not a run of none"; else fail "a list with no banks is an error (exit 2, got $got)"; fi
+printf 'user2\n' >"$T/subset-empty"
+: >"$T/log"
+sh -c 'SCORECARD_SUBSET="$1/subset-empty" sh tools/scorecard-banks.sh "$1/banks" abc1234' _ "$T" >"$T/run" 2>&1; got=$?
+if [ "$got" -eq 2 ]; then ok "a subset line naming a bank with no tones is an error (exit 2)"; else fail "a subset line naming a bank with no tones is an error (exit 2, got $got)"; fi
+expect_ok "and that bank is not scored in full instead" test "$(grep -c "name=user2" "$T/log")" -eq 0
 
 # tools/scorecard.sh itself takes a tone list (SCORECARD_TONES) to scorecard.py's --tones. Run from a scratch
 # repo holding the script and a Makefile whose render "builds" at once, with a Python that logs its
@@ -106,13 +114,17 @@ echo '{}' >"$T/ref/manifest.json"
 git -C "$R" init -q && git -C "$R" add . &&
     git -C "$R" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m t
 : >"$T/pylog"
+unset SCORECARD_MATCH SCORECARD_BANK SCORECARD_BANK_NAME SCORECARD_CACHE SCORECARD_TONES
 expect_ok "a scorecard run with SCORECARD_TONES" env SCORECARD_REF="$T/ref" SCORECARD_PYTHON="$T/python" \
     SCORECARD_HISTORY="$T/h.jsonl" SCORECARD_TONES="2 3 11" sh "$R/tools/scorecard.sh" HEAD
 expect_ok "passes the tones to scorecard.py" grep -q -- "--tones 2 3 11" "$T/pylog"
 : >"$T/pylog"
 expect_ok "a scorecard run without it" env SCORECARD_REF="$T/ref" SCORECARD_PYTHON="$T/python" \
     SCORECARD_HISTORY="$T/h.jsonl" sh "$R/tools/scorecard.sh" HEAD
-expect_fail "passes no tone list" grep -q -- "--tones" "$T/pylog"
+expect_ok "runs scorecard.py" grep -q -- "--tree" "$T/pylog"
+expect_fail "and passes no tone list" grep -q -- "--tones" "$T/pylog"
+sh -c 'SCORECARD_REF="$1/ref" SCORECARD_PYTHON="$1/python" SCORECARD_HISTORY="$1/h.jsonl" SCORECARD_TONES="2 *" sh "$1/repo/tools/scorecard.sh" HEAD' _ "$T" >"$T/run" 2>&1; got=$?
+if [ "$got" -eq 2 ]; then ok "a tone list that isn't tone numbers stops it (exit 2)"; else fail "a tone list that isn't tone numbers stops it (exit 2, got $got)"; fi
 
 echo
 echo "$run tests, $failed failed"

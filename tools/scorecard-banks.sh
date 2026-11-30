@@ -23,11 +23,24 @@ list=$1; shift
 [ -z "${SCORECARD_SUBSET:-}" ] || [ -r "$SCORECARD_SUBSET" ] || die "$SCORECARD_SUBSET: no such subset file, or it can't be read"
 sc=${SCORECARD_SH:-$ROOT/tools/scorecard.sh}
 tab=$(printf '\t')
+# the bank's fixed subset, when SCORECARD_SUBSET names it; "" otherwise: every tone
+subset() {
+    [ -z "${SCORECARD_SUBSET:-}" ] ||
+        awk -v n="$1" '$1 == n { $1 = ""; sub(/^ +/, ""); print; exit }' "$SCORECARD_SUBSET"
+}
+# before anything is scored: the list has a bank, and the subset names none without tones (that would score
+# the whole bank)
+banks=0
 while IFS="$tab" read -r name ref syx; do
     case $name in ""|"#"*) continue ;; esac
-    tones=   # the bank's fixed subset, when SCORECARD_SUBSET names it; else every tone
-    [ -n "${SCORECARD_SUBSET:-}" ] &&
-        tones=$(awk -v n="$name" '$1 == n { $1 = ""; sub(/^ +/, ""); print; exit }' "$SCORECARD_SUBSET")
+    banks=$((banks + 1))
+    [ -z "${SCORECARD_SUBSET:-}" ] || awk -v n="$name" '$1 == n && NF == 1 { bad = 1 } END { exit bad }' \
+        "$SCORECARD_SUBSET" || die "$SCORECARD_SUBSET: bank $name has no tones"
+done <"$list"
+[ "$banks" -gt 0 ] || die "$list: no banks"
+while IFS="$tab" read -r name ref syx; do
+    case $name in ""|"#"*) continue ;; esac
+    tones=$(subset "$name")
     if [ -n "$syx" ]; then   # a user bank
         SCORECARD_REF=$ref SCORECARD_BANK=$syx SCORECARD_BANK_NAME=$name SCORECARD_TONES=$tones sh "$sc" "$@" </dev/null
     else                     # the factory bank, whatever bank the caller's environment names

@@ -633,7 +633,8 @@ def run(tree, commit, ref, history, work=None, match=None, bank=None, bank_name=
                     json.dump(got, fh)
                 os.replace(hit + ".tmp", hit)
         rows.append({**tone_row(commit, date, i, names[i], got["score"], ref_id, bank_name),
-                     "ruler_noise_db": got["ruler_noise_db"], "draws": draw_info})
+                     "ruler_noise_db": got["ruler_noise_db"], "draws": draw_info,
+                     **({"tones": tones} if tones is not None else {})})   # a subset run's rows say so
     params = []
     if match:
         import glob
@@ -644,8 +645,9 @@ def run(tree, commit, ref, history, work=None, match=None, bank=None, bank_name=
     return rows
 
 
-def missing_base(history, commit, ref, bank="factory"):
-    """Why rows_for found no rows for COMMIT: rows on another schema only (score it again), or none."""
+def missing_base(history, commit, ref, bank="factory", tones=None):
+    """Why rows_for found no rows for COMMIT: rows on another schema only (score it again), rows on this one
+    but not on the tone set TONES, or none."""
     try:
         with open(history) as fh:
             rows = [json.loads(line) for line in fh if line.strip()]
@@ -653,22 +655,28 @@ def missing_base(history, commit, ref, bank="factory"):
         rows = []
     other = sorted({r.get("schema") for r in rows if r.get("kind") == "tone" and r.get("commit") == commit
                     and r.get("ref") == ref and r.get("bank", "factory") == bank})
+    if SCHEMA in other:
+        on = " ".join(map(str, sorted(set(tones)))) if tones else "the whole bank"
+        return (f"scorecard: {commit} has no run on tones {on} of this bank: score it on the same tones "
+                "(SCORECARD_TONES) to compare") if tones else f"scorecard: {commit} has no run on {on}"
     if other:
         return (f"scorecard: {commit} has rows on schema {', '.join(map(str, other))} only, not {SCHEMA}: "
                 f"score it again (make scorecard COMMIT={commit}) to compare")
     return f"scorecard: no rows for {commit} against this reference in {history}"
 
 
-def rows_for(history, commit, ref, bank="factory"):
+def rows_for(history, commit, ref, bank="factory", tones=None):
     """The tone rows of COMMIT's latest run of BANK against reference REF in HISTORY on this SCHEMA, or
-    None: a run on another ruler is not comparable, so it doesn't count."""
+    None: a run on another ruler is not comparable, so it doesn't count. With TONES, the latest run on just
+    those tones (a fixed subset); without, the latest run of the whole bank."""
+    want = sorted(set(tones)) if tones else None
     try:
         with open(history) as fh:
             rows = [json.loads(line) for line in fh if line.strip()]
     except OSError:
         return None
     rows = [r for r in rows if r.get("kind") == "tone" and r.get("commit") == commit and r.get("ref") == ref
-            and r.get("bank", "factory") == bank and r.get("schema") == SCHEMA]
+            and r.get("bank", "factory") == bank and r.get("schema") == SCHEMA and r.get("tones") == want]
     if not rows:
         return None
     last = max(r["date"] for r in rows)
@@ -741,13 +749,13 @@ def main(argv=None):
         ap.error("--bank needs a --bank-name")
     rows = run(a.tree, a.commit, a.ref, a.history, a.work, a.match, a.bank, a.bank_name, a.cache, a.tones)
     asked = a.base is not None                   # (--base "" is a base asked for, and not found: exit 2)
-    base = rows_for(a.history, a.base, rows[0]["ref"], a.bank_name) if asked else None
+    base = rows_for(a.history, a.base, rows[0]["ref"], a.bank_name, a.tones) if asked else None
     note = base_note(a.root, a.commit, a.base) if a.base and a.root else None
     if note:
         print(note)
     print(f"bank: {a.bank_name}")
     if asked and base is None:
-        print(missing_base(a.history, a.base, rows[0]["ref"], a.bank_name))
+        print(missing_base(a.history, a.base, rows[0]["ref"], a.bank_name, a.tones))
     print(report(rows, base))
     if rows and all("ruler_noise_db" in r for r in rows):
         print("\n" + noise_line([r["ruler_noise_db"] for r in rows]))

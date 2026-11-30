@@ -28,6 +28,7 @@ die() { echo "scorecard: $*" >&2; exit 2; }
 [ $# -ge 1 ] || die "usage: scorecard.sh COMMIT [BASE]"
 [ -n "${SCORECARD_REF:-}" ] || { [ -n "${FM1_REF:-}" ] && SCORECARD_REF=$FM1_REF/pg8x/scorecard/v5; } ||
     die "set SCORECARD_REF to the PG-8X reference folder (or FM1_REF: its pg8x/scorecard/v5)"
+case ${SCORECARD_TONES:-} in *[!0-9\ ]*) die "SCORECARD_TONES: tone numbers, as \"2 3 11\" (got ${SCORECARD_TONES})" ;; esac
 [ -f "$SCORECARD_REF/manifest.json" ] || die "$SCORECARD_REF: no manifest.json (the PG-8X reference: v5)"
 c=$(git -C "$ROOT" rev-parse --verify --quiet "$1^{commit}") || die "$1: not a commit"
 s=$(git -C "$ROOT" rev-parse --short "$c")
