@@ -12,11 +12,17 @@ import jx8p  # noqa: E402
 
 
 class CurveTest(unittest.TestCase):
-    # the converter plays VCF FREQ through the one curve: rounded, and held at note 0 below it
+    # the converter plays VCF FREQ through the one curve, rounded, below note 0 too: PG-8X 2.0.13 adds VCF ENV and
+    # KEY to a low FREQ in knob steps and clamps only the sum, so FREQ under 13 keeps its value (the engine plays a
+    # setting under 0 as 0, but lifts it from there)
     def test_the_converter_plays_the_one_curve(self):
         for v in range(128):
-            self.assertEqual(jx8p.cutoff_cents(v), max(0, jx8p.rnd(cutoff_curve.cents(v))), v)
+            self.assertEqual(jx8p.cutoff_cents(v), jx8p.rnd(cutoff_curve.cents(v)), v)
         self.assertEqual(jx8p.LINEAR_CENTS_PER_STEP, cutoff_curve.cents_per_step())
+
+    # FREQ 0, the lowest setting, is the engine's lowest cutoff setting (engine/filter.h FM_FILTER_BASE_MIN_CENTS)
+    def test_freq_0_is_the_engines_lowest_setting(self):
+        self.assertEqual(jx8p.cutoff_cents(0), jx8p.c_constants()["FM_FILTER_BASE_MIN_CENTS"])
 
     # the header holds the constants it's generated from, by name
     def test_the_header_defines_the_constants(self):
