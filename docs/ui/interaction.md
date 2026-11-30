@@ -379,10 +379,11 @@ sender, while FM1-8P plays:
 
     tools/dock.py send BANK.syx --arg 51
 
-- **What it takes:** every APR message in the file (a tone as a JX-8P, MKS-70
+- **What it takes:** every JX-8P tone in the file (an APR message as a JX-8P
   or PG-8X sends it: `F0 41 35 0n 21 20 01`, 59 data bytes, `F7`), in order,
   on any MIDI channel. Other messages, such as the program writes a bank dump
-  has after each tone (`F0 41 34 ...`), are skipped. A file of single tones
+  has after each tone (`F0 41 34 ...`) or other Roland formats, are skipped,
+  as `tools/jx8p.py` skips them. A file of single tones
   can be joined into one first (`cat *.syx > bank.syx`).
 - **Where:** `--arg` is the first slot, as the panel numbers it (11..88). The
   tones fill the slots from there on, overwriting what is in them. Tones past
@@ -397,13 +398,18 @@ sender, while FM1-8P plays:
   The reason shows in the footer (`IMPORT: BAD FILE`, ...) and goes back to the
   computer as a code. While the slots are still being read at power-on, while
   SAVE is open or waiting, or while the last import still waits to be written,
-  a file is refused as busy (`IMPORT: BUSY, TRY AGAIN`).
+  a file is refused as busy (`IMPORT: BUSY, TRY AGAIN`). A sender that goes on
+  after a refusal gets the rest of the file refused too; the screen keeps the
+  first reason.
 - **Writing:** the tones are in the slots at once (PRESETS and program change
   find them). Each flash bank they touched is written once, when nothing sounds,
   as SAVE waits (a bank's write stalls the sound for about 100 ms). Then the
-  footer shows `IMPORTED 32 51-88`. A write that fails shows `IMPORT NOT
-  SAVED`, and those slots go back to what flash holds. Switching to another
-  module writes what still waits.
+  footer shows `IMPORTED 32 51-88`. A running sequencer counts as sound: the
+  write waits until it stops. A write that fails shows `IMPORT NOT SAVED` (or
+  `IMPORT PART SAVED` when one of two banks was written), and those slots go
+  back to what flash holds; if the failed write took the bank with it, the
+  slots stay as they are in RAM, and the next save into that bank writes
+  them. Switching to another module writes what still waits.
 - An import over the slot that plays leaves the sound as it is, as an edit:
   the slot no longer holds it.
 
