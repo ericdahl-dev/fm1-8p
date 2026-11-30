@@ -173,3 +173,48 @@ uint32_t syx_tick(syx_import *im, play *p)
         return SYX_TICK_NONE;                   /* (the next bank on a later pass: one stall each) */
     return im->failed ? SYX_TICK_FAILED : SYX_TICK_WRITTEN;
 }
+
+/* n's digits at s: past them */
+static char *put_u(char *s, uint32_t n)
+{
+    if (n >= 10u)
+        s = put_u(s, n / 10u);
+    *s++ = (char)('0' + n % 10u);
+    return s;
+}
+
+static char *put_s(char *s, const char *t)
+{
+    while (*t)
+        *s++ = *t++;
+    return s;
+}
+
+/* user slot 0..63 as the panel numbers it, 11..88 */
+static uint32_t panel(uint32_t s) { return 10u * (s / 8u + 1u) + s % 8u + 1u; }
+
+void syx_note(const syx_import *im, char *s)
+{
+    if (im->failed || !im->count) {
+        *put_s(s, "IMPORT NOT SAVED") = '\0';
+        return;
+    }
+    s = put_s(s, "IMPORTED ");
+    s = put_u(s, im->count);
+    *s++ = ' ';
+    s = put_u(s, panel(im->first));
+    *s++ = '-';
+    *put_u(s, panel(im->first + im->count - 1u)) = '\0';
+}
+
+const char *syx_refusal(int code)
+{
+    switch (code) {
+    case SYX_E_SLOT: return "IMPORT: NO SLOT (11..88)";
+    case SYX_E_GARBLED: return "IMPORT: BAD FILE";
+    case SYX_E_NONE: return "IMPORT: NO JX-8P TONES";
+    case SYX_E_BUSY: return "IMPORT: BUSY, TRY AGAIN";
+    case SYX_E_BIG: return "IMPORT: FILE TOO BIG";
+    default: return "IMPORT: SEND BROKE OFF";   /* a frame out of order, or the file cut short */
+    }
+}

@@ -382,8 +382,74 @@ TT_TEST(syx_an_import_over_the_slot_playing_leaves_it_edited)
     TT_CHECK_EQ(ui_p.prog_gone, 1u);
 }
 
+/* The screen's note: what went where once flash has it, or that it did not; each refusal's reason.
+ * Each fits the footer (28 characters, ui_hammer's). */
+TT_TEST(syx_notes_say_what_went_where_and_why_not)
+{
+    char s[32];
+    int code;
+    uint32_t n;
+    syx_setup();
+    n = syx_tones(syx_file, 0, 2);
+    TT_CHECK_EQ(syx_send(syx_file, n, 11, 256), SYX_OK);
+    TT_CHECK_EQ(syx_tick(&syx_im, &ui_p), SYX_TICK_WRITTEN);
+    syx_note(&syx_im, s);
+    TT_CHECK(strcmp(s, "IMPORTED 2 11-12") == 0);
+    syx_setup();
+    n = syx_tones(syx_file, 0, 32);
+    TT_CHECK_EQ(syx_send(syx_file, n, 51, 256), SYX_OK);
+    (void)syx_tick(&syx_im, &ui_p);
+    syx_note(&syx_im, s);
+    TT_CHECK(strcmp(s, "IMPORTED 32 51-88") == 0);
+    syx_setup();
+    n = syx_tones(syx_file, 0, 12);
+    TT_CHECK_EQ(syx_send(syx_file, n, 77, 256), SYX_OK);   /* 77, 78, 81..88: 10 in, 2 left out */
+    (void)syx_tick(&syx_im, &ui_p);
+    syx_note(&syx_im, s);
+    TT_CHECK(strcmp(s, "IMPORTED 10 77-88") == 0);
+    syx_setup();
+    n = syx_tones(syx_file, 0, 2);
+    TT_CHECK_EQ(syx_send(syx_file, n, 11, 256), SYX_OK);
+    store_flash.fail = 1;
+    TT_CHECK_EQ(syx_tick(&syx_im, &ui_p), SYX_TICK_FAILED);
+    syx_note(&syx_im, s);
+    TT_CHECK(strcmp(s, "IMPORT NOT SAVED") == 0);
+    TT_CHECK(strcmp(syx_refusal(SYX_E_SLOT), "IMPORT: NO SLOT (11..88)") == 0);
+    TT_CHECK(strcmp(syx_refusal(SYX_E_GARBLED), "IMPORT: BAD FILE") == 0);
+    TT_CHECK(strcmp(syx_refusal(SYX_E_NONE), "IMPORT: NO JX-8P TONES") == 0);
+    TT_CHECK(strcmp(syx_refusal(SYX_E_BUSY), "IMPORT: BUSY, TRY AGAIN") == 0);
+    TT_CHECK(strcmp(syx_refusal(SYX_E_BIG), "IMPORT: FILE TOO BIG") == 0);
+    for (code = 1; code <= SYX_E_SHORT; code++) {
+        TT_CHECK(strncmp(syx_refusal(code), "IMPORT", 6) == 0);
+        TT_CHECK(strlen(syx_refusal(code)) <= 28u);
+    }
+    TT_CHECK(strcmp(syx_refusal(SYX_E_FRAME), syx_refusal(SYX_E_SHORT)) == 0);   /* a broken send */
+    TT_CHECK(strcmp(syx_refusal(SYX_E_ORDER), syx_refusal(SYX_E_SHORT)) == 0);
+}
+
+/* The UI's side: the note as the banner (copied: the module's buffer is used again), and busy while
+ * SAVE is open or waits to write. */
+TT_TEST(syx_the_ui_shows_the_note_and_is_busy_in_save)
+{
+    char s[32] = "IMPORTED 2 11-12";
+    save_setup();
+    ui_note(&ui_u, s, 5000);
+    s[0] = 'X';
+    TT_CHECK(strcmp(ui_banner(&ui_u), "IMPORTED 2 11-12") == 0);
+    TT_CHECK(ui_u.dirty & UI_D_FOOT);
+    TT_CHECK(!ui_import_busy(&ui_u));
+    save_tap(UI_BTN_SAVE, 6000);
+    TT_CHECK_EQ(ui_u.state, UI_SAVE);
+    TT_CHECK(ui_import_busy(&ui_u));
+    ui_u.state = UI_EDIT;
+    ui_u.save_waiting = 1;
+    TT_CHECK(ui_import_busy(&ui_u));
+}
+
 static void run_syx_import_tests(void)
 {
+    TT_RUN(syx_notes_say_what_went_where_and_why_not);
+    TT_RUN(syx_the_ui_shows_the_note_and_is_busy_in_save);
     TT_RUN(syx_a_dump_fills_the_slots_from_arg_and_writes_the_bank_once);
     TT_RUN(syx_arg_is_a_panel_slot_and_none_is_refused);
     TT_RUN(syx_tones_past_88_are_left_out);

@@ -1555,6 +1555,20 @@ void ui_slot_number(const ui_slot *sl, char *s)
 
 const char *ui_banner(const ui *u) { return u->banner; }
 
+void ui_note(ui *u, const char *s, uint32_t ms)
+{
+    uint32_t i;
+    for (i = 0; i + 1u < sizeof u->note_msg && s[i]; i++)
+        u->note_msg[i] = s[i];
+    u->note_msg[i] = '\0';
+    show_banner(u, u->note_msg, ms);
+}
+
+int ui_import_busy(const ui *u)
+{
+    return u->state == UI_SAVE || u->save_waiting;
+}
+
 void ui_prog_number(uint32_t q, char *s)
 {
     if (q >= PLAY_PROG_P) {
