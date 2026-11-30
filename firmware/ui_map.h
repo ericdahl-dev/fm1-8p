@@ -99,8 +99,8 @@ typedef struct {
     uint16_t focus[3];                  /* the focus frames inward, as mixes from bg (0: none) */
     uint16_t hatch;                     /* the fill under graph curves (0: none) */
     uint8_t led_section;                /* 1: the LED digits in the section's color (the led key: none) */
-    uint8_t sky;                        /* PLAY's and the boot screen's art, the skyline: its palette,
-                                         * SKYLINE_MEMBRANE or SKYLINE_NIGHT_PANEL (firmware/skyline.h) */
+    uint8_t sky;                        /* PLAY's and the boot screen's art and its palette: SKYLINE_MEMBRANE
+                                         * (the sunset) or SKYLINE_NIGHT_PANEL (the skyline; firmware/skyline.h) */
     uint16_t fill_only;                 /* bit per section: its color fills (chips, meters, frames) but is
                                          * too dark for text, which takes the lettering (sec_text) */
     uint16_t fill_track;                /* the meter track under a fill_only section's bar: dark enough that

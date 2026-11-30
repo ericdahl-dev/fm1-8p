@@ -152,10 +152,14 @@ osc2's level, `osc2_level_permille`, from envelope 1 or 2 as `osc_mix_env_source
 destination can be summed alone (`fm_mod_update`): a note start takes
 only its level again, so the vibrato carries on
 (`restrike_keeps_the_lfo_sums_exactly`), and a control point only its
-cutoff and mix. A destination is at rest (`fm_mod_at_rest`) with no route
-reaching it and its sum at 0; the voice's FM_BUSY_FILTER_ENV bit follows
-the cutoff's rest, and FM_BUSY_MIX the mix's (with its glide). The summing
-(`fm_mod_tick`, `fm_mod_sum`) and the getter are `static inline` in
+cutoff and mix. A control tick (`fm_mod_tick`) sums every destination but
+those two: envelopes 1 and 2 are one source each for both, scaled by VCF
+DYNAMICS for the cutoff and MIX DYNAMICS for the mix just before each is
+summed, so a tick would sum one from the other's scaling
+(`busy_cutoff_sum_stays_vcf_scaled_through_the_ticks`). A destination is
+at rest (`fm_mod_at_rest`) with no route reaching it and its sum at 0; the voice's FM_BUSY_FILTER_ENV bit follows
+the cutoff's rest, and FM_BUSY_MIX the mix's (with its glide). The tick's summing
+(`fm_mod_tick`, `fm_mod_update`) and the getter are `static inline` in
 `mod.h`, so they sit in the voice's code; only `fm_mod_reset` and
 `fm_mod_set_route` are in `mod.c`. The depths are one `fm_mod_routes` the
 engine owns and every voice shares; each voice keeps only its sums.
