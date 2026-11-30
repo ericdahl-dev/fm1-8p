@@ -198,6 +198,44 @@ TT_TEST(busy_word_never_hides_a_busy_processor)
     TT_CHECK_EQ(bad, 0);
 }
 
+/*
+ * Envelope 1 is one mod source for two destinations, scaled two ways:
+ * update_cutoff sets it by VCF DYNAMICS, update_mix by MIX DYNAMICS. The
+ * cutoff's sum must stay the VCF-scaled one through every control tick
+ * (the LFO on, so the ticks run), whatever MIX DYNAMICS is: checked
+ * sample by sample against the same patch with MIX DYNAMICS off.
+ */
+static fm_engine dyn_a, dyn_b;
+/* the 7-frame offset below puts the ticks between control points only while
+ * a tick is a whole number of control points and 7 frames isn't */
+#if (FM_LFO_TICK_FRAMES % FM_VFILTER_CTRL_SAMPLES) != 0 || (7 % FM_VFILTER_CTRL_SAMPLES) == 0
+#error "busy_cutoff_sum_stays_vcf_scaled_through_the_ticks: set its offset for these cadences"
+#endif
+TT_TEST(busy_cutoff_sum_stays_vcf_scaled_through_the_ticks)
+{
+    fm_engine *e[2] = {&dyn_a, &dyn_b};
+    uint32_t k, i, differ = 0;
+    for (k = 0; k < 2; k++) {
+        fm_engine_init(e[k], 44100u, 1);
+        fm_engine_set_param(e[k], FM_PARAM_FILTER_CUTOFF_CENTS, 4000);
+        fm_engine_set_param(e[k], FM_PARAM_FILTER_ENV_AMOUNT_CENTS, 3600);
+        fm_engine_set_param(e[k], FM_PARAM_FILTER_ENV_DYNA, 3);
+        fm_engine_set_param(e[k], FM_PARAM_FILTER_ENV_ATTACK_MS, 300);
+        fm_engine_set_param(e[k], FM_PARAM_OSC_MIX_ENV, 700);
+        fm_engine_set_param(e[k], FM_PARAM_OSC_MIX_ENV_DYNA, k ? 0 : 3);
+        fm_engine_set_param(e[k], FM_PARAM_LFO_PITCH_CENTS, 50);
+        fm_engine_render(e[k], bbuf, 7); /* the note's 16-sample cadence off the ticks' */
+        fm_engine_note_on(e[k], 57, 40);
+    }
+    for (i = 0; i < 8000; i++) {
+        for (k = 0; k < 2; k++) fm_engine_render(e[k], bbuf, 1);
+        if (fm_mod_get(&dyn_a.voices[0].mod, FM_MOD_CUTOFF) != fm_mod_get(&dyn_b.voices[0].mod, FM_MOD_CUTOFF))
+            differ++;
+    }
+    if (differ) printf("    the cutoff sum followed MIX DYNAMICS at %u of 8000 samples\n", (unsigned)differ);
+    TT_CHECK_EQ(differ, 0);
+}
+
 static void run_busy_tests(void)
 {
     TT_RUN(busy_default_patch_is_at_rest);
@@ -207,4 +245,5 @@ static void run_busy_tests(void)
     TT_RUN(busy_steal_rests_at_once);
     TT_RUN(busy_filter_says_when_it_is_a_wire);
     TT_RUN(busy_word_never_hides_a_busy_processor);
+    TT_RUN(busy_cutoff_sum_stays_vcf_scaled_through_the_ticks);
 }

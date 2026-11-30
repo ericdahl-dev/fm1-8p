@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""scorecard.py - how close fm1-8p's 32 JX-8P factory tones are to PG-8X 2.0.13 (and, from the parameter
-match harness, every tone parameter over its range). Needs numpy and scipy.
+"""scorecard.py - how close fm1-8p's tones (a bank of tones: the JX-8P factory bank, or another) are to PG-8X
+2.0.13 (and, from the parameter match harness, every tone parameter over its range). Needs numpy and scipy.
 
 The PG-8X reference renders live outside this repo (SCORECARD_REF); nothing PG-8X is committed.
 
@@ -492,11 +492,11 @@ def inharmonic_tones(tree, bank=None):
             if e.get("XMOD_AM") and not e.get("OSC_SYNC") and off_whole(e) > WHOLE_RATIO_CENTS}
 
 
-def render_tones(tree, work, bank=None, plan=None):
-    """Renders the 32 tones with TREE's build/fm1-8p-render (48 kHz, 3 s tail, 6 voices), a draw for each
+def render_tones(tree, work, bank=None, plan=None, tones=None):
+    """Renders the bank's tones with TREE's build/fm1-8p-render (48 kHz, 3 s tail, 6 voices), a draw for each
     (lead ticks, DCO-2 offset) of PLAN (scorecard_cmd.draw_plan; default a one-draw reference's, s12's 8
     offsets at lead 0): the scorecard MIDI that late, DCO-2 that far on; yields (tone number, [wav path per
-    draw])."""
+    draw]). With TONES (tone numbers), only those."""
     import subprocess
     from concurrent.futures import ThreadPoolExecutor
     plan = plan or scorecard_cmd.draw_plan([0])
@@ -516,6 +516,8 @@ def render_tones(tree, work, bank=None, plan=None):
         return path
     with ThreadPoolExecutor(max(1, min(8, os.cpu_count() or 1))) as ex:
         for i, _, args in tone_args(tree, bank):
+            if tones is not None and i not in tones:
+                continue
             yield i, list(ex.map(one, [(i, args, j, t, o) for j, (t, o) in enumerate(plan)]))
 
 
@@ -561,12 +563,15 @@ def tone_key(ours, pg, manifest, harmonic, plan=None):
     return h.hexdigest()
 
 
-def run(tree, commit, ref, history, work=None, match=None, bank=None, bank_name="factory", cache=None):
+def run(tree, commit, ref, history, work=None, match=None, bank=None, bank_name="factory", cache=None,
+        tones=None):
     """Scores BANK's tones (default: the factory bank) on TREE against the reference renders in REF;
     appends a row per tone (and, with MATCH, a match harness results folder, a row per parameter) to
     HISTORY; returns the tone rows. REF must have been rendered from the same MIDI and bank. With CACHE (a
     folder), each tone's score is kept there under tone_key and read back while its renders, the reference
-    and the code are the same, so a commit whose sound didn't change scores in the time of its renders."""
+    and the code are the same, so a commit whose sound didn't change scores in the time of its renders.
+    With TONES (tone numbers in the bank), only those are scored, each row under its number in the bank:
+    a fixed subset of a bank's tones."""
     work = work or os.path.join(tree, "build", "scorecard")
     mid = write_midi(work)
     try:
@@ -592,6 +597,12 @@ def run(tree, commit, ref, history, work=None, match=None, bank=None, bank_name=
             if j >= len(shas) or shas[j] != sha256(write_midi(work, t)):
                 raise SystemExit(f"scorecard: {ref}: draw {j} (a lead of {t} ticks) was rendered from other MIDI")
     names = {i: n for i, n, _ in tone_args(tree, bank)}
+    if tones is not None:
+        tones = sorted(set(tones))
+        unknown = [t for t in tones if t not in names]
+        if unknown:
+            raise SystemExit(f"scorecard: the bank has no tone {', '.join(map(str, unknown))} (it has 1..{len(names)})")
+        names = {i: names[i] for i in tones}
     missing = [draw_file(i, j) for i in names for j in range(len(shifts))
                if not os.path.isfile(os.path.join(ref, draw_file(i, j)))]
     if missing:
@@ -602,7 +613,7 @@ def run(tree, commit, ref, history, work=None, match=None, bank=None, bank_name=
     odd = inharmonic_tones(tree, bank)
     date, ref_id = now(), man["midi_sha256"][:12]
     rows = []
-    for i, paths in render_tones(tree, work, bank, plan):
+    for i, paths in render_tones(tree, work, bank, plan, tones):
         pg_paths = [os.path.join(ref, draw_file(i, j)) for j in range(len(shifts))]
         got = None
         if cache:
@@ -622,7 +633,8 @@ def run(tree, commit, ref, history, work=None, match=None, bank=None, bank_name=
                     json.dump(got, fh)
                 os.replace(hit + ".tmp", hit)
         rows.append({**tone_row(commit, date, i, names[i], got["score"], ref_id, bank_name),
-                     "ruler_noise_db": got["ruler_noise_db"], "draws": draw_info})
+                     "ruler_noise_db": got["ruler_noise_db"], "draws": draw_info,
+                     **({"tones": tones} if tones is not None else {})})   # a subset run's rows say so
     params = []
     if match:
         import glob
@@ -633,8 +645,9 @@ def run(tree, commit, ref, history, work=None, match=None, bank=None, bank_name=
     return rows
 
 
-def missing_base(history, commit, ref, bank="factory"):
-    """Why rows_for found no rows for COMMIT: rows on another schema only (score it again), or none."""
+def missing_base(history, commit, ref, bank="factory", tones=None):
+    """Why rows_for found no rows for COMMIT: rows on another schema only (score it again), rows on this one
+    but not on the tone set TONES, or none."""
     try:
         with open(history) as fh:
             rows = [json.loads(line) for line in fh if line.strip()]
@@ -642,22 +655,28 @@ def missing_base(history, commit, ref, bank="factory"):
         rows = []
     other = sorted({r.get("schema") for r in rows if r.get("kind") == "tone" and r.get("commit") == commit
                     and r.get("ref") == ref and r.get("bank", "factory") == bank})
+    if SCHEMA in other:
+        on = " ".join(map(str, sorted(set(tones)))) if tones else "the whole bank"
+        return (f"scorecard: {commit} has no run on tones {on} of this bank: score it on the same tones "
+                "(SCORECARD_TONES) to compare") if tones else f"scorecard: {commit} has no run on {on}"
     if other:
         return (f"scorecard: {commit} has rows on schema {', '.join(map(str, other))} only, not {SCHEMA}: "
                 f"score it again (make scorecard COMMIT={commit}) to compare")
     return f"scorecard: no rows for {commit} against this reference in {history}"
 
 
-def rows_for(history, commit, ref, bank="factory"):
+def rows_for(history, commit, ref, bank="factory", tones=None):
     """The tone rows of COMMIT's latest run of BANK against reference REF in HISTORY on this SCHEMA, or
-    None: a run on another ruler is not comparable, so it doesn't count."""
+    None: a run on another ruler is not comparable, so it doesn't count. With TONES, the latest run on just
+    those tones (a fixed subset); without, the latest run of the whole bank."""
+    want = sorted(set(tones)) if tones else None
     try:
         with open(history) as fh:
             rows = [json.loads(line) for line in fh if line.strip()]
     except OSError:
         return None
     rows = [r for r in rows if r.get("kind") == "tone" and r.get("commit") == commit and r.get("ref") == ref
-            and r.get("bank", "factory") == bank and r.get("schema") == SCHEMA]
+            and r.get("bank", "factory") == bank and r.get("schema") == SCHEMA and r.get("tones") == want]
     if not rows:
         return None
     last = max(r["date"] for r in rows)
@@ -708,7 +727,8 @@ def base_note(root, commit, base):
 
 def main(argv=None):
     import argparse
-    ap = argparse.ArgumentParser(description="fm1-8p's 32 factory tones against PG-8X 2.0.13 renders")
+    ap = argparse.ArgumentParser(description="fm1-8p's tones, a bank of them (the factory bank by default), "
+                                             "against PG-8X 2.0.13 renders")
     ap.add_argument("--tree", required=True, help="an fm1-8p source tree with build/fm1-8p-render built")
     ap.add_argument("--commit", required=True, help="the commit the tree is (for the history rows)")
     ap.add_argument("--ref", required=True, help="the PG-8X reference folder (NN.wav + manifest.json)")
@@ -716,24 +736,26 @@ def main(argv=None):
     ap.add_argument("--match", help="a match harness output folder (results/*.json): adds a row per parameter")
     ap.add_argument("--base", help="a commit already in the history: print the tones moved against it")
     ap.add_argument("--work", help="scratch folder (default TREE/build/scorecard)")
-    ap.add_argument("--bank", help="a .syx bank of 32 tones to score instead of the factory bank (kept out of "
-                                   "this repo when it isn't ours)")
+    ap.add_argument("--bank", help="a .syx bank of tones (any count) to score instead of the factory bank "
+                                   "(kept out of this repo when it isn't ours)")
     ap.add_argument("--bank-name", default="factory", help="the bank's name in the history rows")
+    ap.add_argument("--tones", type=int, nargs="+", help="tone numbers in the bank to score only those (a fixed "
+                                                           "subset of its tones)")
     ap.add_argument("--root", help="the git repo, to check BASE is an ancestor of COMMIT")
     ap.add_argument("--cache", help="a folder that keeps each tone's score by tone_key, read back while the "
                                     "renders, the reference and the code are the same")
     a = ap.parse_args(argv)
     if a.bank and a.bank_name == "factory":
         ap.error("--bank needs a --bank-name")
-    rows = run(a.tree, a.commit, a.ref, a.history, a.work, a.match, a.bank, a.bank_name, a.cache)
+    rows = run(a.tree, a.commit, a.ref, a.history, a.work, a.match, a.bank, a.bank_name, a.cache, a.tones)
     asked = a.base is not None                   # (--base "" is a base asked for, and not found: exit 2)
-    base = rows_for(a.history, a.base, rows[0]["ref"], a.bank_name) if asked else None
+    base = rows_for(a.history, a.base, rows[0]["ref"], a.bank_name, a.tones) if asked else None
     note = base_note(a.root, a.commit, a.base) if a.base and a.root else None
     if note:
         print(note)
     print(f"bank: {a.bank_name}")
     if asked and base is None:
-        print(missing_base(a.history, a.base, rows[0]["ref"], a.bank_name))
+        print(missing_base(a.history, a.base, rows[0]["ref"], a.bank_name, a.tones))
     print(report(rows, base))
     if rows and all("ruler_noise_db" in r for r in rows):
         print("\n" + noise_line([r["ruler_noise_db"] for r in rows]))

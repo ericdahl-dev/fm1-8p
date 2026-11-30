@@ -496,6 +496,18 @@ class HistoryTest(unittest.TestCase):
             fh.write(json.dumps(old) + "\n")
         self.assertIsNone(self.sc.rows_for(self.path, "c1", "r"))
 
+    # A fixed subset of a bank's tones is its own run: a base is read on the head's tone set, so a subset head
+    # isn't compared with a full base (every other tone "gone"), and a subset run isn't a bank's latest run.
+    def test_rows_for_takes_the_run_on_the_same_tone_set(self):
+        row = {"schema": self.sc.SCHEMA, "kind": "tone", "commit": "c1", "ref": "r", "bank": "u"}
+        full = [dict(row, date="2026-11-18T09:00:00-05:00", tone=t) for t in (1, 2, 3, 4, 5)]
+        subset = [dict(row, date="2026-11-18T10:00:00-05:00", tone=t, tones=[2, 5]) for t in (2, 5)]
+        self.sc.append_rows(self.path, full + subset)
+        self.assertEqual([r["tone"] for r in self.sc.rows_for(self.path, "c1", "r", "u", tones=[5, 2])], [2, 5])
+        self.assertEqual([r["tone"] for r in self.sc.rows_for(self.path, "c1", "r", "u")], [1, 2, 3, 4, 5])
+        self.assertIsNone(self.sc.rows_for(self.path, "c1", "r", "u", tones=[2, 3]))
+        self.assertIn("no run on tones 2 3", self.sc.missing_base(self.path, "c1", "r", "u", tones=[3, 2]))
+
     # The 25 c line is exact: an osc2 25 c off a whole ratio is at the line, not over it (Codex on #288).
     def test_25_cents_off_a_whole_ratio_is_at_the_line_not_over(self):
         for c in (25, -25, 1225, 1175, 2425):
@@ -663,6 +675,7 @@ class RunTest(unittest.TestCase):
         import json
         rows = self.sc.run(self.repo, "deadbee", self.ref, self.hist, work=os.path.join(self.tmp.name, "w1"))
         self.assertEqual(len(rows), 32)
+        self.assertFalse(any("tones" in r for r in rows))   # a whole bank's run has no tone set
         self.assertTrue(all(r["spectral_db_mean"] == 0.0 and r["loudness_gap_lu"] == 0.0 for r in rows))
         with open(self.hist) as fh:
             got = [json.loads(line) for line in fh]
@@ -803,6 +816,20 @@ class RunTest(unittest.TestCase):
             self.sc.run(self.repo, "deadbee", ref, os.path.join(self.tmp.name, "hm.jsonl"), work=work)
         self.assertIn("17-5.wav", str(e.exception))
         self.assertFalse(os.path.exists(os.path.join(work, "ours")))
+
+    def test_a_tone_list_scores_only_those_tones_under_their_own_numbers(self):
+        # a fixed subset of a bank's tones: each row keeps the tone's number in its bank, and its bank
+        hist = os.path.join(self.tmp.name, "tones-history.jsonl")
+        rows = self.sc.run(self.repo, "deadbee", self.ref, hist, work=os.path.join(self.tmp.name, "wt"),
+                           tones=[2, 5])
+        self.assertEqual([r["tone"] for r in rows], [2, 5])
+        self.assertEqual([r["tones"] for r in rows], [[2, 5], [2, 5]])   # a subset run's rows say so
+        self.assertEqual([r["tone"] for r in self.sc.rows_for(hist, "deadbee", rows[0]["ref"], tones=[2, 5])], [2, 5])
+        self.assertEqual({r["bank"] for r in rows}, {"factory"})
+        self.assertTrue(all(r["spectral_db_mean"] == 0.0 for r in rows))
+        with self.assertRaises(SystemExit):   # a tone the bank doesn't have stops it, before any render
+            self.sc.run(self.repo, "deadbee", self.ref, hist, work=os.path.join(self.tmp.name, "wt2"), tones=[2, 99])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "wt2", "ours")))
 
     def test_another_bank_is_scored_and_its_rows_say_so(self):
         import json
@@ -1024,6 +1051,36 @@ class MainBaseTest(unittest.TestCase):
 
     def test_an_empty_base_is_exit_2_not_no_base(self):
         self.main_with_base("")
+
+    def test_a_subset_head_is_compared_with_the_bases_run_on_the_same_tones(self):
+        # the base's whole-bank run is its latest, but a subset head reads the base's subset run: no tone of
+        # the bank outside the subset comes out "gone"
+        import contextlib
+        import io
+        import tempfile
+        import scorecard as sc
+        score = {"spectral_db_mean": 3.0, "loudness_gap_lu": 0.0, "spectral_db": {"chord": 3.0},
+                 "timing_gap_ms": {}, "pitch_cents": {"low": 0.0, "high": 0.0}}
+        with tempfile.TemporaryDirectory() as t:
+            hist = os.path.join(t, "h.jsonl")
+            sub = [dict(sc.tone_row("base1", "2026-11-21T00:00:00-05:00", 2, "T2", score, "r"), tones=[2])]
+            full = [sc.tone_row("base1", "2026-11-21T01:00:00-05:00", i, f"T{i}", score, "r") for i in (1, 2, 3)]
+            sc.append_rows(hist, sub + full)
+            head = [dict(sc.tone_row("head1", "2026-11-21T02:00:00-05:00", 2, "T2", score, "r"), tones=[2])]
+
+            def fake_run(tree, commit, ref, history, *a, **k):
+                sc.append_rows(history, head)
+                return head
+            real, sc.run = sc.run, fake_run
+            out = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(out):
+                    sc.main(["--tree", t, "--commit", "head1", "--ref", t, "--history", hist, "--base", "base1",
+                             "--tones", "2"])
+            finally:
+                sc.run = real
+            self.assertNotIn("gone", out.getvalue())
+            self.assertIn("tones moved", out.getvalue())
 
     def main_with_base(self, base):
         import contextlib
