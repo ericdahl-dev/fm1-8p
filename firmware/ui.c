@@ -265,7 +265,7 @@ void ui_curve_begin(ui_curve *c, int32_t cutoff_cents, int32_t reso_permille, ui
     uint32_t r = (uint32_t)(reso_permille < 0 ? 0 : reso_permille) * 4096u / 1000u;
     uint32_t q = 2867u + 6u * (r * ui_isqrt(r) / 64u);
     c->q2 = q * q >> 16;                        /* q^2, Q8 */
-    c->cut = cutoff_cents * 9830 / 14400;       /* 2.4 cut decades, Q12 */
+    c->cut = (cutoff_cents < 0 ? 0 : cutoff_cents) * 9830 / 14400;   /* 2.4 cut decades, Q12; under 0 plays as 0 */
     c->n1 = n > 1u ? n - 1u : 1u;
 }
 
@@ -757,10 +757,12 @@ static void turn(ui *u, uint32_t k, int32_t clicks, uint32_t ms)
         play_set_param(u->p, s->id, v);
     } else {
         int32_t v = ui_slot_value(u, s), d = (clicks >= 3 || clicks <= -3 ? s->fast : s->step) * clicks;
-        int32_t lo = s->how == UI_HOW_PLAIN ? knob_lo(s->id, fm_param_info_get(s->id)) : INT32_MIN;
-        if (v + d < lo)                         /* under the knob's bottom (CUTOFF's 0): to it, or a converted */
-            d = d < 0 && v < lo ? 0 : lo - v;   /* base under it stays put (no turn down raises the cutoff) */
-        set_slot(u, s, v + d);
+        int32_t lo = s->how == UI_HOW_PLAIN ? knob_lo(s->id, fm_param_info_get(s->id)) : INT32_MIN, nv = v + d;
+        if (v < lo)                             /* a converted base under the knob's bottom (CUTOFF's 0): up */
+            nv = d > 0 ? lo + d : v;            /* from the bottom, else it stays (no turn down raises it) */
+        else if (nv < lo)
+            nv = lo;
+        set_slot(u, s, nv);
     }
     u->dirty |= (u->focus < 4u ? UI_D_COL(u->focus) : 0u) | UI_D_COL(k) | UI_D_FOCUS;
     if (u->state == UI_PLAY) {                  /* the focus row reads the knob for 3 s; the slot is the art */
@@ -1020,6 +1022,8 @@ static int cc_pick(ui *u, const ui_slot *s, uint32_t i, uint32_t v)
 {
     uint32_t a = v, b = v, j;
     int32_t cur = ui_slot_value(u, s);
+    if (s->how == UI_HOW_PLAIN && cur < knob_lo(s->id, fm_param_info_get(s->id)))
+        cur = knob_lo(s->id, fm_param_info_get(s->id));   /* (a converted CUTOFF base under 0: at the bottom) */
     if (u->cc_loads != u->p->loads) {
         for (j = 0; j < sizeof u->cc_picked / sizeof u->cc_picked[0]; j++)
             u->cc_picked[j] = 0;

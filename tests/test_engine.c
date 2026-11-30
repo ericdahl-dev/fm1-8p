@@ -819,7 +819,7 @@ TT_TEST(a_cutoff_setting_below_the_lowest_cutoff_still_sets_where_the_envelope_l
 {
     fm_status set_low, set_zero;
     int32_t low = lifted_cutoff(FM_FILTER_BASE_MIN_CENTS, &set_low), zero = lifted_cutoff(0, &set_zero);
-    printf("    envelope +10008 held: from -1474 %d cents, from 0 %d cents\n", (int)low, (int)zero);
+    printf("    envelope +10008 held: from the lowest setting %d cents, from 0 %d cents\n", (int)low, (int)zero);
     TT_CHECK_EQ(set_low, FM_OK);
     TT_CHECK_EQ(set_zero, FM_OK);
     TT_CHECK(low < zero - 500);

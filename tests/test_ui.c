@@ -2146,8 +2146,8 @@ TT_TEST(ui_cc_sets_its_parameter)
 
 /* The CUTOFF knob turns over 0..its top, as before the setting went below 0 (FM_FILTER_BASE_MIN_CENTS is for
  * converted tones at VCF FREQ under 13): down from 0 stays 0, a click up from it is 100, and the meter and bar
- * read 0..14400. A converted base under 0 stays where it is on a turn down (no turn down raises the cutoff);
- * a turn up lands on the knob's range. */
+ * read 0..14400. A converted base under 0 stays where it is on a turn down or no clicks (no turn down raises
+ * the cutoff); a turn up goes up from the knob's bottom, on its grid. */
 TT_TEST(ui_cutoff_knob_and_meter_read_as_before)
 {
     uint32_t enc;
@@ -2168,8 +2168,13 @@ TT_TEST(ui_cutoff_knob_and_meter_read_as_before)
     play_set_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS, -634);
     ui_event(&ui_u, UI_EV_ENC | enc, -1, 300);
     TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS), -634);
-    ui_event(&ui_u, UI_EV_ENC | enc, 1, 400);
-    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS), 0);
+    ui_event(&ui_u, UI_EV_ENC | enc, 0, 350);                 /* (no clicks: nothing) */
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS), -634);
+    ui_event(&ui_u, UI_EV_ENC | enc, 1, 400);                 /* up: a step from the knob's bottom */
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS), 100);
+    play_set_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS, -634);
+    ui_event(&ui_u, UI_EV_ENC | enc, 3, 500);                 /* fast: up 1200 from the knob's bottom */
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS), 1200);
 }
 
 /* CUTOFF's setting goes below 0 (FM_FILTER_BASE_MIN_CENTS, where VCF FREQ under 13 sits: it plays as 0 alone),
@@ -2279,6 +2284,34 @@ static void ui_cc_pickup_setup(int32_t cutoff)
     play_load_patch(&ui_p, 0);                                /* a load: nothing picked up */
     play_set_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS, cutoff);
     ui_u.set.ext_cc = 1;                                      /* G24 PICKUP */
+}
+
+/* The EDIT curve draws a CUTOFF setting under 0 (a converted tone's base) as 0, the lowest cutoff, as its
+ * readout shows it (8.18 Hz) */
+TT_TEST(ui_curve_draws_a_cutoff_under_0_as_0)
+{
+    ui_curve a, b;
+    uint32_t i;
+    ui_curve_begin(&a, FM_FILTER_BASE_MIN_CENTS, 500, 226);
+    ui_curve_begin(&b, 0, 500, 226);
+    for (i = 0; i < 226u; i += 25u)
+        TT_CHECK_EQ(ui_curve_db(&a, i), ui_curve_db(&b, i));
+}
+
+/* PICKUP from a converted CUTOFF base under 0: it reads as the knob's bottom, 0, so CC 0 (or 1, a step off)
+ * takes it over, and CC 20 does not */
+TT_TEST(ui_cc_pickup_takes_a_cutoff_under_0_at_the_bottom)
+{
+    ui_setup();
+    ui_u.set.cc_map = UI_CC_MAP_JX;
+    ui_cc_pickup_setup(FM_FILTER_BASE_MIN_CENTS);
+    ui_cc(&ui_u, 52, 20, 200);                                /* ignored */
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS), FM_FILTER_BASE_MIN_CENTS);
+    ui_cc(&ui_u, 52, 0, 300);                                 /* the bottom: taken over */
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS), 0);
+    ui_cc_pickup_setup(-634);
+    ui_cc(&ui_u, 52, 1, 400);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS), (14400 + 63) / 127);
 }
 
 TT_TEST(ui_cc_pickup_waits_for_the_value)
@@ -2999,6 +3032,8 @@ static void run_ui_tests(void)
     TT_RUN(ui_cc_redraws_its_column_and_keeps_the_focus);
     TT_RUN(ui_cc_choices_take_bands_and_times_their_table);
     TT_RUN(ui_cc_pickup_waits_for_the_value);
+    TT_RUN(ui_cc_pickup_takes_a_cutoff_under_0_at_the_bottom);
+    TT_RUN(ui_curve_draws_a_cutoff_under_0_as_0);
     TT_RUN(ui_cc_during_compare_reaches_the_edit_buffer);
     TT_RUN(ui_cc_leaves_the_engines_ccs_to_it);
     TT_RUN(ui_glo_cc_settings_are_live);

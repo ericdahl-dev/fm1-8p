@@ -34,6 +34,10 @@
 #include "filter.h"
 #include "cutoff_curve.h"
 
+#if FM_FILTER_BASE_MIN_CENTS != FM_CURVE_ZERO
+#error "FM_FILTER_BASE_MIN_CENTS is the cutoff curve at VCF FREQ 0 (FM_CURVE_ZERO)"
+#endif
+
 /* Tables from tools/gen_filter_tables.py. */
 
 /* 2^(16 i / 1200), Q2.30: one entry per 16 cents across an octave. */
