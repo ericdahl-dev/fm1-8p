@@ -100,11 +100,27 @@ static inline void fm_mod_set_source(fm_mod *m, unsigned src, int32_t value)
     m->src[src] = value;
 }
 
-/* Sums the voice's sources, as last set, through the routes `r`. Returns
- * the destinations whose sum changed, bit 1 << dest. */
+/* The destinations a control tick sums. Cutoff and mix are summed only at
+ * their own control points (fm_mod_update), each with the envelope sources
+ * scaled its own way (VCF DYNAMICS, MIX DYNAMICS) just before: a tick would
+ * sum one from the other's scaling, as envelope 1 and 2 were last set. */
+#define FM_MOD_TICK_DESTS ((1u << FM_MOD_PITCH1) | (1u << FM_MOD_PW) | \
+                           (1u << FM_MOD_LEVEL) | (1u << FM_MOD_PITCH2))
+/* Sums the voice's sources, as last set, through the routes `r` into the
+ * tick's destinations (FM_MOD_TICK_DESTS). Returns the destinations whose
+ * sum changed, bit 1 << dest. */
 static inline uint32_t fm_mod_tick(fm_mod *m, const fm_mod_routes *r)
 {
-    return fm_mod_sum(m, r->depth, m->src, FM_MOD_SRC_COUNT);
+    uint32_t changed = 0;
+    unsigned d;
+    for (d = 0; d < FM_MOD_DEST_COUNT; d++) {
+        int32_t v;
+        if (!(FM_MOD_TICK_DESTS & (1u << d))) continue;
+        v = fm_mod_dest_sum(r->depth, m->src, FM_MOD_SRC_COUNT, d);
+        if (v != m->sum[d]) changed |= 1u << d;
+        m->sum[d] = v;
+    }
+    return changed;
 }
 
 /* Sums destination `dest` alone from the voice's sources, as last set,
