@@ -26,7 +26,6 @@
 typedef char pat_step_is_v1s[STEP_V1 == 3u + SEQ_NOTES ? 1 : -1];
 typedef char pat_record_fits_a_slot[HEADER + STEP * SEQ_STEPS <= STORE_SLOT_BYTES ? 1 : -1];
 
-#define BANKS (PAT_SLOTS / STORE_BANK_SLOTS)
 #define CLAMP(v, lo, hi) ((v) < (lo) ? (lo) : (v) > (hi) ? (hi) : (v))
 
 static int is_record(const uint8_t *rec, uint32_t n)
@@ -106,71 +105,45 @@ int pat_decode(const uint8_t *rec, uint32_t n, seq_pattern *p, char *name)
 
 void pat_lib_load_bank(pat_lib *l, const store_io *io, uint32_t b)
 {
-    uint32_t i;
-    if (b >= BANKS)
-        return;
-    for (i = 0; i < STORE_BANK_BYTES; i++)      /* no bank, or a short one: empty slots */
-        l->img[b][i] = 0;
-    (void)io->load(io->ctx, PAT_BANK0 + b, l->img[b], STORE_BANK_BYTES);
+    sb_load_bank(&l->k, io, PAT_BANK0, b);
 }
 
 void pat_lib_load(pat_lib *l, const store_io *io)
 {
     uint32_t b;
-    for (b = 0; b < BANKS; b++)
+    for (b = 0; b < SB_BANKS; b++)
         pat_lib_load_bank(l, io, b);
-}
-
-static const uint8_t *slot(const pat_lib *l, uint32_t s)
-{
-    return l->img[s / STORE_BANK_SLOTS] + STORE_SLOT_BYTES * (s % STORE_BANK_SLOTS);
 }
 
 int pat_slot_read(const pat_lib *l, uint32_t s, seq_pattern *p, char *name)
 {
-    if (s >= PAT_SLOTS) {
+    const uint8_t *rec = sb_slot(&l->k, s);
+    if (!rec) {
         seq_pattern_empty(p);
         name[0] = '\0';
         return -1;
     }
-    return pat_decode(slot(l, s), STORE_SLOT_BYTES, p, name);
+    return pat_decode(rec, STORE_SLOT_BYTES, p, name);
 }
 
 int pat_slot_used(const pat_lib *l, uint32_t s)
 {
-    return s < PAT_SLOTS && is_record(slot(l, s), STORE_SLOT_BYTES);
+    const uint8_t *rec = sb_slot(&l->k, s);
+    return rec && is_record(rec, STORE_SLOT_BYTES);
 }
 
-/* Slot s becomes p's record, or (p NULL) empty: zeros, as a bank never saved reads; then its bank to
- * flash */
-static int slot_set(pat_lib *l, const store_io *io, uint32_t s, const seq_pattern *p, const char *name)
+/* a pattern's record and its name, for the slot bank */
+static void pattern_rec(uint8_t *rec, const void *p, const void *name)
 {
-    uint32_t b, i;
-    uint8_t *rec, was[STORE_SLOT_BYTES];
-    if (s >= PAT_SLOTS)
-        return -1;
-    b = s / STORE_BANK_SLOTS;
-    rec = l->img[b] + STORE_SLOT_BYTES * (s % STORE_BANK_SLOTS);
-    for (i = 0; i < STORE_SLOT_BYTES; i++)
-        was[i] = rec[i];
-    if (p)
-        (void)pat_encode(p, name, rec);
-    else
-        for (i = 0; i < STORE_SLOT_BYTES; i++)
-            rec[i] = 0;
-    if (io->save(io->ctx, PAT_BANK0 + b, l->img[b], STORE_BANK_BYTES) == 0)
-        return 0;
-    for (i = 0; i < STORE_SLOT_BYTES; i++)      /* not written: RAM keeps what flash has */
-        rec[i] = was[i];
-    return -1;
+    (void)pat_encode(p, name, rec);
 }
 
 int pat_slot_write(pat_lib *l, const store_io *io, uint32_t s, const seq_pattern *p, const char *name)
 {
-    return slot_set(l, io, s, p, name);
+    return sb_slot_set(&l->k, io, PAT_BANK0, s, pattern_rec, p, name);
 }
 
 int pat_slot_clear(pat_lib *l, const store_io *io, uint32_t s)
 {
-    return slot_set(l, io, s, 0, 0);
+    return sb_slot_set(&l->k, io, PAT_BANK0, s, 0, 0, 0);
 }

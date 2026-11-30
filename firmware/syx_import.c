@@ -176,7 +176,7 @@ int syx_data(syx_import *im, play *p, const uint8_t *m, uint32_t n, int busy)
 static void write_failed(syx_import *im, play *p, uint32_t b)
 {
     im->failed = 1;
-    if (p->io->load(p->io->ctx, 1u + b, im->buf, 0) < 0)
+    if (!store_bank_in_flash(p->io, b))
         return;
     store_lib_load_bank(p->lib, p->io, b);
     if (p->prog / STORE_BANK_SLOTS == b)
