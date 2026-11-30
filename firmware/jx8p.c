@@ -69,7 +69,7 @@ static int32_t cutoff_cents(uint32_t freq, uint32_t key)
     if (n <= 0)
         return 0;
     r = 2 * n + d2 / 2;
-    for (b = 15; b >= 0; b--, dd /= 2)          /* the quotient is under 2^16: the curve tops out near 18600 */
+    for (b = 15; b >= 0; b--, dd >>= 1)          /* the quotient is under 2^16: the curve tops out near 18600 */
         if (r >= dd) {
             r -= dd;
             q |= (int32_t)1 << b;

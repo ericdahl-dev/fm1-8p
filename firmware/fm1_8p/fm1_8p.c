@@ -242,9 +242,11 @@ static void import_tick(void)
 static int data(const uint8_t *p, uint32_t n)
 {
     int rc = syx_data(&IMP, &P, p, n, ui_import_busy(&U));
-    if (rc && !IMP.quiet) {                     /* (the rest of a refused file: the first reason stays) */
-        ui_note(&U, syx_refusal(rc), H->ms());
-        H->log_u32("fm1-8p: import refused, code", (uint32_t)rc);
+    if (rc) {
+        if (!IMP.quiet) {                       /* (the rest of a refused file: the first reason stays) */
+            ui_note(&U, syx_refusal(rc), H->ms());
+            H->log_u32("fm1-8p: import refused, code", (uint32_t)rc);
+        }
     } else if (n && p[0] == HB_FILE_END) {
         H->log_u32("fm1-8p: import into slot (0..63)", IMP.first);
         H->log_u32("fm1-8p: import tones", IMP.count);
