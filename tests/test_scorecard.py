@@ -804,6 +804,18 @@ class RunTest(unittest.TestCase):
         self.assertIn("17-5.wav", str(e.exception))
         self.assertFalse(os.path.exists(os.path.join(work, "ours")))
 
+    def test_a_tone_list_scores_only_those_tones_under_their_own_numbers(self):
+        # a fixed subset of a bank's tones: each row keeps the tone's number in its bank, and its bank
+        hist = os.path.join(self.tmp.name, "tones-history.jsonl")
+        rows = self.sc.run(self.repo, "deadbee", self.ref, hist, work=os.path.join(self.tmp.name, "wt"),
+                           tones=[2, 5])
+        self.assertEqual([r["tone"] for r in rows], [2, 5])
+        self.assertEqual({r["bank"] for r in rows}, {"factory"})
+        self.assertTrue(all(r["spectral_db_mean"] == 0.0 for r in rows))
+        with self.assertRaises(SystemExit):   # a tone the bank doesn't have stops it, before any render
+            self.sc.run(self.repo, "deadbee", self.ref, hist, work=os.path.join(self.tmp.name, "wt2"), tones=[2, 99])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "wt2", "ours")))
+
     def test_another_bank_is_scored_and_its_rows_say_so(self):
         import json
         import shutil

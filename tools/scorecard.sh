@@ -1,6 +1,7 @@
 #!/bin/sh
-# scorecard.sh - the factory-tone scorecard (#97): how close COMMIT's 32 JX-8P factory tones are to
-# PG-8X 2.0.13, and (with the match harness) every tone parameter. Appends to a JSONL history.
+# scorecard.sh - the tone scorecard (#97): how close COMMIT's tones, a bank of tones (the JX-8P factory bank,
+# or another), are to PG-8X 2.0.13, and (with the match harness) every tone parameter. Appends to a JSONL history.
+# tools/scorecard-banks.sh runs it on a list of banks, back to back.
 #
 # usage: tools/scorecard.sh COMMIT [BASE]        (make scorecard COMMIT=<commit> [BASE=<commit>])
 #   SCORECARD_REF       the PG-8X reference renders: NN.wav (and NN-1.wav .. for a reference of several draws,
@@ -15,9 +16,11 @@
 #                       renders (default build/scorecard/cache; SCORECARD_CACHE= turns it off)
 #   SCORECARD_MATCH     the match harness's match.py, and SCORECARD_MATCH_PYTHON and SCORECARD_MATCH_CACHE
 #                       to run it with: adds a row per tone parameter. Skipped when unset (CI).
-#   SCORECARD_BANK      another bank of 32 tones (.syx) to score instead of the factory bank, with
+#   SCORECARD_BANK      another bank of tones (.syx, any count) to score instead of the factory bank, with
 #                       SCORECARD_BANK_NAME for the history rows; its reference must be rendered from it.
 #                       Keep a bank that isn't ours out of this repo. The parameter sweep is skipped then.
+#   SCORECARD_TONES     tone numbers in the bank ("2 3 11") to score only those: a fixed subset of a bank's
+#                       tones. Each row keeps its tone's number in the bank. Default: every tone.
 #   BASE                a commit already in the history: prints the tones that moved against it.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -47,8 +50,8 @@ if [ -n "${SCORECARD_MATCH:-}" ] && [ -z "${SCORECARD_BANK:-}" ]; then
     match="--match $W/match"
 fi
 cache=${SCORECARD_CACHE-$ROOT/build/scorecard/cache}   # (set and empty: no cache)
-# shellcheck disable=SC2086 # $match is two words or none
+# shellcheck disable=SC2086 # $match is two words or none; SCORECARD_TONES splits into its tone numbers
 ${SCORECARD_PYTHON:-python3} -B "$ROOT/tools/scorecard.py" --tree "$W/src" --commit "$s" --ref "$SCORECARD_REF" \
     --history "${SCORECARD_HISTORY:-$ROOT/build/scorecard/history.jsonl}" --work "$W/work${SCORECARD_BANK_NAME:+-$SCORECARD_BANK_NAME}" $match \
     ${SCORECARD_BANK:+--bank "$SCORECARD_BANK" --bank-name "${SCORECARD_BANK_NAME:?set SCORECARD_BANK_NAME}"} \
-    ${b:+--base "$b" --root "$ROOT"} ${cache:+--cache "$cache"}
+    ${b:+--base "$b" --root "$ROOT"} ${cache:+--cache "$cache"} ${SCORECARD_TONES:+--tones $SCORECARD_TONES}
