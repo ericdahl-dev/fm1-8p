@@ -24,7 +24,8 @@
 #   make check-gate         test the gate itself (renders: minutes, so not part of make check)
 #   make check-gate-tree    only check-gate's first test, that its tree copies build (seconds; CI runs it)
 #   make scorecard COMMIT=<commit> [BASE=<commit>]
-#                           how close COMMIT's 32 factory tones are to PG-8X (tools/scorecard.sh: needs
+#                           how close COMMIT's bank of tones (the factory bank by default) is to PG-8X
+#                           (tools/scorecard.sh; tools/scorecard-banks.sh for a list of banks: needs
 #                           SCORECARD_REF, the reference renders (default $FM1_REF/pg8x/scorecard/v5),
 #                           and a Python with numpy and scipy);
 #                           appends to a JSONL history and prints the worst 5 and the tones moved
@@ -136,6 +137,7 @@ check-runner:
 	sh tests/test_build_outputs.sh
 	sh tests/test_ci_scope.sh
 	sh tests/test_check_site_js.sh
+	sh tests/test_scorecard_banks.sh
 
 # the files tools/params.py makes (engine/fm1_8p_params.h, engine/params.c) and firmware/patches.c
 generate:
