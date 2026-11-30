@@ -8,7 +8,7 @@
 #include "seq.h"
 #include "patch_store.h"                /* STORE_SLOT_BYTES, STORE_BANK_*, STORE_NAME_LEN, store_io */
 
-#define PAT_SLOTS 64u
+#define PAT_SLOTS SB_SLOTS
 #define PAT_BANK0 3u                    /* fm1-dock's bank idx of slots 0..31; 32..63 in the next */
 
 /* Writes p, named `name` (up to STORE_NAME_LEN characters), as a record into rec (STORE_SLOT_BYTES);
@@ -18,9 +18,10 @@ uint32_t pat_encode(const seq_pattern *p, const char *name, uint8_t *rec);
  * or not a record, and then p is the empty pattern (seq_pattern_empty) and name "". */
 int pat_decode(const uint8_t *rec, uint32_t n, seq_pattern *p, char *name);
 
-/* The pattern slots in RAM: each bank's image as it is in flash. */
+/* The pattern slots in RAM: each bank's image as it is in flash (slot_bank.h). A slot past the last
+ * (64 and on) holds nothing: it reads empty, and a write or a delete there fails. */
 typedef struct {
-    uint8_t img[PAT_SLOTS / STORE_BANK_SLOTS][STORE_BANK_BYTES];
+    slot_bank k;
 } pat_lib;
 
 /* At the first draw: the banks from flash (a bank not there: every slot empty). */

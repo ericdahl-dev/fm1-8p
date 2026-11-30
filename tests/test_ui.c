@@ -547,7 +547,7 @@ TT_TEST(ui_env_on_5a_steps_to_5b)
 
 /* PLAY shows no last note any more (visual.md: its columns are the performance knobs): a note redraws
  * nothing. A knob turn there shows that knob in the focus row for 3 s (interaction.md 6, PLAY), then
- * the name again; a CUTOFF turn doesn't redraw the slot (PLAY's is the skyline art, not the curve). */
+ * the name again; a CUTOFF turn doesn't redraw the slot (PLAY's is the theme's art, not the curve). */
 TT_TEST(ui_play_turn_shows_its_readout_for_3_s)
 {
     uint32_t d;
@@ -1834,7 +1834,7 @@ TT_TEST(ui_themes_meet_their_contrast_rules)
 /* Each theme gives every color its own look draws with (#54): none is left at 0, an unset field (both
  * themes' darkest colors, the LED windows, are just off black). What a theme draws with depends on its
  * switches: the LED color only without led_section, the meter track only with a fill_only section; the
- * skyline art's colors are its palette (firmware/skyline.h, checked in tests/test_skyline.c). ghost, focus
+ * PLAY and boot art's colors are its palette (firmware/skyline.h, checked in tests/test_skyline.c). ghost, focus
  * and hatch are amounts, where 0 means none. */
 TT_TEST(ui_themes_set_every_color_they_draw_with)
 {
@@ -1848,7 +1848,7 @@ TT_TEST(ui_themes_set_every_color_they_draw_with)
             TT_CHECK(base[i] != 0u);
         for (i = 0; i < UI_SECTIONS; i++)
             TT_CHECK(t->section[i] != 0u);
-        TT_CHECK(t->sky == (n ? SKYLINE_NIGHT_PANEL : SKYLINE_MEMBRANE));   /* the skyline in the theme's colors */
+        TT_CHECK(t->sky == (n ? SKYLINE_NIGHT_PANEL : SKYLINE_MEMBRANE));   /* the theme's art in its colors */
         if (!t->led_section)
             TT_CHECK(t->led != 0u);
         if (t->fill_only)
