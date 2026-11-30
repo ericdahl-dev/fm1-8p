@@ -54,7 +54,8 @@ static int32_t env2(const uint8_t *d, uint32_t i) { return sw(d, i) < 2u; }
 static int32_t env_sign(const uint8_t *d, uint32_t i) { return sw(d, i) & 1u ? 1 : -1; }
 
 /* VCF FREQ plus two octaves of VCF KEY's knob steps (0.0955 a KEY unit), through the cutoff curve
- * (tools/cutoff_curve.py: 0.0988 K^2 + 115.03 K - 1474), rounded half up, not below 0. In
+ * (tools/cutoff_curve.py: 0.0988 K^2 + 115.03 K - 1474), rounded half away from zero, down to -1474 at
+ * 0 (FM_FILTER_BASE_MIN_CENTS: PG-8X adds VCF ENV to a low FREQ before it clamps, so it keeps its place). In
  * thousandths of a knob step, x = 1000 FREQ + 191 KEY, the curve is N / 2.5e9 with
  * N = 247 x^2 + 287575000 x - 3685000000000 (under 4.6e13): exact, and the quotient comes from shifts
  * and subtractions (no 64-bit division on the device). tests/test_jx8p_parity.sh checks every
@@ -65,16 +66,14 @@ static int32_t cutoff_cents(uint32_t freq, uint32_t key)
     int64_t x = 1000 * (int64_t)freq + 191 * (int64_t)key;
     int64_t n = 247 * x * x + 287575000LL * x - 3685000000000LL;
     int64_t r, dd = d2 * 32768;                 /* d2 << 15, halved each step: no 64-bit shift by a variable */
-    int32_t q = 0, b;
-    if (n <= 0)
-        return 0;
-    r = 2 * n + d2 / 2;
+    int32_t q = 0, b, neg = n < 0;
+    r = 2 * (neg ? -n : n) + d2 / 2;            /* |N|: half away from zero, as jx8p.py's rnd */
     for (b = 15; b >= 0; b--, dd >>= 1)          /* the quotient is under 2^16: the curve tops out near 18600 */
         if (r >= dd) {
             r -= dd;
             q |= (int32_t)1 << b;
         }
-    return q;
+    return neg ? -q : q;
 }
 
 /* the name: its 10 bytes, a-z as A-Z, a byte the display font has no glyph for (firmware/dfont.h) as a
