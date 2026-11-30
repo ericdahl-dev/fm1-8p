@@ -206,6 +206,11 @@ TT_TEST(busy_word_never_hides_a_busy_processor)
  * sample by sample against the same patch with MIX DYNAMICS off.
  */
 static fm_engine dyn_a, dyn_b;
+/* the 7-frame offset below puts the ticks between control points only while
+ * a tick is a whole number of control points and 7 frames isn't */
+#if (FM_LFO_TICK_FRAMES % FM_VFILTER_CTRL_SAMPLES) != 0 || (7 % FM_VFILTER_CTRL_SAMPLES) == 0
+#error "busy_cutoff_sum_stays_vcf_scaled_through_the_ticks: set its offset for these cadences"
+#endif
 TT_TEST(busy_cutoff_sum_stays_vcf_scaled_through_the_ticks)
 {
     fm_engine *e[2] = {&dyn_a, &dyn_b};

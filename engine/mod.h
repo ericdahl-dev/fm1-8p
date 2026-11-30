@@ -73,9 +73,8 @@ static inline int32_t fm_mod_dest_sum(const int32_t (*depth)[FM_MOD_DEST_COUNT],
 
 /* Sums `nsrc` sources `src` (Q1.30) through the depth rows `depth` (one
  * row per source) into `m`, each destination clamped to int32. Returns
- * the destinations whose sum changed, bit 1 << dest. Inline: each voice
- * runs it every tick, and inline it sits in the voice's code instead of a
- * cache line of its own. */
+ * the destinations whose sum changed, bit 1 << dest (every destination at
+ * once: a test's summing point; a voice's tick is fm_mod_tick). */
 static inline uint32_t fm_mod_sum(fm_mod *m,
                                   const int32_t (*depth)[FM_MOD_DEST_COUNT],
                                   const int32_t *src, unsigned nsrc)
@@ -103,7 +102,9 @@ static inline void fm_mod_set_source(fm_mod *m, unsigned src, int32_t value)
 /* The destinations a control tick sums. Cutoff and mix are summed only at
  * their own control points (fm_mod_update), each with the envelope sources
  * scaled its own way (VCF DYNAMICS, MIX DYNAMICS) just before: a tick would
- * sum one from the other's scaling, as envelope 1 and 2 were last set. */
+ * sum one from the other's scaling, as envelope 1 and 2 were last set.
+ * Only the envelopes reach the two (engine.c): a route from any other
+ * source to the cutoff or the mix would need its update to run. */
 #define FM_MOD_TICK_DESTS ((1u << FM_MOD_PITCH1) | (1u << FM_MOD_PW) | \
                            (1u << FM_MOD_LEVEL) | (1u << FM_MOD_PITCH2))
 /* Sums the voice's sources, as last set, through the routes `r` into the
