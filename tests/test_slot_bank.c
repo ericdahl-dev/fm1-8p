@@ -153,12 +153,13 @@ TT_TEST(slot_bank_says_whether_a_patch_bank_is_in_flash)
     store_flash_blank();
     store_lib_load(&store_lib_a, &store_fake_io);
     TT_CHECK(!store_bank_in_flash(&store_fake_io, 1));
+    store_flash.len[3] = (int32_t)STORE_BANK_BYTES; /* the patterns' first bank is not user bank 1 */
+    TT_CHECK(!store_bank_in_flash(&store_fake_io, 1));
     store_from_factory(1, &in);
     TT_CHECK_EQ(store_slot_write(&store_lib_a, &store_fake_io, 40, &in), 0);
     TT_CHECK(store_bank_in_flash(&store_fake_io, 1));
     TT_CHECK(!store_bank_in_flash(&store_fake_io, 0));
-    store_flash.len[3] = (int32_t)STORE_BANK_BYTES; /* a pattern bank is not a patch bank */
-    TT_CHECK(!store_bank_in_flash(&store_fake_io, 2));
+    TT_CHECK(!store_bank_in_flash(&store_fake_io, 2));      /* there is no user bank 2 */
     store_flash.len[2] = 0;                     /* there, if empty */
     TT_CHECK(store_bank_in_flash(&store_fake_io, 1));
     store_flash.fail = store_flash.fail_erases = 1;

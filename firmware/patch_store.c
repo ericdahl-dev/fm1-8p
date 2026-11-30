@@ -53,7 +53,7 @@ int store_slot_used(const store_lib *l, uint32_t s)
 }
 
 /* a patch's record, for the slot bank */
-static void encode(uint8_t *rec, const void *p, const void *unused)
+static void patch_rec(uint8_t *rec, const void *p, const void *unused)
 {
     (void)unused;
     (void)store_encode(p, rec);
@@ -61,7 +61,7 @@ static void encode(uint8_t *rec, const void *p, const void *unused)
 
 int store_slot_write(store_lib *l, const store_io *io, uint32_t s, const store_patch *p)
 {
-    return sb_slot_set(&l->k, io, STORE_BANK0, s, encode, p, 0);
+    return sb_slot_set(&l->k, io, STORE_BANK0, s, patch_rec, p, 0);
 }
 
 int store_slot_clear(store_lib *l, const store_io *io, uint32_t s)
@@ -71,7 +71,7 @@ int store_slot_clear(store_lib *l, const store_io *io, uint32_t s)
 
 void store_slot_put(store_lib *l, uint32_t s, const store_patch *p)
 {
-    sb_slot_put(&l->k, s, encode, p, 0);
+    sb_slot_put(&l->k, s, patch_rec, p, 0);
 }
 
 int store_bank_save(const store_lib *l, const store_io *io, uint32_t b)

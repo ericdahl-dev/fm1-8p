@@ -38,8 +38,8 @@ const uint8_t *sb_slot(const slot_bank *k, uint32_t s);
  * to flash: 0, or -1 when s is past the last or the write failed (the slot is then as it was). */
 int sb_slot_set(slot_bank *k, const store_io *io, uint32_t base, uint32_t s, sb_encode enc,
                 const void *a, const void *b);
-/* Slot s becomes enc's record in RAM only (an import's many slots, then each bank written once); a slot
- * past the last takes nothing. */
+/* Slot s becomes enc's record (enc not NULL) in RAM only (an import's many slots, then each bank
+ * written once); a slot past the last takes nothing. */
 void sb_slot_put(slot_bank *k, uint32_t s, sb_encode enc, const void *a, const void *b);
 /* Bank b (0, 1) to flash bank base + b as RAM has it: 0, or -1 when b is past the last or the write
  * failed. */

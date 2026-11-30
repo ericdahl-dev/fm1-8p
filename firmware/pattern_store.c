@@ -133,14 +133,14 @@ int pat_slot_used(const pat_lib *l, uint32_t s)
 }
 
 /* a pattern's record and its name, for the slot bank */
-static void encode(uint8_t *rec, const void *p, const void *name)
+static void pattern_rec(uint8_t *rec, const void *p, const void *name)
 {
     (void)pat_encode(p, name, rec);
 }
 
 int pat_slot_write(pat_lib *l, const store_io *io, uint32_t s, const seq_pattern *p, const char *name)
 {
-    return sb_slot_set(&l->k, io, PAT_BANK0, s, encode, p, name);
+    return sb_slot_set(&l->k, io, PAT_BANK0, s, pattern_rec, p, name);
 }
 
 int pat_slot_clear(pat_lib *l, const store_io *io, uint32_t s)
