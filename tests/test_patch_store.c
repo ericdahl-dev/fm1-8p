@@ -271,7 +271,7 @@ TT_TEST(store_slots_start_empty)
     store_from_factory(1, &in);
     memset(&store_lib_b, 0, sizeof store_lib_b);
     for (s = 0; s < STORE_USER_SLOTS; s++)     /* stale records in RAM */
-        (void)store_encode(&in, store_lib_b.img[s / STORE_BANK_SLOTS] + STORE_SLOT_BYTES * (s % STORE_BANK_SLOTS));
+        (void)store_encode(&in, store_lib_b.k.img[s / STORE_BANK_SLOTS] + STORE_SLOT_BYTES * (s % STORE_BANK_SLOTS));
     store_lib_load(&store_lib_b, &store_fake_io);
     for (s = 0; s < STORE_USER_SLOTS; s++) empty &= store_slot_read(&store_lib_b, s, &out) == -1;
     TT_CHECK(empty);
@@ -309,14 +309,14 @@ TT_TEST(store_slot_clear_empties_it_for_good)
         store_from_factory(i % PATCH_COUNT, &in);
         TT_CHECK_EQ(store_slot_write(&store_lib_a, &store_fake_io, i, &in), 0);
     }
-    memcpy(before, store_lib_a.img[1], STORE_BANK_BYTES);
+    memcpy(before, store_lib_a.k.img[1], STORE_BANK_BYTES);
     TT_CHECK_EQ(store_slot_clear(&store_lib_a, &store_fake_io, 35), 0);
     TT_CHECK(!store_slot_used(&store_lib_a, 35));
     store_lib_load(&store_lib_b, &store_fake_io);
     TT_CHECK_EQ(store_slot_read(&store_lib_b, 35, &out), -1);
     for (i = 0; i < STORE_BANK_BYTES; i++)
         if (i / STORE_SLOT_BYTES != 35u % STORE_BANK_SLOTS)
-            same &= store_lib_b.img[1][i] == before[i];
+            same &= store_lib_b.k.img[1][i] == before[i];
     TT_CHECK(same);
 }
 
