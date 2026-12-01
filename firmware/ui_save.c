@@ -99,9 +99,7 @@ static char *slot_name(uint32_t slot, uint32_t pattern, char *s)
         return s;
     }
     ui_prog_number(slot, s);
-    while (*s)
-        s++;
-    return s;
+    return s + (s[2] ? 3 : 2);                  /* "P5" or "A23" / "P17" (a scan here is strlen to clang) */
 }
 
 void ui_save_dest_name(const ui *u, char *s)
