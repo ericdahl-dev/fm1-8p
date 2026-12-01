@@ -355,19 +355,23 @@ In PLAY or EDIT:
 
 ### Patch numbering
 
-- **User patches:** 64 slots numbered 11..88, two digits 1..8 each, like the
-  parameter numbers (11..18, 21..28, ... 81..88).
+- **User patches:** 96 slots in two user banks, numbered by the bank's letter
+  and two digits 1..8 each, like the parameter numbers: bank A is A11..A88
+  (64 slots, the slots 11..88 were before bank B, unchanged), bank B is
+  B11..B48 (32 more). The screen shows the letter (`USER A51`, `A51` in the
+  footer and in SAVE); the LED window shows the two digits.
 - **Starter patches (#14):** a separate read-only group, shown with a `P`
-  prefix (`P1`, `P2`, ...). PRESETS goes through the user slots 11..88, then
-  the P group, then wraps.
+  prefix (`P1`, `P2`, ...). PRESETS goes through the user slots A11..A88 and
+  B11..B48, then the P group, then wraps.
 - A starter patch can be edited and saved to a user slot. SAVE never offers a P
   slot as the destination.
 - **Program change mapping**, the same for receive and send (G41):
-  - PC 0..63 map to slots 11..88 in order: PC 0 = 11, PC 1 = 12 ... PC 7 = 18,
-    PC 8 = 21 ... PC 63 = 88. In other words, slot = 11 + 10 x (PC / 8) +
+  - PC 0..63 map to bank A in order: PC 0 = A11, PC 1 = A12 ... PC 7 = A18,
+    PC 8 = A21 ... PC 63 = A88. In other words, slot = 11 + 10 x (PC / 8) +
     (PC mod 8).
-  - PC 64 and up are the P group: PC 64 = P1, PC 65 = P2, and so on.
-  - A received PC past the last P patch is ignored.
+  - PC 64..95 are the P group: PC 64 = P1, PC 65 = P2 ... PC 95 = P32, as
+    before bank B.
+  - PC 96..127 map to bank B the same way: PC 96 = B11 ... PC 127 = B48.
   - With SEND or BOTH, loading a patch on the panel sends its PC by the same
     mapping.
   - Patterns have no program change.
@@ -385,10 +389,11 @@ sender, while FM1-8P plays:
   has after each tone (`F0 41 34 ...`) or other Roland formats, are skipped,
   as `tools/jx8p.py` skips them. A file of single tones
   can be joined into one first (`cat *.syx > bank.syx`).
-- **Where:** `--arg` is the first slot, as the panel numbers it (11..88). The
-  tones fill the slots from there on, overwriting what is in them. Tones past
-  88 are left out. Without `--arg` (0), or with a number that is no slot,
-  nothing is taken.
+- **Where:** `--arg` is the first slot, as the panel numbers it: 11..88 for
+  bank A (A11..A88), 111..148 for bank B (B11..B48). The tones fill the slots
+  from there on, overwriting what is in them; A88 goes on to B11. Tones past
+  B48 are left out. Without `--arg` (0), or with a number that is no slot,
+  nothing is taken (`IMPORT: NO SLOT (A11..B48)`).
 - **Conversion:** each tone is converted as `tools/jx8p.py` converts the factory
   tones (`firmware/jx8p.c`, the same tables), and its name keeps what the
   display font draws, in upper case.
@@ -404,9 +409,9 @@ sender, while FM1-8P plays:
 - **Writing:** the tones are in the slots at once (PRESETS and program change
   find them). Each flash bank they touched is written once, when nothing sounds,
   as SAVE waits (a bank's write stalls the sound for about 100 ms). Then the
-  footer shows `IMPORTED 32 51-88`. A running sequencer counts as sound: the
+  footer shows `IMPORTED 32 A51-A88`. A running sequencer counts as sound: the
   write waits until it stops. A write that fails shows `IMPORT NOT SAVED` (or
-  `IMPORT PART SAVED` when one of two banks was written), and those slots go
+  `IMPORT PART SAVED` when some of its banks were written), and those slots go
   back to what flash holds; if the failed write took the bank with it, the
   slots stay as they are in RAM, and the next save into that bank writes
   them. Switching to another module writes what still waits.
@@ -423,7 +428,8 @@ view. The flow is the same for both; only the slots differ.
    - The destination starts at the current slot.
    - The name is the current one.
 2. **In SAVE:**
-   - PRESETS: the destination slot (patch 11..88, or pattern 11..88). It
+   - PRESETS: the destination slot (patch A11..A88 and B11..B48, or pattern
+     11..88). It
      shows the name of what is there now, or `EMPTY`. A fast turn moves 8, a
      row of slots (11 to 21).
    - ALGORITHM: the next empty slot (counterclockwise: the previous), one
@@ -1518,7 +1524,8 @@ test.
 59. A CC during compare reaches the edit buffer. On EDIT release, the engine
     has the CC's value.
 60. With G41 RECV or BOTH, program change 5 loads slot 16 even with an
-    edited buffer. PC 8 loads slot 21, PC 63 loads slot 88, and PC 64 loads P1.
+    edited buffer. PC 8 loads slot A21, PC 63 loads A88, PC 64 loads P1, and
+    PC 96 loads B11.
     A PC past the last P patch changes nothing.
 61. With G41 SEND or BOTH, loading slot 21 on the panel sends PC 8.
 62. HOME held 1.5 s (the host's picker opens), then `draw(full)`: every LED is
@@ -1573,7 +1580,9 @@ until then test 12 (pending slots send nothing) covers those slots.
   running pattern alone. A pattern change takes effect at the end of the pass,
   shown as `NEXT PATTERN nn`.
 - **Q9, numbering: 11..88.** 64 user patches and 64 user patterns, each
-  numbered 11..88. Starter patches are a read-only P group.
+  numbered 11..88. Starter patches are a read-only P group. (Since: a second
+  user bank, B11..B48, 96 user patches in all, the first 64 now A11..A88;
+  patterns stay 11..88.)
 - **Q10, DCO-2 coarse tune: yes.** -12..+12 semitones at slot 34. The DCO-2
   envelope level (#33) moves to slot 47. Eric is filing the engine issue.
   (Done: #52, merged.)

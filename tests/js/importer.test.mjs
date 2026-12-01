@@ -7,11 +7,16 @@ import { parseSlot, checkSyx, moduleFrames, SYX_FILE_MAX } from "../../site/impo
 const le32 = (d, o) => (d[o] | d[o + 1] << 8 | d[o + 2] << 16 | d[o + 3] << 24) >>> 0;
 const syx = (n) => { const b = new Uint8Array(n).fill(0x10); b[0] = 0xf0; b[n - 1] = 0xf7; return b; };
 
-test("a slot is the panel's number: two digits, each 1..8", () => {
+test("a slot is the panel's: bank A 11..88 or B 11..48 (two digits, each 1..8); bare digits are bank A", () => {
   assert.equal(parseSlot("11"), 11);
   assert.equal(parseSlot(" 51 "), 51);
   assert.equal(parseSlot("88"), 88);
-  for (const bad of ["", "10", "19", "90", "08", "1", "111", "5a", "-11", "51.0"])
+  assert.equal(parseSlot("A11"), 11);
+  assert.equal(parseSlot("a88"), 88);
+  assert.equal(parseSlot("B11"), 111);            // the importer's --arg for bank B: 111..148
+  assert.equal(parseSlot("b48"), 148);
+  for (const bad of ["", "10", "19", "90", "08", "1", "111", "5a", "-11", "51.0", "B51", "B49", "B10", "C11", "AB11",
+    "148"])
     assert.throws(() => parseSlot(bad), (e) => e.code === "slot", bad);
 });
 
@@ -137,7 +142,7 @@ test("an import sends the file after asking, and says to watch the FM-1 for IMPO
   assert.equal(f.dock.sent.length, 5);
   assert.equal(r.asked.length, 1);
   assert.match(r.asked[0], /tones\.syx/);
-  assert.match(r.asked[0], /\b51\b/);
+  assert.match(r.asked[0], /\bA51\b/);
   assert.match(r.text, /IMPORTED/);
   assert.doesNotMatch(r.text, /saved/i);
   assert.equal(f.dock.closed, 1);
@@ -212,4 +217,15 @@ test("B and D keep fm1-dock's retries (sent again they are harmless); only the E
 import { readError } from "../../site/importer.js";
 test("a file the browser could not read: the status line names it and says nothing was sent", () => {
   assert.match(readError("x.syx"), /x\.syx.*nothing was sent/);
+});
+
+import { slotName } from "../../site/importer.js";
+test("the question names the slot as the FM-1 does, and B's goes out as 111..148", async () => {
+  assert.equal(slotName(51), "A51");
+  assert.equal(slotName(111), "B11");
+  assert.equal(slotName(148), "B48");
+  const f = fm1();
+  const r = await flow(f, { slotText: "b12" });
+  assert.match(r.asked[0], /\bB12\b/);
+  assert.equal(le32(f.dock.sent[0].payload, 5), 112);
 });

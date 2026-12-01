@@ -17,7 +17,7 @@ enum {
     SYX_E_FRAME = 1,                    /* not a frame of a file ('B', 'D', 'E') */
     SYX_E_ORDER = 2,                    /* 'D' or 'E' with no 'B', or a 'D' past what came */
     SYX_E_BIG = 3,                      /* the file is over SYX_FILE_MAX, or a 'D' past its size */
-    SYX_E_SLOT = 4,                     /* --arg is no user slot 11..88 (0: none given) */
+    SYX_E_SLOT = 4,                     /* --arg is no user slot: A 11..88, B 111..148 (0: none given) */
     SYX_E_GARBLED = 5,                  /* a message without its F7, or a tone that is not 67 bytes of 7-bit data */
     SYX_E_NONE = 6,                     /* no tone in the file */
     SYX_E_BUSY = 7,                     /* the slots are still being read, SAVE is open or waiting, or an import
@@ -31,7 +31,7 @@ typedef struct {
     uint32_t got;                       /* its bytes that came, from 0 */
     uint32_t first;                     /* the first user slot, 0..63 */
     uint32_t open;                      /* 1: a 'B' came, no 'E' yet */
-    uint32_t dirty;                     /* bit b: user bank b (0, 1) waits to be written */
+    uint32_t dirty;                     /* bit b: user bank b (0..2) waits to be written */
     uint32_t count;                     /* the tones the last import put in */
     uint32_t dropped;                   /* and those past slot 88, left out */
     uint32_t failed;                    /* 1: a bank of the last import was not written */

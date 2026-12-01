@@ -45,7 +45,7 @@ TT_TEST(save_writes_the_edit_buffer_when_silent)
     TT_CHECK_EQ(store_slot_read(&store_lib_a, 0, &out), 0);
     TT_CHECK(strcmp(out.name, "SOUNDTRACK") == 0);
     TT_CHECK_EQ(out.v[FM_PARAM_FILTER_RESONANCE], edited);
-    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVED 11") == 0);
+    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVED A11") == 0);
     TT_CHECK_EQ(play_prog(&ui_p), 0u);
     TT_CHECK(!play_edited(&ui_p));
     TT_CHECK_EQ(ui_u.state, UI_EDIT);
@@ -62,9 +62,9 @@ TT_TEST(save_presets_picks_the_destination)
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, 1, 1100);
     TT_CHECK_EQ(ui_u.save_dest, 1u);            /* 12 */
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, -2, 1200);
-    TT_CHECK_EQ(ui_u.save_dest, 63u);           /* 88: wrapped */
+    TT_CHECK_EQ(ui_u.save_dest, 95u);           /* B48: wrapped */
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, 3, 1300);
-    TT_CHECK_EQ(ui_u.save_dest, 7u);            /* +8: 88 to 18 */
+    TT_CHECK_EQ(ui_u.save_dest, 7u);            /* +8: B48 to A18 */
     TT_CHECK(play_patch(&ui_p) == t);
     TT_CHECK_EQ(play_prog(&ui_p), PLAY_PROG_P + PATCH_SOUNDTRACK);
 }
@@ -89,12 +89,12 @@ TT_TEST(save_algorithm_finds_empty_slots)
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_ALGORITHM, -2, 1300);
     TT_CHECK_EQ(ui_u.save_dest, 3u);
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_ALGORITHM, -1, 1400);
-    TT_CHECK_EQ(ui_u.save_dest, 63u);           /* wraps past the used 11..13 */
+    TT_CHECK_EQ(ui_u.save_dest, 95u);           /* wraps past the used 11..13 */
     for (i = 0; i < STORE_USER_SLOTS; i++)
         if (!store_slot_used(&store_lib_a, i))
             TT_CHECK_EQ(store_slot_write(&store_lib_a, &store_fake_io, i, &other), 0);
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_ALGORITHM, 1, 1500);
-    TT_CHECK_EQ(ui_u.save_dest, 63u);           /* all used: stays */
+    TT_CHECK_EQ(ui_u.save_dest, 95u);           /* all used: stays */
 }
 
 /* Onto a patch with no name, the question has no gap before its "?": REPLACE 12? (#418) */
@@ -109,7 +109,7 @@ TT_TEST(save_asks_replace_of_an_unnamed_patch_without_a_gap)
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, 1, 1100);
     save_tap(UI_BTN_SAVE, 1200);
     TT_CHECK_EQ(ui_u.save_step, UI_SAVE_CONFIRM);
-    TT_CHECK(strcmp(ui_u.save_msg, "REPLACE 12?") == 0);
+    TT_CHECK(strcmp(ui_u.save_msg, "REPLACE A12?") == 0);
 }
 
 /* Onto a slot holding another patch, the first SAVE tap asks (REPLACE 12 OTHER?, then SAVE AGAIN on
@@ -127,7 +127,7 @@ TT_TEST(save_asks_before_replacing_another_patch)
     save_tap(UI_BTN_SAVE, 1200);
     TT_CHECK_EQ(ui_u.state, UI_SAVE);
     TT_CHECK_EQ(ui_u.save_step, UI_SAVE_CONFIRM);
-    TT_CHECK(strcmp(ui_u.save_msg, "REPLACE 12 OTHER?") == 0);
+    TT_CHECK(strcmp(ui_u.save_msg, "REPLACE A12 OTHER?") == 0);
     TT_CHECK_EQ(store_slot_read(&store_lib_a, 1, &out), 0);
     TT_CHECK(strcmp(out.name, "OTHER") == 0);
     save_tap(UI_BTN_SAVE, 1400);
@@ -138,7 +138,7 @@ TT_TEST(save_asks_before_replacing_another_patch)
     TT_CHECK_EQ(ui_u.save_dest, 1u);
     save_tap(UI_BTN_SAVE, 2200);
     TT_CHECK_EQ(ui_u.state, UI_EDIT);
-    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVED 12") == 0);
+    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVED A12") == 0);
 }
 
 /* The name: KNOB2 or SELECT moves the cursor over its 12 places (clamped), KNOB1 steps the character
@@ -232,7 +232,7 @@ TT_TEST(save_keeps_a_canceled_name_as_a_draft)
     save_tap(UI_BTN_SAVE, 3300);
     TT_CHECK(strncmp(ui_u.save_name, "TOUNDTRACK", 10) != 0);
     save_tap(UI_BTN_SAVE, 3500);                                /* written */
-    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVED 11") == 0);
+    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVED A11") == 0);
     TT_CHECK_EQ(ui_u.save_draft_prog, UI_SAVE_NO_DRAFT);
 }
 
@@ -260,14 +260,14 @@ TT_TEST(save_waits_for_silence)
     save_tap(UI_BTN_SAVE, 1000);
     save_tap(UI_BTN_SAVE, 1200);
     TT_CHECK_EQ(ui_u.state, UI_EDIT);
-    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVING 11 WHEN SILENT") == 0);
+    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVING A11 WHEN SILENT") == 0);
     ui_event(&ui_u, UI_EV_ENC | enc, 3, 1300);  /* an edit while waiting */
     (void)ui_take(&ui_u, 2000);
-    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVING 11 WHEN SILENT") == 0);
+    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVING A11 WHEN SILENT") == 0);
     (void)ui_take(&ui_u, 2800);                 /* every 1.5 s: how to force it */
     TT_CHECK(strcmp(ui_banner(&ui_u), "HOLD SAVE: NOW") == 0);
     (void)ui_take(&ui_u, 4300);
-    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVING 11 WHEN SILENT") == 0);   /* still, past 1.5 s */
+    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVING A11 WHEN SILENT") == 0);   /* still, past 1.5 s */
     TT_CHECK_EQ(store_flash.saves, 0u);
     play_note(&ui_p, 60, 0);
     for (k = 0; k < 2000 && !play_silent(&ui_p); k++) save_render(1);
@@ -275,7 +275,7 @@ TT_TEST(save_waits_for_silence)
     (void)ui_take(&ui_u, 5000);
     TT_CHECK_EQ(store_slot_read(&store_lib_a, 0, &out), 0);
     TT_CHECK_EQ(out.v[FM_PARAM_FILTER_RESONANCE], snapped);
-    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVED 11") == 0);
+    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVED A11") == 0);
     TT_CHECK(play_edited(&ui_p));
 }
 
@@ -298,7 +298,7 @@ TT_TEST(save_held_forces_a_waiting_write)
     (void)ui_take(&ui_u, 4000);
     TT_CHECK(!play_silent(&ui_p));
     TT_CHECK_EQ(store_slot_read(&store_lib_a, 0, &out), 0);
-    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVED 11") == 0);
+    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVED A11") == 0);
     ui_event(&ui_u, UI_EV_BTN_UP | UI_BTN_SAVE, 0, 4500);
     TT_CHECK_EQ(ui_u.state, UI_EDIT);           /* the release opens nothing */
 }
@@ -440,7 +440,7 @@ TT_TEST(save_hammered_with_a_store_keeps_its_states)
     uint32_t i, used = 0;
     save_setup();
     TT_CHECK_EQ(ui_hammer(), 0u);
-    for (i = 0; i < 64u; i++)
+    for (i = 0; i < STORE_USER_SLOTS; i++)
         used += store_slot_used(&store_lib_a, i) != 0;
     printf("    %u user slots written\n", (unsigned)used);
     TT_CHECK(used > 0u);                        /* (the writes happened: SAVE was really hammered) */
@@ -458,14 +458,14 @@ TT_TEST(save_waits_while_the_sequencer_runs)
     save_tap(UI_BTN_SAVE, 1000);
     save_tap(UI_BTN_SAVE, 1200);
     (void)ui_take(&ui_u, 2000);
-    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVING 11 WHEN SILENT") == 0);
+    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVING A11 WHEN SILENT") == 0);
     TT_CHECK_EQ(store_flash.saves, 0u);
     seq_stop(play_seq(&ui_p));
     for (k = 0; k < 4 && !play_silent(&ui_p); k++)
         save_render(1);
     (void)ui_take(&ui_u, 2500);
     TT_CHECK_EQ(store_flash.saves, 1u);
-    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVED 11") == 0);
+    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVED A11") == 0);
 }
 
 /* #201: PLAY armed and waiting for MIDI clock (G13 MIDI) counts as running: a start could come mid-write,
@@ -481,7 +481,7 @@ TT_TEST(save_waits_while_play_waits_for_the_clock)
     save_tap(UI_BTN_SAVE, 1200);
     (void)ui_take(&ui_u, 2000);
     TT_CHECK_EQ(store_flash.saves, 0u);
-    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVING 11 WHEN SILENT") == 0);
+    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVING A11 WHEN SILENT") == 0);
     save_tap(UI_BTN_PLAY, 2100);                /* disarmed */
     TT_CHECK(!seq_waiting(play_seq(&ui_p)));
     save_render(4);
@@ -691,7 +691,7 @@ TT_TEST(save_sel_held_asks_to_delete)
     ui_event(&ui_u, UI_EV_BTN_UP | UI_BTN_SEL, 0, 2900);   /* held 1.5 s */
     TT_CHECK_EQ(ui_u.state, UI_SAVE);
     TT_CHECK_EQ(ui_u.save_step, UI_SAVE_DELETE);
-    TT_CHECK(strcmp(ui_u.save_msg, "DELETE 12 OTHER?") == 0);
+    TT_CHECK(strcmp(ui_u.save_msg, "DELETE A12 OTHER?") == 0);
     TT_CHECK_EQ(store_slot_read(&store_lib_a, 1, &out), 0);
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, 1, 3000);  /* 13: empty */
     TT_CHECK_EQ(ui_u.save_step, UI_SAVE_EDITING);
@@ -719,7 +719,7 @@ TT_TEST(save_sel_again_deletes_the_slot)
     TT_CHECK_EQ(store_slot_read(&store_lib_a, 1, &out), -1);
     store_lib_load(&store_lib_b, &store_fake_io);
     TT_CHECK_EQ(store_slot_read(&store_lib_b, 1, &out), -1);
-    TT_CHECK(strcmp(ui_banner(&ui_u), "DELETED 12") == 0);
+    TT_CHECK(strcmp(ui_banner(&ui_u), "DELETED A12") == 0);
     TT_CHECK_EQ(ui_u.state, UI_SAVE);
     TT_CHECK_EQ(ui_u.save_dest, 1u);
     TT_CHECK_EQ(ui_u.save_step, UI_SAVE_EDITING);
@@ -739,7 +739,7 @@ TT_TEST(save_delete_waits_for_silence_and_cancels)
     save_ask_delete(1200);
     save_tap(UI_BTN_SEL, 3000);
     TT_CHECK_EQ(ui_u.state, UI_EDIT);
-    TT_CHECK(strcmp(ui_banner(&ui_u), "DELETING 12 WHEN SILENT") == 0);
+    TT_CHECK(strcmp(ui_banner(&ui_u), "DELETING A12 WHEN SILENT") == 0);
     TT_CHECK_EQ(store_slot_read(&store_lib_a, 1, &out), 0);
     save_tap(UI_BTN_HOME, 3200);
     TT_CHECK(strcmp(ui_banner(&ui_u), "HOME AGAIN TO CANCEL DELETE") == 0);   /* (its own words, Codex P3) */
@@ -752,7 +752,7 @@ TT_TEST(save_delete_waits_for_silence_and_cancels)
     save_tap(UI_BTN_SAVE, 7000);                /* SAVE onto 11 (empty): a write */
     save_tap(UI_BTN_SAVE, 7200);
     TT_CHECK_EQ(store_slot_read(&store_lib_a, 0, &out), 0);
-    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVED 11") == 0);
+    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVED A11") == 0);
     play_note(&ui_p, 60, 100);                  /* and a waiting delete is done when silent */
     save_render(4);
     save_tap(UI_BTN_SAVE, 8000);
@@ -763,7 +763,7 @@ TT_TEST(save_delete_waits_for_silence_and_cancels)
     for (k = 0; k < 2000 && !play_silent(&ui_p); k++) save_render(1);
     (void)ui_take(&ui_u, 11000);
     TT_CHECK_EQ(store_slot_read(&store_lib_a, 1, &out), -1);
-    TT_CHECK(strcmp(ui_banner(&ui_u), "DELETED 12") == 0);
+    TT_CHECK(strcmp(ui_banner(&ui_u), "DELETED A12") == 0);
 }
 
 /* #303: the question canceled: HOME cancels it and SAVE stays open (a second HOME leaves, as before); a SAVE
@@ -779,7 +779,7 @@ TT_TEST(save_delete_question_cancels)
     save_ask_delete(3200);
     save_tap(UI_BTN_SAVE, 5000);
     TT_CHECK_EQ(ui_u.save_step, UI_SAVE_CONFIRM);
-    TT_CHECK(strcmp(ui_u.save_msg, "REPLACE 12 OTHER?") == 0);
+    TT_CHECK(strcmp(ui_u.save_msg, "REPLACE A12 OTHER?") == 0);
     TT_CHECK_EQ(store_slot_read(&store_lib_a, 1, &out), 0);
     TT_CHECK(strcmp(out.name, "OTHER") == 0);
     save_tap(UI_BTN_HOME, 5200);                /* (at REPLACE, one HOME leaves SAVE, as before) */
@@ -1125,8 +1125,25 @@ TT_TEST(save_failed_delete_says_so)
     store_flash.fail = 0;
 }
 
+/* A pattern's SAVE keeps to the 64 pattern slots (11..88) though the patches have 96: PRESETS wraps
+ * from 11 back to 88, ALGORITHM's empty slot wraps there too, and the prompt names it 88, not A88 */
+TT_TEST(save_pattern_destination_wraps_at_88)
+{
+    save_seq_setup();
+    save_tap(UI_BTN_SAVE, 1000);
+    TT_CHECK(ui_u.save_pattern);
+    TT_CHECK_EQ(ui_u.save_dest, 0u);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, -1, 1100);
+    TT_CHECK_EQ(ui_u.save_dest, 63u);           /* 88 */
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, 1, 1200);
+    TT_CHECK_EQ(ui_u.save_dest, 0u);            /* 11 */
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_ALGORITHM, -1, 1300);
+    TT_CHECK_EQ(ui_u.save_dest, 63u);
+}
+
 static void run_ui_save_tests(void)
 {
+    TT_RUN(save_pattern_destination_wraps_at_88);
     TT_RUN(save_sel_held_asks_to_delete);
     TT_RUN(save_sel_again_deletes_the_slot);
     TT_RUN(save_delete_waits_for_silence_and_cancels);

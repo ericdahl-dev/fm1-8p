@@ -67,10 +67,14 @@ typedef struct {
 /* Sets up the engine on PLAY_VOICES voices with the default patch, SOUNDTRACK
  * (PATCHES[PATCH_SOUNDTRACK]); 0: ready. */
 int play_init(play *p);
-/* Programs, as PRESETS goes through them: the user slots 0..63 (11..88), then P1.. (the factory
- * patches) from PLAY_PROG_P. */
+/* Programs, as PRESETS goes through them: the user slots 0..95 (A11..A88, B11..B48), then P1.. (the
+ * factory patches) from PLAY_PROG_P. */
 #define PLAY_PROG_P STORE_USER_SLOTS
 #define PLAY_PROGS (PLAY_PROG_P + PATCH_COUNT)
+/* MIDI program change n's program, and back (interaction.md): PC 0..63 bank A, 64..95 the P group, as
+ * before bank B, and 96..127 bank B. A PC past them: PLAY_PROGS; a program past them: 128. */
+uint32_t play_pc_prog(uint32_t pc);
+uint32_t play_prog_pc(uint32_t q);
 /* The program `clicks` steps from `from`, over the user slots that hold a patch, wrapping. */
 uint32_t play_prog_step(const play *p, uint32_t from, int32_t clicks);
 /* Loads program q (play_load_patch's way: one block, all notes off): 0, or -1 for an empty user slot
