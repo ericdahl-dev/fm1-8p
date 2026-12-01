@@ -177,14 +177,14 @@ TT_TEST(play_store_reads_one_bank_a_draw)
     (void)play_init(&sp_a);
     play_attach_store(&sp_a, &store_lib_a, &store_fake_io);
     play_attach_patterns(&sp_a, &pp_lib);
-    for (k = 1; k <= 4u; k++) {
+    for (k = 1; k <= PLAY_STORE_BANKS; k++) {
         TT_CHECK_EQ(play_store_tick(&sp_a), 1u);
         TT_CHECK_EQ(store_flash.loads, k);
         (void)pattern_running(play_patterns(&sp_a), name);
-        TT_CHECK_EQ(name[0] != '\0', k == 4u);   /* slot 0's pattern with the last bank */
+        TT_CHECK_EQ(name[0] != '\0', k == PLAY_STORE_BANKS);   /* slot 0's pattern with the last bank */
     }
     TT_CHECK_EQ(play_store_tick(&sp_a), 0u);
-    TT_CHECK_EQ(store_flash.loads, 4u);
+    TT_CHECK_EQ(store_flash.loads, PLAY_STORE_BANKS);
     TT_CHECK_EQ(seq_length(play_seq(&sp_a)), 3u);
 }
 

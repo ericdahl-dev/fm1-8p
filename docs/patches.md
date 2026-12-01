@@ -165,7 +165,12 @@ catches it on the desktop).
 ### Saved patches (`firmware/patch_store.c`, #3 and #48)
 
 A patch the user saves is a record of at most 248 bytes (`STORE_SLOT_BYTES`), so a flash bank
-(fm1-dock's `HB_BANK_MAX`, 8176 bytes) holds 32 of them. Version 1:
+(fm1-dock's `HB_BANK_MAX`, 8176 bytes) holds 32 of them. The 96 user slots take three of fm1-dock's
+banks for this module: 1 and 2 for bank A (A11..A88), 5 for bank B (B11..B48); the patterns have 3 and
+4. fm1-dock finds a bank by the module's name and its number, so no other synth takes ours; but its
+bank area is 9 banks for every module on the FM-1, so with the area full a save into a bank not yet
+in flash fails (`SAVE FAILED`, `IMPORT NOT SAVED`) and leaves the other banks as they were.
+Version 1:
 
 | Bytes | What |
 | --- | --- |
@@ -224,7 +229,7 @@ passed since the last change (`SET_WAIT_MS`). Version 1:
 ### Saved patterns (`firmware/pattern_store.c`, #40)
 
 A sequencer pattern has its own slots, separate from patches (decision Q2): 64 of them, 11..88 on the
-screen, in fm1-dock's banks 3 and 4 (the user patches have 1 and 2), a record of at most 248 bytes each
+screen, in fm1-dock's banks 3 and 4 (the user patches have 1, 2 and 5), a record of at most 248 bytes each
 (`STORE_SLOT_BYTES`). Version 1:
 
 | Bytes | What |

@@ -89,7 +89,25 @@ static const char CHARS[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-";
 #define N_CHARS (sizeof CHARS - 1u)
 
 
-/* "SAVED 23" and the like into u->save_msg, as the banner; "SAVED PATTERN 23" with pattern */
+/* slot as SAVE names it into s: a patch's A23 / B12 (ui_prog_number), a pattern's 23; -> past it */
+static char *slot_name(uint32_t slot, uint32_t pattern, char *s)
+{
+    if (pattern) {
+        *s++ = (char)('1' + slot / 8u % 8u);
+        *s++ = (char)('1' + slot % 8u);
+        *s = 0;
+        return s;
+    }
+    ui_prog_number(slot, s);
+    return s + (s[2] ? 3 : 2);                  /* "P5" or "A23" / "P17" (a scan here is strlen to clang) */
+}
+
+void ui_save_dest_name(const ui *u, char *s)
+{
+    (void)slot_name(u->save_dest, u->save_pattern, s);
+}
+
+/* "SAVED A23" and the like into u->save_msg, as the banner; "SAVED PATTERN 23" with pattern */
 static void say(ui *u, const char *what, uint32_t slot, uint32_t ms, uint32_t pattern)
 {
     char *s = u->save_msg;
@@ -101,7 +119,7 @@ static void say(ui *u, const char *what, uint32_t slot, uint32_t ms, uint32_t pa
             *s++ = *pt++;
     if (slot < STORE_USER_SLOTS) {
         *s++ = ' ';
-        ui_prog_number(slot, s);
+        (void)slot_name(slot, pattern, s);
     } else {
         *s = 0;
     }
@@ -120,8 +138,7 @@ static void ask(ui *u, const char *what, uint32_t step)
     uint32_t i;
     while (*w)                                  /* (no PATTERN: SEQ's SAVE says it, and 30 characters fit) */
         *s++ = *w++;
-    ui_prog_number(u->save_dest, s);
-    s += 2;                                     /* a user slot: two digits (a scan here is strlen to clang) */
+    s = slot_name(u->save_dest, u->save_pattern, s);
     (void)ui_save_slot_used(u, u->save_dest, there);
     if (there[0])                               /* no name: no gap before the "?" (#418) */
         *s++ = ' ';
@@ -184,8 +201,8 @@ static void write_slot(ui *u, uint32_t ms)
 #define WAIT_SAVING "SAVING "
 #define WAIT_DELETING "DELETING "
 #define WAIT_WHEN " WHEN SILENT"
-typedef char ui_require_wait_msg_fits[sizeof WAIT_DELETING "23" WAIT_WHEN <= sizeof ((ui *)0)->save_wait_msg &&
-                                      sizeof WAIT_SAVING "23" WAIT_WHEN <= sizeof ((ui *)0)->save_wait_msg ? 1 : -1];
+typedef char ui_require_wait_msg_fits[sizeof WAIT_DELETING "A23" WAIT_WHEN <= sizeof ((ui *)0)->save_wait_msg &&
+                                      sizeof WAIT_SAVING "A23" WAIT_WHEN <= sizeof ((ui *)0)->save_wait_msg ? 1 : -1];
 
 /* "SAVING 23 WHEN SILENT" (or DELETING) into u->save_wait_msg: the verbs are SAVING and DELETING only */
 static void wait_msg(ui *u, const char *what)
@@ -194,8 +211,7 @@ static void wait_msg(ui *u, const char *what)
     const char *t = what;
     while (*t)
         *w++ = *t++;
-    ui_prog_number(u->save_dest, w);
-    w += 2;                                     /* a user slot: two digits (a scan is strlen to clang) */
+    w = slot_name(u->save_dest, u->save_pattern, w);
     for (t = WAIT_WHEN; *t; )
         *w++ = *t++;
     *w = 0;
@@ -241,6 +257,9 @@ void ui_save_tick(ui *u, uint32_t ms)
     u->banner_ms = ms;
 }
 
+/* the slots SAVE's destination goes through: the patches' 96, or the patterns' 64 */
+static uint32_t dest_slots(const ui *u) { return u->save_pattern ? PAT_SLOTS : STORE_USER_SLOTS; }
+
 void ui_save_event(ui *u, uint32_t ev, int32_t arg, uint32_t ms)
 {
     uint32_t id = ev & 0xFFu;
@@ -248,8 +267,7 @@ void ui_save_event(ui *u, uint32_t ev, int32_t arg, uint32_t ms)
                    ms - u->down_ms[id] < UI_TAP_MS;
     if (ev == (UI_EV_ENC | UI_ENC_PRESETS) && arg) {   /* the destination: a user slot, wrapping */
         int32_t clicks = arg >= 3 || arg <= -3 ? (arg > 0 ? 8 : -8) : arg;   /* fast: a row, 11 to 21 */
-        u->save_dest = (uint32_t)((int32_t)u->save_dest + clicks + (int32_t)STORE_USER_SLOTS) %
-                       STORE_USER_SLOTS;
+        u->save_dest = (uint32_t)((int32_t)u->save_dest + clicks + (int32_t)dest_slots(u)) % dest_slots(u);
         u->save_step = UI_SAVE_EDITING;
         u->dirty |= UI_D_ALL & ~UI_D_FULL;
     }
@@ -257,12 +275,12 @@ void ui_save_event(ui *u, uint32_t ev, int32_t arg, uint32_t ms)
         int32_t way = arg > 0 ? 1 : -1, clicks = arg;
         uint32_t q = u->save_dest, n;
         for (; clicks; clicks -= way) {
-            for (n = 0; n < STORE_USER_SLOTS; n++) {
-                q = (q + (way > 0 ? 1u : STORE_USER_SLOTS - 1u)) % STORE_USER_SLOTS;
+            for (n = 0; n < dest_slots(u); n++) {
+                q = (q + (way > 0 ? 1u : dest_slots(u) - 1u)) % dest_slots(u);
                 if (!ui_save_slot_used(u, q, NULL))
                     break;
             }
-            if (n == STORE_USER_SLOTS)          /* every slot used: stay */
+            if (n == dest_slots(u))             /* every slot used: stay */
                 return;
             u->save_dest = q;
         }

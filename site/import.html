@@ -54,8 +54,8 @@
             </div>
             <div class="field">
               <label for="imp-slot">First slot</label>
-              <input type="text" id="imp-slot" inputmode="numeric" maxlength="2" value="11" autocomplete="off" aria-describedby="imp-slot-help">
-              <p class="t-small" id="imp-slot-help">As the FM-1 numbers them, 11 to 88. There are 64 user slots: the tones fill them from there on, and tones past 88 are left out.</p>
+              <input type="text" id="imp-slot" maxlength="3" value="A11" autocomplete="off" autocapitalize="characters" aria-describedby="imp-slot-help">
+              <p class="t-small" id="imp-slot-help">As the FM-1 numbers them: A11 to A88, then B11 to B48 (96 user slots). The tones fill them from there on, A88 going on to B11; tones past B48 are left out.</p>
             </div>
             <div class="btn-row"><button type="submit" class="btn btn--primary" id="imp-send" disabled aria-describedby="imp-send-help">Send to the FM-1</button></div>
             <p class="t-small" id="imp-send-help">Pick a file first.</p>

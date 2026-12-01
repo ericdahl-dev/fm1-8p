@@ -10,12 +10,17 @@ const CHUNK = 256;                              // a D frame's bytes at most (fm
 function fail(code, msg) { const e = new Error(msg); e.code = code; return e; }
 const u32 = (v) => [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff];
 
-// the first user slot as the panel numbers it, "11".."88" (two digits, each 1..8) -> 11..88, or throws (code "slot")
+// the first user slot as the panel numbers it: bank A "A11".."A88" (or bare "11".."88") -> 11..88, bank B
+// "B11".."B48" -> 111..148 (the importer's --arg); two digits, each 1..8. Throws (code "slot")
 export function parseSlot(text) {
-  const t = String(text).trim();
-  if (!/^[1-8][1-8]$/.test(t)) throw fail("slot", "Pick the first slot as the FM-1 numbers it: 11 to 88, each digit 1 to 8.");
-  return Number(t);
+  const m = /^([AB]?)([1-8])([1-8])$/i.exec(String(text).trim());
+  if (!m || (m[1].toUpperCase() === "B" && Number(m[2]) > 4))
+    throw fail("slot", "Pick the first slot as the FM-1 numbers it: A11 to A88, or B11 to B48 (each digit 1 to 8).");
+  return (m[1].toUpperCase() === "B" ? 100 : 0) + Number(m[2] + m[3]);
 }
+
+// a --arg as the FM-1 names the slot: 51 -> "A51", 111 -> "B11"
+export const slotName = (arg) => (arg > 100 ? "B" + (arg - 100) : "A" + arg);
 
 // the status line when the browser could not read the picked file (moved, or its permission gone): nothing was sent
 export const readError = (name) => `The browser could not read ${name}: nothing was sent. Pick the file again.`;
@@ -45,7 +50,7 @@ export const REFUSAL = {
   1: "The FM-1 did not understand a frame of the file: nothing was imported. Try again.",
   2: "The file arrived out of order (a part was lost): nothing was imported. Try again.",
   3: "The file is too big for the FM-1: nothing was imported.",
-  4: "That is not a user slot (11 to 88): nothing was imported.",
+  4: "That is not a user slot (A11 to A88, B11 to B48): nothing was imported.",
   5: "The file is damaged, or a tone in it is not a JX-8P tone of 67 bytes: nothing was imported.",
   6: "There is no JX-8P tone in that file: nothing was imported.",
   7: "The FM-1 is busy: SAVE is open, a save or the last import waits to be written, or it is still reading its " +
@@ -117,8 +122,8 @@ export async function importFlow({ requestMIDIAccess, lib, bytes, name, slotText
     const playing = (await dock.modules()).find((m) => m.index === found.hello.cur);
     if (!playing || playing.name !== FM1_8P)
       throw fail("notours", `The FM-1 is playing ${playing ? playing.name : "no synth"}, not FM1-8P: hold HOME, pick FM1-8P, then send again.`);
-    if (!await ask(`Import the JX-8P tones in ${name} into the FM-1's user slots from ${slot} on? Each tone replaces ` +
-      "the patch in its slot; the slots past 88 are left out.")) {
+    if (!await ask(`Import the JX-8P tones in ${name} into the FM-1's user slots from ${slotName(slot)} on? Each ` +
+      "tone replaces the patch in its slot; A88 goes on to B11, and the tones past B48 are left out.")) {
       note(track, "import_failed", { error: "canceled" });
       return "Canceled: nothing was sent.";
     }

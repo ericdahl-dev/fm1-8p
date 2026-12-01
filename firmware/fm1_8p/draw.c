@@ -422,15 +422,15 @@ static void play_part(uint32_t b, uint32_t part)
             focus_row();
             return;
         }
-        ui_prog_number(play_prog(P), n);        /* "P17", or a user slot's "11" */
+        ui_prog_number(play_prog(P), n);        /* "P17", or a user slot's "A11" (the LEDs: its two digits) */
         user = n[0] != 'P';
         H->cv_begin(240, 50, C_BG);
         H->cv_rect(M, 0, 64, 46, C_WINDOW);
         frame(M, 0, 64, 46, C_LINE);
-        seg7(M + (64 - 38) / 2, 5, !user && n[2] ? n + 1 : n, led_of(C_PLAY), mix(C_WINDOW, led_of(C_PLAY), T->ghost));
+        seg7(M + (64 - 38) / 2, 5, user || n[2] ? n + 1 : n, led_of(C_PLAY), mix(C_WINDOW, led_of(C_PLAY), T->ghost));
         if (!user)
             n[0] = ' ';                         /* "PATCH 17" */
-        CV_TEXT(M + 72, 0, 0, user ? "USER " : "PATCH", C_DIM);   /* "USER 11": never read as P11 */
+        CV_TEXT(M + 72, 0, 0, user ? "USER " : "PATCH", C_DIM);   /* "USER A11": never read as P11 */
         CV_TEXT(M + 72 + TEXT_W(0, user ? "USER " : "PATCH"), 0, 0, n, C_DIM);
         if (play_edited(P))
             CV_TEXT(240 - M - TEXT_W(0, "EDITED"), 0, 0, "EDITED", C_PLAY);   /* (the PLAY accent) */
@@ -459,7 +459,7 @@ static void save_part(uint32_t b, uint32_t part)
     } else if (b == UI_D_FULL || b == UI_D_HEAD) {
         header("SAVE", led_of(C_PLAY), "", U->save_pattern ? "PATTERN" : "PATCH", "", -1, 8);
     } else if (b == UI_D_FOCUS) {               /* rows 28..77: TO 23, and what is there now */
-        ui_prog_number(U->save_dest, s);
+        ui_save_dest_name(U, s);                /* A23 / B12, a pattern's 23 */
         H->cv_begin(240, 50, C_BG);
         CV_TEXT(M, 18, 0, "TO", C_DIM);
         CV_TEXT(M + 28, 6, 1, s, led_of(C_PLAY));
