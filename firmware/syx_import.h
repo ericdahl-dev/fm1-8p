@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* fm1-8p's SysEx import: a file of JX-8P tones (APR messages, F0 41 35 0n 21 20 01 .. F7) from the
- * computer (fm1-dock's tools/dock.py send FILE --arg SLOT) into the user slots, from SLOT (11..88) on.
+ * computer (fm1-dock's tools/dock.py send FILE --arg SLOT) into the user slots, from SLOT (A 11..88,
+ * B 111..148) on.
  * The file comes in as fm1-dock's MODULE frames ('B' [size][arg], 'D' [at][bytes], 'E': hb_module.h),
  * is checked whole at 'E' and taken whole or not at all; then each flash bank it touched is written
  * once, when nothing sounds (a bank's save stalls the sound ~100 ms). Plain C, no host code. */
@@ -29,11 +30,11 @@ typedef struct {
     uint8_t buf[SYX_FILE_MAX];
     uint32_t size;                      /* the file's size, from 'B' */
     uint32_t got;                       /* its bytes that came, from 0 */
-    uint32_t first;                     /* the first user slot, 0..63 */
+    uint32_t first;                     /* the first user slot, 0..95 */
     uint32_t open;                      /* 1: a 'B' came, no 'E' yet */
     uint32_t dirty;                     /* bit b: user bank b (0..2) waits to be written */
     uint32_t count;                     /* the tones the last import put in */
-    uint32_t dropped;                   /* and those past slot 88, left out */
+    uint32_t dropped;                   /* and those past B48, left out */
     uint32_t failed;                    /* 1: a bank of the last import was not written */
     uint32_t saved;                     /* bit b: user bank b of the last import was written */
     uint32_t refused;                   /* 1: a frame was refused since the last 'B' taken */

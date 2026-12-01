@@ -180,7 +180,7 @@ static void write_failed(syx_import *im, play *p, uint32_t b)
     if (!store_bank_in_flash(p->io, b))
         return;
     store_lib_load_bank(p->lib, p->io, b);
-    if (p->prog / STORE_BANK_SLOTS == b)
+    if (p->prog < STORE_USER_SLOTS && p->prog / STORE_BANK_SLOTS == b)
         p->prog_gone = 1;
 }
 

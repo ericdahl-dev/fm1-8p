@@ -1129,6 +1129,7 @@ TT_TEST(save_failed_delete_says_so)
  * from 11 back to 88, ALGORITHM's empty slot wraps there too, and the prompt names it 88, not A88 */
 TT_TEST(save_pattern_destination_wraps_at_88)
 {
+    char n[8];
     save_seq_setup();
     save_tap(UI_BTN_SAVE, 1000);
     TT_CHECK(ui_u.save_pattern);
@@ -1139,6 +1140,16 @@ TT_TEST(save_pattern_destination_wraps_at_88)
     TT_CHECK_EQ(ui_u.save_dest, 0u);            /* 11 */
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_ALGORITHM, -1, 1300);
     TT_CHECK_EQ(ui_u.save_dest, 63u);
+    ui_save_dest_name(&ui_u, n);                /* what SAVE's TO shows */
+    TT_CHECK(strcmp(n, "88") == 0);
+    save_setup();
+    save_tap(UI_BTN_SAVE, 1000);                /* a patch's SAVE: the bank's letter */
+    TT_CHECK(!ui_u.save_pattern);
+    ui_save_dest_name(&ui_u, n);
+    TT_CHECK(strcmp(n, "A11") == 0);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, -1, 1100);
+    ui_save_dest_name(&ui_u, n);
+    TT_CHECK(strcmp(n, "B48") == 0);
 }
 
 static void run_ui_save_tests(void)

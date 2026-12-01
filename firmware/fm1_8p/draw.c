@@ -459,7 +459,7 @@ static void save_part(uint32_t b, uint32_t part)
     } else if (b == UI_D_FULL || b == UI_D_HEAD) {
         header("SAVE", led_of(C_PLAY), "", U->save_pattern ? "PATTERN" : "PATCH", "", -1, 8);
     } else if (b == UI_D_FOCUS) {               /* rows 28..77: TO 23, and what is there now */
-        ui_prog_number(U->save_dest, s);
+        ui_save_dest_name(U, s);                /* A23 / B12, a pattern's 23 */
         H->cv_begin(240, 50, C_BG);
         CV_TEXT(M, 18, 0, "TO", C_DIM);
         CV_TEXT(M + 28, 6, 1, s, led_of(C_PLAY));

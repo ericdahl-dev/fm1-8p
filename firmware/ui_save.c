@@ -89,7 +89,6 @@ static const char CHARS[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-";
 #define N_CHARS (sizeof CHARS - 1u)
 
 
-/* "SAVED 23" and the like into u->save_msg, as the banner; "SAVED PATTERN 23" with pattern */
 /* slot as SAVE names it into s: a patch's A23 / B12 (ui_prog_number), a pattern's 23; -> past it */
 static char *slot_name(uint32_t slot, uint32_t pattern, char *s)
 {
@@ -105,6 +104,12 @@ static char *slot_name(uint32_t slot, uint32_t pattern, char *s)
     return s;
 }
 
+void ui_save_dest_name(const ui *u, char *s)
+{
+    (void)slot_name(u->save_dest, u->save_pattern, s);
+}
+
+/* "SAVED A23" and the like into u->save_msg, as the banner; "SAVED PATTERN 23" with pattern */
 static void say(ui *u, const char *what, uint32_t slot, uint32_t ms, uint32_t pattern)
 {
     char *s = u->save_msg;
