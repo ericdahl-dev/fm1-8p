@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en" data-type="software" data-radius="soft" data-ground="sage" data-buttons="solid">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Import JX-8P patches: FM1-8P</title>
+<meta name="description" content="Send a .syx file of Roland JX-8P tones from your browser into FM1-8P's user slots on the FM-1, over Web MIDI.">
+<meta name="robots" content="noindex">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="theme-color" content="#1c1c1c">
+<link rel="stylesheet" href="assets/system.css">
+<link rel="stylesheet" href="assets/layout/layout.css">
+<style>
+:root {
+  --p-bg: #1c1c1c; --p-surface: #262626; --p-ink: #f1f1ef; --p-muted: #9a9b96;
+  --p-accent: #8fa68e; --p-accent-ink: #1c1c1c; --p-action: #8fa68e; --p-action-ink: #1c1c1c;
+  --font-display: "Instrument Sans", system-ui, sans-serif;
+  --font-text: "Instrument Sans", system-ui, sans-serif;
+  --font-mono: "DM Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --display-weight: 500;
+  --display-tracking: -0.028em;
+  --display-stretch: 96%;
+}
+</style>
+<link rel="stylesheet" href="style.css">
+<script src="head.js"></script>
+</head>
+<body>
+<header class="nav nav--centre"><!-- spelling: ok (the design kit's class name) -->
+  <div class="wrap nav__bar">
+    <a class="nav__logo" href="./"><span class="mark" data-mark="dots" aria-hidden="true"></span>FM1-8P</a>
+    <div class="nav__actions">
+      <a class="nav__link" href="./#install">Install</a>
+      <a class="nav__link" href="https://github.com/ericdahl-dev/fm1-8p">Source</a>
+    </div>
+  </div>
+</header>
+
+<main id="top">
+  <section class="section" id="import" aria-labelledby="import-h">
+    <div class="wrap">
+      <div class="grid grid--top">
+        <div class="span-6 stack-4">
+          <h1 id="import-h">Import <span class="nw">JX-8P</span> patches</h1>
+          <p class="t-lead">Send a <code>.syx</code> file of Roland JX-8P tones into FM1-8P's user slots on the FM-1. Each tone becomes a user patch, in order, from the slot you pick.</p>
+          <p id="imp-browser" class="warn" role="alert" hidden></p>
+          <noscript><p class="warn">The import needs JavaScript, and Chrome or Edge.</p></noscript>
+          <form class="installer importer" id="imp-form">
+            <div class="field">
+              <label for="imp-file">The file</label>
+              <input type="file" id="imp-file" accept=".syx,application/octet-stream" aria-describedby="imp-file-help">
+              <p class="t-small" id="imp-file-help">A JX-8P tone dump: one or more tones (Roland's 67-byte tone messages). Other messages in it are skipped. At most 16 KB.</p>
+            </div>
+            <div class="field">
+              <label for="imp-slot">First slot</label>
+              <input type="text" id="imp-slot" maxlength="3" value="A11" autocomplete="off" autocapitalize="characters" aria-describedby="imp-slot-help">
+              <p class="t-small" id="imp-slot-help">As the FM-1 numbers them: A11 to A88, then B11 to B48 (96 user slots). The tones fill them from there on, A88 going on to B11; tones past B48 are left out.</p>
+            </div>
+            <div class="btn-row"><button type="submit" class="btn btn--primary" id="imp-send" disabled aria-describedby="imp-send-help">Send to the FM-1</button></div>
+            <p class="t-small" id="imp-send-help">Pick a file first.</p>
+            <progress id="imp-bar" max="100" value="0" aria-label="Sending the file" hidden></progress>
+            <p id="imp-status" class="status" role="status"></p>
+          </form>
+        </div>
+        <div class="span-5 start-8 stack-4 importer__notes">
+          <h2 class="t-card">Before you send</h2>
+          <ul>
+            <li>FM1-8P must be the synth playing on the FM-1, connected over USB, with fm1-dock 9e6e08e or later.</li>
+            <li>Each tone replaces the user patch in its slot. The starter patches (P) are never touched.</li>
+            <li>The FM-1 saves the tones when nothing plays, then shows <strong>IMPORTED</strong> with the count and the slots. If it shows <strong>IMPORT NOT SAVED</strong>, send again.</li>
+            <li>Your file goes from this browser to the FM-1 and nowhere else. This page has no patches of its own.</li>
+            <li>Web MIDI with SysEx: Chrome or Edge on a computer, or Chrome on Android. Not Safari, and not on an iPhone or iPad.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="footer footer--dark ground-inverse">
+  <div class="wrap">
+    <div class="footer__legal">
+      <p><a href="https://github.com/ericdahl-dev/fm1-8p">Source on GitHub</a>, GPL-3.0-or-later. The page talks to the FM-1 through <a href="https://github.com/joakimeriksson/fm1-dock">fm1-dock</a>'s browser code by Joakim Eriksson, <a href="vendor/fm1-dock/VENDORED.md">vendored unmodified</a> (GPL-3.0-only). Not affiliated with or endorsed by Roland or M-VAVE.</p>
+      <p>Cookie-free usage stats via <a href="https://posthog.com/">PostHog</a>: page visits, and whether imports succeed or fail. Never your file, its name or its tones.</p>
+    </div>
+  </div>
+</footer>
+
+<script type="module" src="assets/system.js"></script>
+<script type="module" src="import.js"></script>
+</body>
+</html>

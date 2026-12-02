@@ -198,7 +198,7 @@ void fm_voice_tick(fm_voice *v, int32_t lfo, const fm_voice_mod *m,
  * renders on the fast path.
  */
 #define FM_BUSY_CUTOFF 0x01u     /* a setting or the note changed the cutoff */
-#define FM_BUSY_FILTER_ENV 0x02u /* the filter envelope moves the cutoff */
+#define FM_BUSY_FILTER_ENV 0x02u /* the filter envelope or the LFO (#172) moves the cutoff */
 #define FM_BUSY_FILTER 0x10u     /* the filter isn't a wire (fm_filter_is_wire) */
 #define FM_BUSY_MIX 0x20u        /* the mix envelope on, or a glide not landed */
 #define FM_BUSY_ALL 0x33u
