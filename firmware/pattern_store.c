@@ -103,21 +103,35 @@ int pat_decode(const uint8_t *rec, uint32_t n, seq_pattern *p, char *name)
     return 0;
 }
 
+static const uint8_t IDX[PAT_BANKS] = { PAT_BANK0, PAT_BANK0 + 1u };   /* fm1-dock's bank idx */
+
+/* the slot bank's view of l */
+static slot_bank view(const pat_lib *l)
+{
+    slot_bank k;
+    k.img = (uint8_t (*)[SB_BANK_BYTES])l->img;
+    k.banks = PAT_BANKS;
+    k.idx = IDX;
+    return k;
+}
+
 void pat_lib_load_bank(pat_lib *l, const store_io *io, uint32_t b)
 {
-    sb_load_bank(&l->k, io, PAT_BANK0, b);
+    slot_bank k = view(l);
+    sb_load_bank(&k, io, b);
 }
 
 void pat_lib_load(pat_lib *l, const store_io *io)
 {
     uint32_t b;
-    for (b = 0; b < SB_BANKS; b++)
+    for (b = 0; b < PAT_BANKS; b++)
         pat_lib_load_bank(l, io, b);
 }
 
 int pat_slot_read(const pat_lib *l, uint32_t s, seq_pattern *p, char *name)
 {
-    const uint8_t *rec = sb_slot(&l->k, s);
+    slot_bank k = view(l);
+    const uint8_t *rec = sb_slot(&k, s);
     if (!rec) {
         seq_pattern_empty(p);
         name[0] = '\0';
@@ -128,7 +142,8 @@ int pat_slot_read(const pat_lib *l, uint32_t s, seq_pattern *p, char *name)
 
 int pat_slot_used(const pat_lib *l, uint32_t s)
 {
-    const uint8_t *rec = sb_slot(&l->k, s);
+    slot_bank k = view(l);
+    const uint8_t *rec = sb_slot(&k, s);
     return rec && is_record(rec, STORE_SLOT_BYTES);
 }
 
@@ -140,10 +155,12 @@ static void pattern_rec(uint8_t *rec, const void *p, const void *name)
 
 int pat_slot_write(pat_lib *l, const store_io *io, uint32_t s, const seq_pattern *p, const char *name)
 {
-    return sb_slot_set(&l->k, io, PAT_BANK0, s, pattern_rec, p, name);
+    slot_bank k = view(l);
+    return sb_slot_set(&k, io, s, pattern_rec, p, name);
 }
 
 int pat_slot_clear(pat_lib *l, const store_io *io, uint32_t s)
 {
-    return sb_slot_set(&l->k, io, PAT_BANK0, s, 0, 0, 0);
+    slot_bank k = view(l);
+    return sb_slot_set(&k, io, s, 0, 0, 0);
 }
