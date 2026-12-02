@@ -184,6 +184,8 @@ typedef struct {
     uint8_t data[6][8176];
     int32_t len[6];
     int fail;
+    int fail_erases;                    /* with fail: the bank is gone too, as an erase that went and a write that did not */
+    int full;                           /* fm1-dock's 9 banks all taken: a bank not in flash yet can't be saved */
     uint32_t saves;
     uint32_t loads;
 } store_fake;
@@ -200,7 +202,8 @@ static int store_fake_load(void *ctx, uint32_t idx, void *p, uint32_t n)
 static int store_fake_save(void *ctx, uint32_t idx, const void *p, uint32_t n)
 {
     store_fake *f = ctx;
-    if (idx >= 6 || f->fail || n > 8176) return -1;
+    if (idx < 6 && f->fail && f->fail_erases) f->len[idx] = -1;
+    if (idx >= 6 || f->fail || n > 8176 || (f->full && f->len[idx] < 0)) return -1;
     memcpy(f->data[idx], p, n);
     f->len[idx] = (int32_t)n;
     f->saves++;
@@ -217,6 +220,8 @@ static void store_flash_blank(void)
     memset(&store_flash, 0xFF, sizeof store_flash);
     for (i = 0; i < 6; i++) store_flash.len[i] = -1;
     store_flash.fail = 0;
+    store_flash.fail_erases = 0;
+    store_flash.full = 0;
     store_flash.saves = 0;
     store_flash.loads = 0;
 }
@@ -369,21 +374,43 @@ TT_TEST(store_presets_loads_a_user_slot)
     TT_CHECK(strcmp(name, PATCHES[0].name) == 0);
 }
 
-/* A program's number as the screen shows it: user slots 11..88 (two digits 1..8), P1.. after. */
+/* A program's number as the screen shows it: user bank A 11..88 and B 11..48 (two digits 1..8, after
+ * the bank's letter), the P group after them. */
 TT_TEST(store_program_numbers_read_like_the_panel)
 {
     char s[8];
-    ui_prog_number(0, s);   TT_CHECK(strcmp(s, "11") == 0);
-    ui_prog_number(7, s);   TT_CHECK(strcmp(s, "18") == 0);
-    ui_prog_number(9, s);   TT_CHECK(strcmp(s, "22") == 0);
-    ui_prog_number(10, s);  TT_CHECK(strcmp(s, "23") == 0);
-    ui_prog_number(63, s);  TT_CHECK(strcmp(s, "88") == 0);
+    TT_CHECK_EQ(PLAY_PROG_P, 96u);
+    ui_prog_number(0, s);   TT_CHECK(strcmp(s, "A11") == 0);
+    ui_prog_number(7, s);   TT_CHECK(strcmp(s, "A18") == 0);
+    ui_prog_number(9, s);   TT_CHECK(strcmp(s, "A22") == 0);
+    ui_prog_number(10, s);  TT_CHECK(strcmp(s, "A23") == 0);
+    ui_prog_number(63, s);  TT_CHECK(strcmp(s, "A88") == 0);
+    ui_prog_number(64, s);  TT_CHECK(strcmp(s, "B11") == 0);
+    ui_prog_number(73, s);  TT_CHECK(strcmp(s, "B22") == 0);
+    ui_prog_number(95, s);  TT_CHECK(strcmp(s, "B48") == 0);
     ui_prog_number(PLAY_PROG_P, s);       TT_CHECK(strcmp(s, "P1") == 0);
     ui_prog_number(PLAY_PROG_P + 31u, s); TT_CHECK(strcmp(s, "P32") == 0);
 }
 
+/* MIDI program change n and the program it names: PC 0..63 bank A 11..88 and PC 64..95 P1..P32, as
+ * before bank B; PC 96..127 bank B 11..48. Both ways, every PC once. */
+TT_TEST(store_program_change_numbers_keep_a_and_p_where_they_were)
+{
+    uint32_t pc, seen = 0;
+    TT_CHECK_EQ(play_pc_prog(0), 0u);
+    TT_CHECK_EQ(play_pc_prog(63), 63u);
+    TT_CHECK_EQ(play_pc_prog(64), PLAY_PROG_P);
+    TT_CHECK_EQ(play_pc_prog(95), PLAY_PROG_P + 31u);
+    TT_CHECK_EQ(play_pc_prog(96), 64u);
+    TT_CHECK_EQ(play_pc_prog(127), 95u);
+    TT_CHECK_EQ(play_pc_prog(128), PLAY_PROGS);             /* none */
+    for (pc = 0; pc < 128u; pc++)
+        seen += play_prog_pc(play_pc_prog(pc)) == pc;
+    TT_CHECK_EQ(seen, 128u);
+}
+
 /* The module's init stays fixed work: attaching the store reads no flash. The first main-loop tick
- * loads banks 1 and 2, once; until then there are no user slots (PRESETS browses the P group). */
+ * loads banks 1, 2 and 5, once; until then there are no user slots (PRESETS browses the P group). */
 TT_TEST(store_loads_on_the_first_tick_not_at_init)
 {
     static store_patch in;
@@ -401,9 +428,12 @@ TT_TEST(store_loads_on_the_first_tick_not_at_init)
     TT_CHECK_EQ(play_prog_step(&ui_p, PLAY_PROG_P + PATCH_COUNT - 1u, 1), PLAY_PROG_P);   /* not yet */
     TT_CHECK_EQ(play_store_tick(&ui_p), 1u);
     TT_CHECK_EQ(store_flash.loads, 2u);
+    TT_CHECK_EQ(play_prog_step(&ui_p, PLAY_PROG_P + PATCH_COUNT - 1u, 1), PLAY_PROG_P);   /* bank B: not yet */
+    TT_CHECK_EQ(play_store_tick(&ui_p), 1u);
+    TT_CHECK_EQ(store_flash.loads, 3u);
     TT_CHECK_EQ(play_prog_step(&ui_p, PLAY_PROG_P + PATCH_COUNT - 1u, 1), 9u);
     TT_CHECK_EQ(play_store_tick(&ui_p), 0u);   /* (no pattern slots attached) */
-    TT_CHECK_EQ(store_flash.loads, 2u);
+    TT_CHECK_EQ(store_flash.loads, 3u);
 }
 
 static void run_patch_store_tests(void)
@@ -424,5 +454,6 @@ static void run_patch_store_tests(void)
     TT_RUN(store_presets_ring_skips_empty_slots);
     TT_RUN(store_presets_loads_a_user_slot);
     TT_RUN(store_program_numbers_read_like_the_panel);
+    TT_RUN(store_program_change_numbers_keep_a_and_p_where_they_were);
     TT_RUN(store_loads_on_the_first_tick_not_at_init);
 }
