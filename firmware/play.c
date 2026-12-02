@@ -29,6 +29,31 @@ void play_prog_name(const play *p, char *name)
         name[i] = p->name[i];
 }
 
+#define PC_P 64u                        /* the P group's first PC, as before bank B */
+#define PC_B (PC_P + PATCH_COUNT)       /* bank B's first PC */
+
+uint32_t play_pc_prog(uint32_t pc)
+{
+    if (pc < STORE_A_SLOTS)
+        return pc;
+    if (pc < PC_B)
+        return PLAY_PROG_P + (pc - PC_P);
+    if (pc < PC_B + (STORE_USER_SLOTS - STORE_A_SLOTS))
+        return STORE_A_SLOTS + (pc - PC_B);
+    return PLAY_PROGS;
+}
+
+uint32_t play_prog_pc(uint32_t q)
+{
+    if (q < STORE_A_SLOTS)
+        return q;
+    if (q < PLAY_PROG_P)
+        return PC_B + (q - STORE_A_SLOTS);
+    if (q < PLAY_PROGS)
+        return PC_P + (q - PLAY_PROG_P);
+    return 128u;
+}
+
 int play_load_prog(play *p, uint32_t q)
 {
     static store_patch s;                       /* main loop only */

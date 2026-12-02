@@ -59,7 +59,9 @@ static const uint8_t TAG_PARAM[] = {
     FM_PARAM_WHEEL_PW_PCT,   /* 54 */
     FM_PARAM_OSC1_COARSE_SEMIS,   /* 55 */
     FM_PARAM_PORTAMENTO_MS,   /* 56 */
-    FM_PARAM_REVERB_MIX,   /* 57 */
-    FM_PARAM_REVERB_TIME_MS,   /* 58 */
-    FM_PARAM_REVERB_TONE,   /* 59 */
+    FM_PARAM_LFO_CUTOFF_CENTS,   /* 57 */
+    FM_PARAM_WHEEL_CUTOFF_CENTS,   /* 58 */
+    FM_PARAM_REVERB_MIX,   /* 59 */
+    FM_PARAM_REVERB_TIME_MS,   /* 60 */
+    FM_PARAM_REVERB_TONE,   /* 61 */
 };

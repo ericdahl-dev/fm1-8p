@@ -27,6 +27,7 @@
 #include "test_lfo.c"
 #include "test_mod.c"
 #include "test_wheel.c"
+#include "test_vcf_lfo.c"
 #include "test_mod_dest.c"
 #include "test_filter.c"
 #include "test_busy.c"
@@ -59,6 +60,9 @@
 #include "test_ui_format.c"
 #include "test_source_lp.c"
 #include "test_vcf_top.c"
+#include "test_jx8p.c"
+#include "test_syx_import.c"
+#include "test_slot_bank.c"
 
 int main(void)
 {
@@ -75,6 +79,7 @@ int main(void)
     run_lfo_tests();
     run_mod_tests();
     run_wheel_tests();
+    run_vcf_lfo_tests();
     run_mod_dest_tests();
     run_filter_tests();
     run_busy_tests();
@@ -107,5 +112,8 @@ int main(void)
     run_ui_format_tests();
     run_source_lp_tests();
     run_vcf_top_tests();
+    run_jx8p_tests();
+    run_syx_import_tests();
+    run_slot_bank_tests();
     return tt_report();
 }

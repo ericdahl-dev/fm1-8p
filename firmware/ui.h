@@ -68,7 +68,7 @@ typedef struct {
     uint32_t save_delete;               /* 1: what waits (or is written) is a delete of save_dest (#303) */
     uint32_t save_open_ms;              /* when SAVE opened: a SEL hold from before it asks nothing (#303) */
     uint32_t save_wait_ms;              /* when it began to wait (the banner's turns) */
-    char save_wait_msg[24];             /* SAVING 23 WHEN SILENT */
+    char save_wait_msg[28];             /* SAVING A23 WHEN SILENT */
     uint32_t save_home_ms;              /* a HOME tap that asked to cancel the waiting write, when */
     uint32_t save_home_armed;           /* 1: that tap is on screen; a second cancels */
     char save_draft[STORE_NAME_LEN + 1u];   /* a canceled SAVE's name, offered again */
@@ -106,6 +106,7 @@ typedef struct {
     uint8_t built_vel[UI_CHORD_MAX];
     uint32_t built_n;
     char seq_msg[16];                   /* "MAX 4 NOTES", the banner */
+    char note_msg[29];                  /* a SysEx import's note (ui_note), the banner: 28 at most */
     uint32_t shown_steps;               /* seq_steps as SEQ view's strip last drew it */
     uint32_t seq_rec;                   /* step record (REC) armed */
     uint32_t roll_dirty;                /* the piano roll's columns to redraw (bit i: step i) */
@@ -292,6 +293,10 @@ uint32_t ui_sense_curve(const ui *u);
 int ui_cc(ui *u, uint32_t cc, uint32_t value, uint32_t ms);
 /* the banner's message ("": none) */
 const char *ui_banner(const ui *u);
+/* s (a SysEx import's note, firmware/syx_import.c) as the banner, copied */
+void ui_note(ui *u, const char *s, uint32_t ms);
+/* 1 while an import must wait: SAVE open, or a save waiting to be written */
+int ui_import_busy(const ui *u);
 /* the UI_D_* bits to redraw now (0: nothing, or the last redraw was under UI_FRAME_MS ago), taken */
 uint32_t ui_take(ui *u, uint32_t ms);
 /* the header's octave, as the host's line reads it ("OCT +1"); s: UI_VALUE_LEN */

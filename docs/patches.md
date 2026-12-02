@@ -129,7 +129,7 @@ estimate, not a measurement, are marked *est.*; Eric's listening against PG-8X d
 | VCA DYNAMICS, MIX DYNAMICS | `amp_dyna`, `osc_mix_env_dyna` | the position, 0 off .. 3: as PG-8X 2.0.13 plays them, the VCA's level, and the MIX ENV depth, times the DYNAMICS share at the note's velocity (`engine/dyna.c`, the curve measured for #8). PG-8X's v40 re v127 is that share within 0.1 dB at every position (VCA -4.1 / -10.2 / -15.5 dB, MIX -2.3 / -5.3 / -6.8). `amp_velocity_pct` is left at 0 |
 | CHORUS | `chorus_mode` | off, I slow, II deep (the factory tones use off and I only); I and II play PG-8X 2.0.13's chorus I and II: 0.68 / 1.02 Hz, +-1.38 / +-1.36 ms, dry plus wet (+3 dB) (#104, #312) |
 | LFO WAVEFORM | `lfo_wave` | random, square, triangle |
-| LFO RATE | `lfo_rate_centihz` | as PG-8X 2.0.13 plays it: 0.537 x 2.664^((value - 64) / 16) Hz, so 0.076 Hz at 32, 0.54 Hz at 64, 3.8 Hz at 96 and 25.4 Hz at 127. Below 32 PG-8X flattens near 0.05 Hz (0.050 Hz measured at 16, 0 unmeasured): the curve stops at 0.05 Hz, which it reaches at 25, and holds it down to 0 |
+| LFO RATE | `lfo_rate_centihz` | as PG-8X 2.0.13 plays it: 0.537 x 2.664^((value - 64) / 16) Hz, so 0.076 Hz at 32, 0.54 Hz at 64, 3.8 Hz at 96 and 25.4 Hz at 127. The curve holds below 32 too, down to 0: measured flip to flip on a square LFO, PG-8X plays 1.072 centi-Hz at 0 (a 93 s period), 1.730 at 8, 2.847 at 16 and 4.645 at 24. The engine takes whole centi-Hz, so the slow end rounds: 1 at 0 (7 % slow), 2 at 8 (16 % fast) |
 | LFO DELAY | `lfo_delay_ms` | linear, 0..1000 ms: PG-8X 2.0.13 holds b/127 s, then fades in over twice that (#384) |
 | DCO-1 LFO, DCO-2 LFO | `lfo_pitch_cents`, `lfo_pitch_osc2_cents` | as PG-8X 2.0.13 plays them: linear, 4.72 cents of peak x value (127 = 599 cents), each on its own oscillator (CELLO SECT wobbles DCO-2 only; it's synced, and its depth is a known mismatch, #384). #330: an earlier 4.5 came from a 2..98 % spread, which reads a triangle's peak about 0.95 low |
 | DCO-1 ENV, DCO-2 ENV | `pitch_env_osc1_cents`, `pitch_env_osc2_cents` | as PG-8X 2.0.13 plays them (#58): at full envelope 24.8 cents x value less 13 from 2 (3137 at 127), 5 at 1 (#328: PG-8X plays 4.72, the line 11.8), 0 at 0; linear in the envelope's level, the same on every key, each on its own oscillator. Signed by DCO ENV MODE: inverted is the exact mirror. With sync on, DCO-1's moves the heard pitch and DCO-2's only the timbre, as on PG-8X |
@@ -141,11 +141,11 @@ estimate, not a measurement, are marked *est.*; Eric's listening against PG-8X d
 
 These fields are in every patch now and do nothing until their feature lands. `patch_param()`
 returns `PATCH_NONE` for them; when a feature lands, its field gets the new param in
-`PATCH_FIELDS` (`tools/params.py`) and `make generate` writes the tables again.
+`PATCH_FIELDS` (`tools/params.py`) and `make generate` writes the tables again. None waits now:
+VCF LFO, the last, landed as `LFO_CUTOFF_CENTS` (#172).
 
 | Field | From | Waits for |
 | --- | --- | --- |
-| `FILTER_LFO_PERMILLE` | VCF LFO | #8 (LFO to cutoff) |
 
 Aftertouch (#61) and portamento (#62) are not tone data on the JX-8P: they are panel settings
 (the AFTER TOUCH buttons and the PORTAMENTO switch and knob), so no factory tone carries them, and
@@ -165,7 +165,12 @@ catches it on the desktop).
 ### Saved patches (`firmware/patch_store.c`, #3 and #48)
 
 A patch the user saves is a record of at most 248 bytes (`STORE_SLOT_BYTES`), so a flash bank
-(fm1-dock's `HB_BANK_MAX`, 8176 bytes) holds 32 of them. Version 1:
+(fm1-dock's `HB_BANK_MAX`, 8176 bytes) holds 32 of them. The 96 user slots take three of fm1-dock's
+banks for this module: 1 and 2 for bank A (A11..A88), 5 for bank B (B11..B48); the patterns have 3 and
+4. fm1-dock finds a bank by the module's name and its number, so no other synth takes ours; but its
+bank area is 9 banks for every module on the FM-1, so with the area full a save into a bank not yet
+in flash fails (`SAVE FAILED`, `IMPORT NOT SAVED`) and leaves the other banks as they were.
+Version 1:
 
 | Bytes | What |
 | --- | --- |
@@ -184,7 +189,7 @@ A patch the user saves is a record of at most 248 bytes (`STORE_SLOT_BYTES`), so
 - **Damaged:** a wrong version, a length that disagrees with the count, or a record longer than the
   bytes read is an empty slot.
 <!-- generated: tools/jx8p.py from tools/params.py (make generate) -->
-- **Room:** 60 params take 195 bytes; a slot has room for 77.
+- **Room:** 62 params take 201 bytes; a slot has room for 77.
 <!-- end generated -->
 
 ### Settings (`firmware/settings_store.c`, GLO)
@@ -224,7 +229,7 @@ passed since the last change (`SET_WAIT_MS`). Version 1:
 ### Saved patterns (`firmware/pattern_store.c`, #40)
 
 A sequencer pattern has its own slots, separate from patches (decision Q2): 64 of them, 11..88 on the
-screen, in fm1-dock's banks 3 and 4 (the user patches have 1 and 2), a record of at most 248 bytes each
+screen, in fm1-dock's banks 3 and 4 (the user patches have 1, 2 and 5), a record of at most 248 bytes each
 (`STORE_SLOT_BYTES`). Version 1:
 
 | Bytes | What |
