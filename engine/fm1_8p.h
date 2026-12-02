@@ -65,8 +65,11 @@ typedef enum {
  * the chorus) must raise the base. The FM-1 build checks the 32-bit budget
  * (engine/engine.c), the host tests the 64-bit one (tests/test_chorus.c).
  */
-#define FM_ENGINE_BUDGET_BASE_32 6784u     /* +20: the chorus wet path (#312): its coefficient and four 1-pole states */
-#define FM_ENGINE_BUDGET_BASE_64 6952u     /* +20: the chorus wet path (#312), as on 32-bit */
+#define FM_ENGINE_BUDGET_BASE_32 6788u     /* +20: the chorus wet path (#312): its coefficient and four 1-pole states;
+                                            * +4: the start phase table's pointer (#154), on a layout where it doesn't
+                                            * fit padding (apcs-gnu) */
+#define FM_ENGINE_BUDGET_BASE_64 6960u     /* +20: the chorus wet path (#312), as on 32-bit; +8: the start phase
+                                            * table's pointer (#154); each voice's fresh flag fits in padding */
 #define FM_ENGINE_BUDGET_32 (FM_ENGINE_BUDGET_BASE_32 + 4u * (unsigned)FM_PARAM_COUNT)
 #define FM_ENGINE_BUDGET_64 (FM_ENGINE_BUDGET_BASE_64 + 4u * (unsigned)FM_PARAM_COUNT)
 
@@ -133,7 +136,13 @@ typedef struct {
     /* output stage, after the voices are mixed: about 2.1 KiB, almost
      * all of it the delay line (see chorus_state.h) */
     fm_chorus chorus;
+    /* a fresh voice's start phases (#154): fm_start_pg8x after init; last,
+     * so the chorus and the render code before it keep their places */
+    const fm_start_table *start;
 } fm_engine;
+
+/* PG-8X 2.0.13's voices' start phases (#154), the table init sets. */
+extern const fm_start_table fm_start_pg8x;
 
 /*
  * Sets up `e` for `voice_count` voices (1..FM_MAX_VOICES) at
