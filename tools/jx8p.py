@@ -596,9 +596,10 @@ def to_engine(tone):
              FILTER_ENV_SOURCE=1 if src == ENV2 else 0,                   # as MIX ENV's
              FILTER_ENV_AMOUNT_CENTS=sign * filter_env_cents(p[VCF_ENV]))
     e["LFO_WAVE"] = LFO_WAVE[switch(p[LFO_WF])]
-    # PG-8X 2.0.13: 0.537 Hz at 64, x 2.664 every 16 steps (25.4 Hz at 127), from 32 up. Below 32
-    # PG-8X flattens near 0.05 Hz (0.050 Hz measured at 16): the curve stops there (at 25)
-    e["LFO_RATE_CENTIHZ"] = max(5, rnd(53.7 * 2.664 ** ((p[LFO_RATE] - 64) / 16)))
+    # PG-8X 2.0.13: 0.537 Hz at 64, x 2.664 every 16 steps (25.4 Hz at 127), all the way down: measured flip to
+    # flip on a square LFO, 1.072 centi-Hz at 0, 1.730 at 8, 2.847 at 16, 4.645 at 24 (a period of 93 s at 0).
+    # The engine takes whole centi-Hz, so the slow end rounds (1 at 0, 7 % slow; 2 at 8, 16 % fast)
+    e["LFO_RATE_CENTIHZ"] = max(1, rnd(53.7 * 2.664 ** ((p[LFO_RATE] - 64) / 16)))
     e["LFO_DELAY_MS"] = rnd(1000 * p[LFO_DELAY] / 127)   # PG-8X 2.0.13 (#384); the fade takes twice that
     # a vibrato depth per oscillator (#58). PG-8X 2.0.13: linear, 4.72 cents of peak per step (599
     # cents at 127), the same law for both. #330: the 2..98 % spread read 4.5 a step, but it reads a
