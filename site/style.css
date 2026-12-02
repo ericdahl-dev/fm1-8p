@@ -61,6 +61,13 @@
 .installer progress { width: 100%; height: 8px; accent-color: var(--ink); }
 .installer .status { font: 400 var(--t-small)/1.5 var(--font-mono); min-height: 1.5em; }
 .installer .warn { font-weight: 500; }
+/* the patch import page (import.html) */
+.importer .field { display: grid; gap: var(--s-2); }
+.importer label { font-weight: 500; }
+.importer input[type="text"] { width: 5ch; font: 500 var(--t-lead, 1.25rem)/1.2 var(--font-mono); padding: .35em .5em;
+  border: 1px solid var(--p-muted); border-radius: 6px; background: var(--p-surface); color: var(--p-ink); }
+.importer input[type="file"] { max-width: 100%; color: var(--p-ink); }
+.importer__notes ul { margin: 0; padding-left: 1.2em; display: grid; gap: var(--s-2); list-style: disc; }
 code { font-family: var(--font-mono); font-size: .92em; }
 
 .footer__legal p { margin: 0; font-size: var(--t-label); line-height: 1.6; max-width: 110ch; }
