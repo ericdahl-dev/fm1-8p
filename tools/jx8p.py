@@ -431,20 +431,28 @@ _LOW_DECAY_MS = (4, 4, 4, 4, 4, 5, 7, 12)
 _LOW_RELEASE_MS = (1, 1, 2, 3, 4, 5, 9, 13)
 
 
+# Byte 16 sits under the curve (PG-8X: 23.7 ms, the curve 28.4), where its own steps below end: its
+# measured tau, the same for decay and release
+_TAU_16_MS = 24
+
+
 def _tau_ms(v):
-    return rnd(9.884 * (2.6717 ** (v / 16) - 0.1327))
+    return _TAU_16_MS if v == 16 else rnd(9.854 * (2.6931 ** (v / 16) + 0.1883))
 
 
 def decay_ms(v):
-    """ENV DECAY, 0..127, as the engine's time constant tau in ms: 9.884 x (2.6717^(v / 16) - 0.1327),
-    fitted to PG-8X 2.0.13's t_20dB / ln 10 (within 7 % from 16 up): x2.67 per 16 steps, 127 about
-    24.6 s. Below 16, PG-8X's measured steps (_LOW_DECAY_MS)."""
+    """ENV DECAY, 0..127, as the engine's time constant tau in ms: 9.854 x (2.6931^(v / 16) + 0.1883),
+    fitted to PG-8X 2.0.13's tau read in the linear domain (ENV1 to DCO pitch, 2026-12-02; within 1.5 %,
+    or 1 ms, at every measured byte from 17 up; ENV1 and ENV2 alike): x2.69 per 16 steps, 127 about
+    25.6 s. 16 is PG-8X's measured 24 ms (_TAU_16_MS); below it, its measured steps (_LOW_DECAY_MS,
+    not remeasured)."""
     return _LOW_DECAY_MS[v >> 1] if v < 16 else _tau_ms(v)
 
 
 def release_ms(v):
-    """ENV RELEASE, 0..127: the same curve as decay_ms from 16 up; below it PG-8X's measured steps,
-    which go shorter than the decay's (_LOW_RELEASE_MS)."""
+    """ENV RELEASE, 0..127: the same curve as decay_ms from 16 up (measured the same from gate-off at 16,
+    40, 64, 88, 112 and 127); below it PG-8X's measured steps, which go shorter than the decay's
+    (_LOW_RELEASE_MS)."""
     return _LOW_RELEASE_MS[v >> 1] if v < 16 else _tau_ms(v)
 
 
