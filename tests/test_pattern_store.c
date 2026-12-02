@@ -109,14 +109,14 @@ TT_TEST(pattern_slot_clear_empties_it_for_good)
     pat_sample(&in);
     for (i = 0; i < 6; i++)
         TT_CHECK_EQ(pat_slot_write(&pat_lib_a, &store_fake_io, i, &in, "KEEP"), 0);
-    memcpy(before, pat_lib_a.k.img[0], STORE_BANK_BYTES);
+    memcpy(before, pat_lib_a.img[0], STORE_BANK_BYTES);
     TT_CHECK_EQ(pat_slot_clear(&pat_lib_a, &store_fake_io, 3), 0);
     TT_CHECK(!pat_slot_used(&pat_lib_a, 3));
     pat_lib_load(&pat_lib_b, &store_fake_io);
     TT_CHECK_EQ(pat_slot_read(&pat_lib_b, 3, &out, name), -1);
     for (i = 0; i < STORE_BANK_BYTES; i++)
         if (i / STORE_SLOT_BYTES != 3u)
-            same &= pat_lib_b.k.img[0][i] == before[i];
+            same &= pat_lib_b.img[0][i] == before[i];
     TT_CHECK(same);
     store_flash.fail = 1;
     TT_CHECK_EQ(pat_slot_clear(&pat_lib_a, &store_fake_io, 4), -1);

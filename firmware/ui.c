@@ -886,7 +886,7 @@ static void browse(ui *u, int32_t clicks, uint32_t ms)
     if (clicks >= 3 || clicks <= -3)          /* a fast turn: 8, a row of slots (11 to 21) */
         clicks = clicks > 0 ? 8 : -8;
     if (play_load_prog(u->p, play_prog_step(u->p, play_prog(u->p), clicks)) == 0 && u->set.prog_change & 2u)
-        u->pc_out = (int32_t)play_prog(u->p);   /* G41 SEND or BOTH: out as its PC */
+        u->pc_out = (int32_t)play_prog_pc(play_prog(u->p));   /* G41 SEND or BOTH: out as its PC */
     u->inv = 0;                                 /* the ENV MODEs are the new patch's signs */
     u->dirty |= (UI_D_ALL & ~UI_D_FULL) | UI_D_FOOT;   /* the page and focus stay; its values change */
 }
@@ -1152,9 +1152,9 @@ uint32_t ui_key_velocity(const ui *u, int32_t host_vel)
 int ui_program_change(ui *u, uint32_t pc, uint32_t ms)
 {
     (void)ms;
-    if (!(u->set.prog_change & 1u) || pc >= PLAY_PROGS)
-        return 0;                               /* OFF or SEND only; past the last P: ignored */
-    (void)play_load_prog(u->p, pc);             /* a remote asked: no PRESETS warning (interaction.md) */
+    if (!(u->set.prog_change & 1u) || play_pc_prog(pc) >= PLAY_PROGS)
+        return 0;                               /* OFF or SEND only; no such program: ignored */
+    (void)play_load_prog(u->p, play_pc_prog(pc));             /* a remote asked: no PRESETS warning (interaction.md) */
     u->inv = 0;
     u->warned = 0;
     u->dirty |= (UI_D_ALL & ~UI_D_FULL) | UI_D_FOOT;
@@ -1596,10 +1596,12 @@ void ui_prog_number(uint32_t q, char *s)
     if (q >= PLAY_PROG_P) {
         *s++ = 'P';
         *put_u(s, q - PLAY_PROG_P + 1u) = 0;
-    } else {                                    /* two digits 1..8: 11..18, 21..28, ... 81..88 */
-        s[0] = (char)('1' + q / 8u);
-        s[1] = (char)('1' + q % 8u);
-        s[2] = 0;
+    } else {                                    /* the bank, two digits 1..8: A11..A88, B11..B48 */
+        uint32_t i = q < STORE_A_SLOTS ? q : q - STORE_A_SLOTS;
+        s[0] = q < STORE_A_SLOTS ? 'A' : 'B';
+        s[1] = (char)('1' + i / 8u);
+        s[2] = (char)('1' + i % 8u);
+        s[3] = 0;
     }
 }
 

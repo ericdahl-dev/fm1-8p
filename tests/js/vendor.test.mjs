@@ -35,3 +35,17 @@ test("checkPackage reads the identity as tools/site_build.py product_of does", (
 test("a browser without Web MIDI gets fm1-dock's own Chrome-or-Edge message from explain", () => {
   assert.match(fm1install.explain({ code: "nomidi" }), /Chrome or Edge/);
 });
+
+// site/importer.js and site/import.js (the patch import page): fm1-dock's findDock and Dock.ask, the MODULE command,
+// and the reply statuses the importer's send reads (not found 9, refused 11)
+test("the import page's fm1-dock: findDock, Dock.ask with tries, MODULE 0x23, statuses 9 and 11", () => {
+  assert.equal(typeof fm1install.findDock, "function");
+  assert.equal(dock.CMD.MODULE, 0x23);
+  assert.equal(dock.STATUS[0], "done");
+  assert.equal(dock.STATUS[9], "not found");
+  assert.equal(dock.STATUS[11], "refused");
+  assert.equal(typeof dock.Dock.prototype.ask, "function");
+  assert.equal(typeof dock.Dock.prototype.modules, "function");
+  const D = readFileSync(new URL("../../site/vendor/fm1-dock/dock.js", import.meta.url), "utf8");
+  assert.ok(D.includes("async ask(cmd, payload = new Uint8Array(0), { timeout = 1000, tries = 3 } = {})"));
+});

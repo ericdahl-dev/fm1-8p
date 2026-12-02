@@ -152,7 +152,8 @@ void jx8p_tone(const uint8_t d[JX8P_APR_DATA], patch *t)
     set(t, PATCH_PITCH_ENV_SOURCE, env2(d, DCO_ENV_MODE));
     set(t, PATCH_PITCH_ENV_DYNA, (int32_t)sw(d, DCO_DYNA));
     set(t, PATCH_OSC_MIX_ENV_DYNA, (int32_t)sw(d, MIX_DYNA));
-    set(t, PATCH_FILTER_LFO_PERMILLE, JX8P_AT(JX8P_PERMILLE, b7(d, VCF_LFO)));
+    /* VCF LFO (#172): 43 cents each way a step, as tools/jx8p.py's LFO_CUTOFF_CENTS */
+    set(t, PATCH_LFO_CUTOFF_CENTS, 43 * (int32_t)b7(d, VCF_LFO));
     set(t, PATCH_FILTER_ENV_DYNA, (int32_t)sw(d, VCF_DYNA));
     set(t, PATCH_AMP_LEVEL_PERMILLE, JX8P_AT(JX8P_AMP_LEVEL, b7(d, VCA_LEVEL)));
 }

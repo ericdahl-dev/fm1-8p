@@ -68,7 +68,7 @@ typedef struct {
     uint32_t save_delete;               /* 1: what waits (or is written) is a delete of save_dest (#303) */
     uint32_t save_open_ms;              /* when SAVE opened: a SEL hold from before it asks nothing (#303) */
     uint32_t save_wait_ms;              /* when it began to wait (the banner's turns) */
-    char save_wait_msg[24];             /* SAVING 23 WHEN SILENT */
+    char save_wait_msg[28];             /* SAVING A23 WHEN SILENT */
     uint32_t save_home_ms;              /* a HOME tap that asked to cancel the waiting write, when */
     uint32_t save_home_armed;           /* 1: that tap is on screen; a second cancels */
     char save_draft[STORE_NAME_LEN + 1u];   /* a canceled SAVE's name, offered again */

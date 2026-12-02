@@ -312,6 +312,32 @@ class PageTest(unittest.TestCase):
             self.assertIn(f'href="fw/{name}"', html)
             self.assertIn(f"build/fm1/{name}", workflow)
 
+    def test_copies_the_patch_import_page_and_its_scripts(self):
+        d, _ = self.build()
+        for rel in ("import.html", "import.js", "importer.js"):
+            self.assertTrue(os.path.isfile(os.path.join(d, rel)), rel)
+
+    def test_links_the_patch_import_page_from_the_install_section(self):
+        _, html = self.build()
+        sec = html[html.index('id="install"'):html.index('id="play"')]
+        self.assertIn('href="import.html"', sec)
+
+    def test_the_import_page_loads_its_scripts_from_its_own_site_and_holds_no_patches(self):
+        d, _ = self.build()
+        with open(os.path.join(d, "import.html"), encoding="utf-8") as fh:
+            page = fh.read()
+        srcs = re.findall(r"<script\b[^>]*\bsrc=\"([^\"]*)\"", page)
+        self.assertIn("import.js", srcs)
+        for src in srcs:
+            with self.subTest(src):
+                self.assertNotRegex(src, r"^(?:[a-z]+:|//|/)")
+        self.assertEqual(re.findall(r"<script\b(?![^>]*\bsrc=)", page), [])
+        self.assertNotRegex(page, r'href="[^"]*\.syx"')          # no bank on the site: the user brings the file
+        self.assertIn("nowhere else", page)
+        self.assertIn("Chrome or Edge", page)
+        self.assertIn("Not Safari", page)
+        self.assertFalse([f for f in os.listdir(d) if f.endswith(".syx")])
+
     def test_escapes_tone_names_in_the_page(self):
         real = site_build.tone_names
         site_build.tone_names = lambda root: ["A<B&C"] + real(root)[1:]

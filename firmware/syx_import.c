@@ -3,7 +3,7 @@
 #include "syx_import.h"
 #include "jx8p.h"
 
-#define BANKS (STORE_USER_SLOTS / STORE_BANK_SLOTS)
+#define BANKS STORE_BANKS
 
 void syx_init(syx_import *im)
 {
@@ -16,13 +16,14 @@ static uint32_t rd32(const uint8_t *b)
     return b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
 }
 
-/* a slot as the panel numbers it (11..88: two digits 1..8) as 0..63, or -1 */
+/* a slot as the panel numbers it, bank A 11..88 (two digits 1..8) or bank B 11..48 sent as 111..148,
+ * as 0..95, or -1 */
 static int32_t slot_index(uint32_t n)
 {
-    uint32_t hi = n / 10u, lo = n % 10u;
-    if (hi < 1u || hi > 8u || lo < 1u || lo > 8u)
+    uint32_t b = n >= 100u, hi = n % 100u / 10u, lo = n % 10u;
+    if (n >= 200u || hi < 1u || hi > (b ? 4u : 8u) || lo < 1u || lo > 8u)
         return -1;
-    return (int32_t)((hi - 1u) * 8u + lo - 1u);
+    return (int32_t)(b * STORE_A_SLOTS + (hi - 1u) * 8u + lo - 1u);
 }
 
 /* the message at f[i] (an F0): its length up to and with its F7, or 0 when another F0 or the file's
@@ -179,7 +180,7 @@ static void write_failed(syx_import *im, play *p, uint32_t b)
     if (!store_bank_in_flash(p->io, b))
         return;
     store_lib_load_bank(p->lib, p->io, b);
-    if (p->prog / STORE_BANK_SLOTS == b)
+    if (p->prog < STORE_USER_SLOTS && p->prog / STORE_BANK_SLOTS == b)
         p->prog_gone = 1;
 }
 
@@ -226,8 +227,15 @@ static char *put_s(char *s, const char *t)
     return s;
 }
 
-/* user slot 0..63 as the panel numbers it, 11..88 */
-static uint32_t panel(uint32_t s) { return 10u * (s / 8u + 1u) + s % 8u + 1u; }
+/* user slot s (0..95) as the panel numbers it into t, A11..A88 or B11..B48; -> past it */
+static char *panel(char *t, uint32_t s)
+{
+    uint32_t i = s < STORE_A_SLOTS ? s : s - STORE_A_SLOTS;
+    *t++ = s < STORE_A_SLOTS ? 'A' : 'B';
+    *t++ = (char)('1' + i / 8u);
+    *t++ = (char)('1' + i % 8u);
+    return t;
+}
 
 void syx_note(const syx_import *im, char *s)
 {
@@ -238,15 +246,15 @@ void syx_note(const syx_import *im, char *s)
     s = put_s(s, "IMPORTED ");
     s = put_u(s, im->count);
     *s++ = ' ';
-    s = put_u(s, panel(im->first));
+    s = panel(s, im->first);
     *s++ = '-';
-    *put_u(s, panel(im->first + im->count - 1u)) = '\0';
+    *panel(s, im->first + im->count - 1u) = '\0';
 }
 
 const char *syx_refusal(int code)
 {
     switch (code) {
-    case SYX_E_SLOT: return "IMPORT: NO SLOT (11..88)";
+    case SYX_E_SLOT: return "IMPORT: NO SLOT (A11..B48)";
     case SYX_E_GARBLED: return "IMPORT: BAD FILE";
     case SYX_E_NONE: return "IMPORT: NO JX-8P TONES";
     case SYX_E_BUSY: return "IMPORT: BUSY, TRY AGAIN";

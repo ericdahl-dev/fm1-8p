@@ -389,13 +389,14 @@ class MapTest(unittest.TestCase):
         rate = {b: patch_with("SOUNDTRACK", LFO_RATE=b)["LFO_RATE_CENTIHZ"] for b in (32, 64, 96, 127)}
         self.assertEqual(rate, {32: 8, 64: 54, 96: 381, 127: 2544})
 
-    # below 32 PG-8X flattens near 0.05 Hz (measured 0.050 Hz at 16): the curve stops at 5 centi-Hz,
-    # which it reaches at 25, and stays there down to 0
-    def test_lfo_rate_below_32_flattens_at_a_twentieth_of_a_hertz(self):
-        rate = {b: patch_with("SOUNDTRACK", LFO_RATE=b)["LFO_RATE_CENTIHZ"] for b in (0, 16, 25, 26, 31)}
-        self.assertEqual(rate, {0: 5, 16: 5, 25: 5, 26: 5, 31: 7})
+    # below 32 too: PG-8X 2.0.13 measured flip to flip on a square LFO (5 to 7 flips each, 2026-12-02) plays
+    # 1.072 centi-Hz at 0, 1.730 at 8, 2.847 at 16, 4.645 at 24 and 7.569 at 32, the same curve with no floor.
+    # The engine takes whole centi-Hz, so each is the nearest
+    def test_lfo_rate_below_32_follows_pg8x_down_to_0(self):
+        rate = {b: patch_with("SOUNDTRACK", LFO_RATE=b)["LFO_RATE_CENTIHZ"] for b in (0, 8, 16, 24, 32)}
+        self.assertEqual(rate, {0: 1, 8: 2, 16: 3, 24: 5, 32: 8})
         lo, hi = jx8p.engine_ranges()["LFO_RATE_CENTIHZ"]
-        self.assertTrue(lo <= 5 and 2544 <= hi, (lo, hi))
+        self.assertTrue(lo <= 1 and 2544 <= hi, (lo, hi))
 
     # CHORUS off, 1, 2 -> the engine's off, slow, deep; VCA DYNAMICS off, 1, 2, 3 -> its position
     def test_chorus_and_vca_dynamics(self):
@@ -531,10 +532,12 @@ class MapTest(unittest.TestCase):
             self.assertEqual(e["OSC1_LEVEL_PERMILLE"], 0, name)
             self.assertEqual(abs(e["OSC_MIX_ENV_PERMILLE"]), 1000, name)
 
-    # Kept for LFO to cutoff (#8)
-    def test_other_features_the_engine_lacks_are_kept_for_later(self):
-        e = patch("SOUNDTRACK")
-        self.assertEqual(e["FILTER_LFO_PERMILLE"], 0)
+    # VCF LFO (#172): the LFO at full moves the cutoff 43 cents a step each way. PG-8X 2.0.13's swing is
+    # 1.16 times 37 cents a step's (the match harness on 25ff44a, FREQ 64 and 80, bytes 16..64: 1.160,
+    # sd 0.017), where VCF ENV already matches within about 1 % (so the cutoff curve isn't it)
+    def test_vcf_lfo_moves_the_cutoff_43_cents_a_step(self):
+        depth = {b: patch_with("SOUNDTRACK", VCF_LFO=b)["LFO_CUTOFF_CENTS"] for b in (0, 16, 24, 127)}
+        self.assertEqual(depth, {0: 0, 16: 688, 24: 1032, 127: 5461})
 
 
 class RangeTest(unittest.TestCase):

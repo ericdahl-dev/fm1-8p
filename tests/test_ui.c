@@ -754,7 +754,7 @@ TT_TEST(ui_vcf_slots_are_the_jx_panels)
 {
     static const struct { uint8_t num; uint16_t id; } WANT[8] = {
         {51, FM_PARAM_HIGHPASS_STEP}, {52, FM_PARAM_FILTER_CUTOFF_CENTS},
-        {53, FM_PARAM_FILTER_RESONANCE}, {54, 0},
+        {53, FM_PARAM_FILTER_RESONANCE}, {54, FM_PARAM_LFO_CUTOFF_CENTS},
         {55, FM_PARAM_FILTER_ENV_AMOUNT_CENTS}, {56, FM_PARAM_FILTER_KEY_TRACK},
         {57, FM_PARAM_FILTER_ENV_DYNA}, {58, FM_PARAM_FILTER_ENV_SOURCE},
     };
@@ -1283,7 +1283,7 @@ static uint32_t ui_hammer(void)
                                      ui_u.seq_page >= UI_SEQ_PAGES || ui_u.chord_n > UI_CHORD_MAX))
             bad++;                              /* SEQ view: the cursor inside the pattern, a real page */
         in_glo += ui_u.state == UI_GLO;
-        if (ui_u.state == UI_SAVE && (ui_u.save_dest >= 64u || ui_u.save_cursor >= STORE_NAME_LEN ||
+        if (ui_u.state == UI_SAVE && (ui_u.save_dest >= (ui_u.save_pattern ? PAT_SLOTS : STORE_USER_SLOTS) || ui_u.save_cursor >= STORE_NAME_LEN ||
                                       ui_u.save_step > UI_SAVE_CONFIRM ||
                                       strlen(ui_u.save_name) != STORE_NAME_LEN ||
                                       (ui_u.save_from != UI_PLAY && ui_u.save_from != UI_EDIT)))
@@ -2391,7 +2391,8 @@ TT_TEST(ui_cc_leaves_the_engines_ccs_to_it)
     TT_CHECK(!ui_cc(&ui_u, 64, 127, 0));
     TT_CHECK(!ui_cc(&ui_u, 120, 0, 0));
     TT_CHECK(!ui_cc(&ui_u, 123, 0, 0));
-    TT_CHECK(!ui_cc(&ui_u, 54, 10, 0));                       /* 54 VCF LFO DEPTH: pending */
+    TT_CHECK(!ui_cc(&ui_u, 2, 10, 0));                        /* 2 AT BRI (#61): pending */
+    TT_CHECK(ui_cc(&ui_u, 54, 10, 0));                        /* 54 VCF LFO DEPTH: live (#172) */
     ui_u.set.cc_recv = 0;
     TT_CHECK(!ui_cc(&ui_u, 52, 10, 0));
 }
@@ -2823,8 +2824,7 @@ TT_TEST(ui_unsensed_keys_play_at_the_fixed_velocity)
 }
 
 /* G41 PROGRAM CHANGE (interaction.md 4): RECV (the default) or BOTH loads PC n's patch at once, edits
- * or not; PC n is the program numbered n: 0..63 the user slots 11..88, 64 up the P patches; past the
- * last P, nothing (cases 60, 61). OFF or SEND only take none. */
+ * or not; PC 0..63 the user slots A11..A88, 64..95 the P patches, 96..127 B11..B48 (cases 60, 61). OFF or SEND only take none. */
 TT_TEST(ui_program_change_in_loads_the_patch)
 {
     ui_setup();
@@ -2835,7 +2835,7 @@ TT_TEST(ui_program_change_in_loads_the_patch)
     TT_CHECK(!play_edited(&ui_p));
     TT_CHECK(ui_program_change(&ui_u, 64 + 16, 200));        /* P17 */
     TT_CHECK_EQ(play_prog(&ui_p), (uint32_t)PLAY_PROG_P + 16u);
-    TT_CHECK(!ui_program_change(&ui_u, PLAY_PROGS, 300));    /* past the last P: nothing */
+    TT_CHECK(!ui_program_change(&ui_u, 128, 300));           /* no such PC: nothing */
     TT_CHECK_EQ(play_prog(&ui_p), (uint32_t)PLAY_PROG_P + 16u);
     ui_u.set.prog_change = 2;                                 /* SEND only */
     TT_CHECK(!ui_program_change(&ui_u, 64, 400));
@@ -2855,7 +2855,8 @@ TT_TEST(ui_program_change_out_on_a_panel_load)
     ui_u.set.prog_change = 3;                                 /* BOTH */
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, 1, 1100);
     TT_CHECK(ui_pc_out(&ui_u, &pc));
-    TT_CHECK_EQ(pc, play_prog(&ui_p));
+    TT_CHECK_EQ(pc, play_prog_pc(play_prog(&ui_p)));
+    TT_CHECK_EQ(pc, play_prog(&ui_p) - PLAY_PROG_P + 64u);   /* a P patch: PC 64.. as before bank B */
     TT_CHECK(!ui_pc_out(&ui_u, &pc));                        /* (taken) */
     (void)ui_program_change(&ui_u, 64, 1200);
     TT_CHECK(!ui_pc_out(&ui_u, &pc));                        /* (not echoed) */
@@ -2933,7 +2934,10 @@ TT_TEST(ui_wheel_page_has_the_wheel_amounts)
     TT_CHECK(strcmp(num, "W1") == 0);
     ui_slot_number(w2, num);
     TT_CHECK(strcmp(num, "W2") == 0);
-    TT_CHECK_EQ(ui_page_slot(&ui_u, 2)->kind, (uint8_t)UI_RESERVED);
+    TT_CHECK_EQ(ui_page_slot(&ui_u, 2)->id, FM_PARAM_WHEEL_CUTOFF_CENTS);          /* #172 */
+    ui_slot_number(ui_page_slot(&ui_u, 2), num);
+    TT_CHECK(strcmp(num, "W3") == 0);
+    TT_CHECK_EQ(ui_page_slot(&ui_u, 3)->kind, (uint8_t)UI_RESERVED);
     before = play_get_param(&ui_p, FM_PARAM_WHEEL_PITCH_CENTS);
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB1, 1, 800);
     TT_CHECK(play_get_param(&ui_p, FM_PARAM_WHEEL_PITCH_CENTS) > before);

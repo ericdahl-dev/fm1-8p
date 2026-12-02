@@ -16,7 +16,7 @@
  * The screen is the module's (HB_F_SCREEN), drawn in a docs/ui/visual.md theme (its style table,
  * firmware/ui_map.c: Membrane until Night Panel's table is added), and
  * only what changed is redrawn (firmware/ui.c says what), never once per audio block.
- *   SysEx  a file of JX-8P tones from the computer (fm1-dock's tools/dock.py send FILE --arg 11..88)
+ *   SysEx  a file of JX-8P tones from the computer (fm1-dock's tools/dock.py send FILE --arg 11..88 / 111..148)
  *          goes into the user slots from that one on (firmware/syx_import.c), written when silent. */
 #include "hb_module.h"
 #include "play.h"
@@ -248,10 +248,10 @@ static int data(const uint8_t *p, uint32_t n)
             H->log_u32("fm1-8p: import refused, code", (uint32_t)rc);
         }
     } else if (n && p[0] == HB_FILE_END) {
-        H->log_u32("fm1-8p: import into slot (0..63)", IMP.first);
+        H->log_u32("fm1-8p: import into slot (0..95)", IMP.first);
         H->log_u32("fm1-8p: import tones", IMP.count);
         if (IMP.dropped)
-            H->log_u32("fm1-8p: import tones past 88, left out", IMP.dropped);
+            H->log_u32("fm1-8p: import tones past B48, left out", IMP.dropped);
     }
     return rc;
 }
