@@ -119,12 +119,14 @@ static int syx_empty(uint32_t s0, uint32_t s1)
     return 1;
 }
 
-/* --arg is a slot as the panel numbers it: 11..88, two digits 1..8. None given (0), or a number that
- * is no slot, and nothing is taken; 88 is the last slot. */
+/* --arg is a slot as the panel numbers it: bank A 11..88 as before, bank B 11..48 as 111..148 (two
+ * digits 1..8 each). None given (0), or a number that is no slot, and nothing is taken; B48 is the
+ * last slot. */
 TT_TEST(syx_arg_is_a_panel_slot_and_none_is_refused)
 {
     static store_patch out;
-    static const uint32_t bad[] = {0, 1, 10, 19, 20, 80, 89, 90, 91, 99, 100, 111};
+    static const uint32_t bad[] = {0, 1, 10, 19, 20, 80, 89, 90, 91, 99, 100, 110, 119, 149, 150, 151, 158, 188,
+                                   211, 251};
     uint32_t n, i;
     syx_setup();
     n = syx_tones(syx_file, 0, 1);
@@ -141,9 +143,16 @@ TT_TEST(syx_arg_is_a_panel_slot_and_none_is_refused)
     TT_CHECK_EQ(syx_send(syx_file, n, 0, 256), SYX_E_SLOT);
     TT_CHECK_EQ(syx_send(syx_file, n, 21, 256), SYX_OK);       /* 21 is slot 9 */
     TT_CHECK(store_slot_used(ui_p.lib, 8));
+    TT_CHECK_EQ(syx_tick(&syx_im, &ui_p), SYX_TICK_WRITTEN);
+    TT_CHECK_EQ(syx_send(syx_file, n, 148, 256), SYX_OK);      /* B48 is slot 95 */
+    TT_CHECK_EQ(store_slot_read(ui_p.lib, 95, &out), 0);
+    TT_CHECK_EQ(syx_tick(&syx_im, &ui_p), SYX_TICK_WRITTEN);
+    TT_CHECK_EQ(syx_send(syx_file, n, 111, 256), SYX_OK);      /* B11 is slot 64 */
+    TT_CHECK(store_slot_used(ui_p.lib, 64));
 }
 
-/* Tones past slot 88 are left out (counted); only the bank they went into is written. */
+/* Tones past A88 go on into bank B (B11, B12, ...); past B48 they are left out (counted). Only the
+ * banks they went into are written. */
 TT_TEST(syx_tones_past_88_are_left_out)
 {
     static store_patch out;
@@ -151,8 +160,28 @@ TT_TEST(syx_tones_past_88_are_left_out)
     syx_setup();
     n = syx_tones(syx_file, 0, 10);
     TT_CHECK_EQ(syx_send(syx_file, n, 81, 256), SYX_OK);
+    TT_CHECK_EQ(syx_im.count, 10u);
+    TT_CHECK_EQ(syx_im.dropped, 0u);
+    TT_CHECK_EQ(store_slot_read(ui_p.lib, 64, &out), 0);          /* B11 */
+    TT_CHECK(strcmp(out.name, PATCHES[8].name) == 0);
+    TT_CHECK_EQ(store_slot_read(ui_p.lib, 65, &out), 0);
+    TT_CHECK(strcmp(out.name, PATCHES[9].name) == 0);
+    TT_CHECK(!store_slot_used(ui_p.lib, 66));
+    while (syx_tick(&syx_im, &ui_p) == SYX_TICK_NONE) {}
+    TT_CHECK_EQ(store_flash.len[1], -1);                          /* A11..A48 not touched */
+    TT_CHECK(store_flash.len[2] > 0 && store_flash.len[5] > 0);
+    TT_CHECK_EQ(store_flash.len[3], -1);                          /* nor the patterns' banks */
+    TT_CHECK_EQ(store_flash.len[4], -1);
+    syx_setup();
+    n = syx_tones(syx_file, 0, 10);
+    TT_CHECK_EQ(syx_send(syx_file, n, 141, 256), SYX_OK);         /* B41..B48: 8 in, 2 left out */
     TT_CHECK_EQ(syx_im.count, 8u);
     TT_CHECK_EQ(syx_im.dropped, 2u);
+    TT_CHECK_EQ(store_slot_read(ui_p.lib, 95, &out), 0);
+    TT_CHECK(strcmp(out.name, PATCHES[7].name) == 0);
+    syx_setup();
+    n = syx_tones(syx_file, 0, 8);
+    TT_CHECK_EQ(syx_send(syx_file, n, 81, 256), SYX_OK);       /* A81..A88: bank 2 alone */
     TT_CHECK_EQ(store_slot_read(ui_p.lib, 56, &out), 0);
     TT_CHECK(strcmp(out.name, PATCHES[0].name) == 0);
     TT_CHECK_EQ(store_slot_read(ui_p.lib, 63, &out), 0);
@@ -391,19 +420,19 @@ TT_TEST(syx_notes_say_what_went_where_and_why_not)
     TT_CHECK_EQ(syx_send(syx_file, n, 11, 256), SYX_OK);
     TT_CHECK_EQ(syx_tick(&syx_im, &ui_p), SYX_TICK_WRITTEN);
     syx_note(&syx_im, s);
-    TT_CHECK(strcmp(s, "IMPORTED 2 11-12") == 0);
+    TT_CHECK(strcmp(s, "IMPORTED 2 A11-A12") == 0);
     syx_setup();
     n = syx_tones(syx_file, 0, 32);
     TT_CHECK_EQ(syx_send(syx_file, n, 51, 256), SYX_OK);
     (void)syx_tick(&syx_im, &ui_p);
     syx_note(&syx_im, s);
-    TT_CHECK(strcmp(s, "IMPORTED 32 51-88") == 0);
+    TT_CHECK(strcmp(s, "IMPORTED 32 A51-A88") == 0);
     syx_setup();
     n = syx_tones(syx_file, 0, 12);
-    TT_CHECK_EQ(syx_send(syx_file, n, 77, 256), SYX_OK);   /* 77, 78, 81..88: 10 in, 2 left out */
-    (void)syx_tick(&syx_im, &ui_p);
+    TT_CHECK_EQ(syx_send(syx_file, n, 77, 256), SYX_OK);   /* A77, A78, A81..A88, B11, B12 */
+    while (syx_tick(&syx_im, &ui_p) == SYX_TICK_NONE) {}
     syx_note(&syx_im, s);
-    TT_CHECK(strcmp(s, "IMPORTED 10 77-88") == 0);
+    TT_CHECK(strcmp(s, "IMPORTED 12 A77-B12") == 0);
     syx_setup();
     n = syx_tones(syx_file, 0, 2);
     TT_CHECK_EQ(syx_send(syx_file, n, 11, 256), SYX_OK);
@@ -411,7 +440,7 @@ TT_TEST(syx_notes_say_what_went_where_and_why_not)
     TT_CHECK_EQ(syx_tick(&syx_im, &ui_p), SYX_TICK_FAILED);
     syx_note(&syx_im, s);
     TT_CHECK(strcmp(s, "IMPORT NOT SAVED") == 0);
-    TT_CHECK(strcmp(syx_refusal(SYX_E_SLOT), "IMPORT: NO SLOT (11..88)") == 0);
+    TT_CHECK(strcmp(syx_refusal(SYX_E_SLOT), "IMPORT: NO SLOT (A11..B48)") == 0);
     TT_CHECK(strcmp(syx_refusal(SYX_E_GARBLED), "IMPORT: BAD FILE") == 0);
     TT_CHECK(strcmp(syx_refusal(SYX_E_NONE), "IMPORT: NO JX-8P TONES") == 0);
     TT_CHECK(strcmp(syx_refusal(SYX_E_BUSY), "IMPORT: BUSY, TRY AGAIN") == 0);
@@ -585,8 +614,22 @@ TT_TEST(syx_frames_after_a_refusal_are_refused_quietly)
     TT_CHECK_EQ(syx_im.quiet, 0u);
 }
 
+/* Switched away with bank B still to write (the module's release): the flush writes it, as bank A's. */
+TT_TEST(syx_flush_writes_bank_b_too)
+{
+    uint32_t n;
+    syx_setup();
+    n = syx_tones(syx_file, 0, 3);
+    TT_CHECK_EQ(syx_send(syx_file, n, 111, 256), SYX_OK);
+    TT_CHECK_EQ(store_flash.len[5], -1);
+    syx_flush(&syx_im, &ui_p);
+    TT_CHECK_EQ(store_flash.len[5], (int32_t)STORE_BANK_BYTES);
+    TT_CHECK_EQ(syx_im.dirty, 0u);
+}
+
 static void run_syx_import_tests(void)
 {
+    TT_RUN(syx_flush_writes_bank_b_too);
     TT_RUN(syx_frames_after_a_refusal_are_refused_quietly);
     TT_RUN(syx_a_write_that_erased_the_bank_keeps_ram);
     TT_RUN(syx_a_failed_write_under_the_slot_playing_leaves_it_edited);
