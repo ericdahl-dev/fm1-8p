@@ -13,7 +13,8 @@ typedef struct {
     uint32_t (*open)(play *p, char *name);
     uint32_t (*current)(const play *p);         /* the slot what SAVE saves plays from */
     uint32_t (*edited)(const play *p);          /* "+ EDITS": it differs from that slot's */
-    /* slot s holds one: 1, and its name into name (or NULL); 0, and name as it was */
+    /* slot s holds one: 1, and into name (or NULL) its name, when the slot reads (else name as it was);
+     * 0: none, name as it was */
     int (*used)(const play *p, uint32_t s, char *name);
     char *(*label)(uint32_t slot, char *s);     /* slot as SAVE names it into s; -> past it */
     void (*take)(const play *p, const char *name);   /* the confirming tap: the snapshot, under name */
@@ -22,8 +23,9 @@ typedef struct {
 } destination;
 
 /* -- the patch's: user slots A11..B48. What plays is asked each time (a program change in SAVE counts).
- * (play's own functions go in the table through these: the address of a function of another file is a
- * global offset table reference on the host, which tools/check-engine.sh does not allow) -- */
+ * (play_prog, play_edited and play_delete go in the table through one-line functions of this file: on the
+ * host at -O2, the address of another file's function makes the object reference _GLOBAL_OFFSET_TABLE_,
+ * which tools/check-engine.sh does not allow. The device's object has no such table.) -- */
 
 static store_patch snap;                        /* the patch a confirming tap took (main loop) */
 
@@ -65,7 +67,8 @@ static uint32_t open_patch(play *p, char *name)
 static char *label_patch(uint32_t slot, char *s)
 {
     ui_prog_number(slot, s);
-    return s + (s[2] ? 3 : 2);                  /* "P5" or "A23" / "P17" (a scan here is strlen to clang) */
+    return s + (s[2] ? 3 : 2);                  /* "A23": 3 (2 is "P5", never a destination; a scan here is
+                                                   strlen to clang) */
 }
 
 /* the edit buffer, under name */
@@ -157,13 +160,14 @@ static int erase_pattern(play *p, uint32_t s)
 }
 
 static const destination TO_PATCH = {
-    STORE_USER_SLOTS, 0u, "",
-    open_patch, current_patch, edited_patch, used_patch, label_patch, take_patch, write_patch, erase_patch
+    .slots = STORE_USER_SLOTS, .draft = 0u, .word = "",
+    .open = open_patch, .current = current_patch, .edited = edited_patch, .used = used_patch,
+    .label = label_patch, .take = take_patch, .write = write_patch, .erase = erase_patch
 };
 static const destination TO_PATTERN = {
-    PAT_SLOTS, UI_SAVE_PATTERN_DRAFT, " PATTERN",
-    open_pattern, current_pattern, edited_pattern, used_pattern, label_pattern, take_pattern, write_pattern,
-    erase_pattern
+    .slots = PAT_SLOTS, .draft = UI_SAVE_PATTERN_DRAFT, .word = " PATTERN",
+    .open = open_pattern, .current = current_pattern, .edited = edited_pattern, .used = used_pattern,
+    .label = label_pattern, .take = take_pattern, .write = write_pattern, .erase = erase_pattern
 };
 
 /* ---- the flow ---- */

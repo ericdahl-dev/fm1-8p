@@ -1366,8 +1366,112 @@ TT_TEST(save_shows_the_patchs_edits)
     TT_CHECK(ui_save_edited(&ui_u));
 }
 
+/* A MIDI program change is taken while SAVE is open (fm1_8p.c hands it to ui_program_change in any
+ * state), and a patch's SAVE asks what plays each time, not what played when it opened: a canceled SAVE's
+ * draft is the new program's, and onto the slot the new program came from one SAVE tap writes, with no
+ * REPLACE question */
+TT_TEST(save_of_a_patch_follows_a_program_change_while_open)
+{
+    static store_patch other, out;
+    save_setup();
+    store_from_factory(9, &other);
+    memset(other.name, 0, sizeof other.name);
+    memcpy(other.name, "OTHER", 5);
+    TT_CHECK_EQ(store_slot_write(&store_lib_a, &store_fake_io, 1, &other), 0);   /* A12 */
+    memcpy(other.name, "THIRD", 5);
+    TT_CHECK_EQ(store_slot_write(&store_lib_a, &store_fake_io, 2, &other), 0);   /* A13 */
+    save_tap(UI_BTN_SAVE, 1000);                            /* SAVE opens on the P patch */
+    TT_CHECK_EQ(ui_u.state, UI_SAVE);
+    TT_CHECK_EQ(ui_program_change(&ui_u, 1, 1100), 1);      /* PC 1: A12 plays, SAVE still open */
+    TT_CHECK_EQ(ui_u.state, UI_SAVE);
+    TT_CHECK_EQ(play_prog(&ui_p), 1u);
+    save_tap(UI_BTN_HOME, 1200);                            /* canceled: the draft is A12's */
+    TT_CHECK_EQ(ui_u.save_draft_prog, 1u);
+    save_tap(UI_BTN_SAVE, 2000);                            /* SAVE opens on A12 */
+    TT_CHECK_EQ(ui_u.save_dest, 1u);
+    TT_CHECK_EQ(ui_program_change(&ui_u, 2, 2100), 1);      /* PC 2: A13 plays */
+    TT_CHECK_EQ(play_prog(&ui_p), 2u);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, 1, 2200);  /* the destination: A13, where it came from */
+    TT_CHECK_EQ(ui_u.save_dest, 2u);
+    save_tap(UI_BTN_SAVE, 2300);                            /* its own slot: no question */
+    TT_CHECK(ui_u.save_step != UI_SAVE_CONFIRM);
+    TT_CHECK_EQ(ui_u.state, UI_EDIT);
+    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVED A13") == 0);
+    TT_CHECK_EQ(store_slot_read(&store_lib_a, 2, &out), 0);
+    TT_CHECK(strcmp(out.name, "SOUNDTRACK") == 0);          /* under the name SAVE had */
+}
+
+/* the interrupt takes the queued pattern over in the gap of the save_gap_at-th look ("sync" 1,
+ * handoff_test.h) of a call; save_gap_hits counts the looks */
+static uint32_t save_gap_at, save_gap_hits, save_gap_took;
+static void save_gap_takeover(const char *where, uint32_t n)
+{
+    uint32_t k;
+    if (strcmp(where, "sync") != 0 || n != 1u || ++save_gap_hits != save_gap_at)
+        return;
+    for (k = 0; k < 40000u && seq_next_queued(play_seq(&ui_p)); k++)
+        save_render(1);
+    save_gap_took += !seq_next_queued(play_seq(&ui_p));
+}
+
+/* #324: SAVE's open takes the pattern, its slot, its name and its edited in one look. A, edited, plays
+ * with B queued, and B takes over inside the open: in the gap of its first look, or of a second if it
+ * had one. Either way what SAVE shows and what it writes are one pattern's: A's notes into A's slot
+ * under A's name with "+ EDITS", or B's into B's under B's without, never one's notes under the other's
+ * slot and name */
+TT_TEST(save_open_is_one_look_through_a_takeover)
+{
+    static seq_pattern pat, out;
+    static const uint8_t d4 = 62, e4 = 64;
+    char name[STORE_NAME_LEN + 1u];
+    uint32_t at, k, t, dest;
+    for (at = 1; at <= 2u; at++) {
+        save_seq_setup();                                   /* step 1 C4 */
+        t = pattern_snapshot(play_patterns(&ui_p), &pat, 0);
+        TT_CHECK_EQ(pattern_save(play_patterns(&ui_p), 0, &pat, "A", t), 0);
+        seq_set_step(play_seq(&ui_p), 0, &e4, 1, 100);
+        t = pattern_snapshot(play_patterns(&ui_p), &pat, 0);
+        TT_CHECK_EQ(pattern_save(play_patterns(&ui_p), 1, &pat, "B", t), 0);
+        pattern_queue(play_patterns(&ui_p), 0);            /* stopped: A at once */
+        seq_set_step(play_seq(&ui_p), 0, &d4, 1, 100);     /* A, edited: D4 */
+        seq_play(play_seq(&ui_p));
+        save_render(4);
+        pattern_queue(play_patterns(&ui_p), 1);            /* B queued */
+        TT_CHECK(seq_next_queued(play_seq(&ui_p)));
+        TT_CHECK_EQ(ui_u.state, UI_SEQ);
+        save_gap_at = at;
+        save_gap_hits = save_gap_took = 0;
+        handoff_gap = save_gap_takeover;
+        ui_save_open(&ui_u, 1000);                          /* (the SAVE tap's call, ui.c) */
+        handoff_gap = 0;
+        TT_CHECK(save_gap_hits >= 1u);                      /* the open went through the gap */
+        if (at == 1u)
+            TT_CHECK_EQ(save_gap_took, 1u);                 /* and B took over in it */
+        TT_CHECK_EQ(ui_u.state, UI_SAVE);
+        dest = ui_u.save_dest;
+        TT_CHECK(dest == (save_gap_took ? 1u : 0u));        /* B's slot once it runs, else A's */
+        TT_CHECK(strcmp(ui_u.save_name, dest ? "B           " : "A           ") == 0);
+        TT_CHECK_EQ(ui_save_edited(&ui_u), dest ? 0u : 1u);
+        save_tap(UI_BTN_SAVE, 1200);                        /* the confirm: waits, playing */
+        TT_CHECK(ui_u.save_step != UI_SAVE_CONFIRM);
+        seq_stop(play_seq(&ui_p));
+        for (k = 0; k < 4000u && !play_silent(&ui_p); k++)
+            save_render(1);
+        (void)ui_take(&ui_u, 3000);
+        TT_CHECK(strcmp(ui_banner(&ui_u), dest ? "SAVED PATTERN 12" : "SAVED PATTERN 11") == 0);
+        TT_CHECK_EQ(pat_slot_read(&save_plib, 0, &out, name), 0);
+        TT_CHECK(strcmp(name, "A") == 0);
+        TT_CHECK_EQ(out.step[0].note[0], dest ? 60u : 62u);   /* A's slot: its D4 written, or as it was */
+        TT_CHECK_EQ(pat_slot_read(&save_plib, 1, &out, name), 0);
+        TT_CHECK(strcmp(name, "B") == 0);
+        TT_CHECK_EQ(out.step[0].note[0], 64u);              /* B's slot: B's notes either way */
+    }
+}
+
 static void run_ui_save_tests(void)
 {
+    TT_RUN(save_of_a_patch_follows_a_program_change_while_open);
+    TT_RUN(save_open_is_one_look_through_a_takeover);
     TT_RUN(save_delete_now_of_another_patterns_slot_leaves_its_edits_off);
     TT_RUN(save_delete_now_of_a_resting_patterns_slot_shows_no_edits);
     TT_RUN(save_in_seq_view_failed_write_and_delete_say_so);
