@@ -142,7 +142,7 @@ TT_TEST(chorus_on_makes_left_and_right_differ_for_a_mono_voice)
  * `delay` samples ago (times the wet path's 1.21, and late by its 1-poles'
  * lag, both undone here), and linear interpolation of a ramp is exact:
  * delay = now - position of the tapped value on the ramp. Only rounding
- * remains (the line's 1/16384 step and the Q0.15 fraction), well under
+ * remains (the line's 2^-18 step and the Q0.11 fraction), well under
  * 0.01 sample; without interpolation the error would be up to 0.5 sample.
  *
  * With `ideal` (rate Hz, center ms, sweep ms) it also reports the largest
@@ -440,15 +440,15 @@ TT_TEST(chorus_handles_extreme_rates_and_unknown_modes)
 
 /*
  * The chorus lives in fm_engine, which is best kept in static storage
- * (fm1_8p.h): its delay line is fixed (2048 bytes of int16 samples, as documented in
- * engine/chorus_state.h) and the whole struct stays within 2.1 KiB.
+ * (fm1_8p.h): its delay line is fixed (4096 bytes of int32 samples, as documented in
+ * engine/chorus_state.h; 2048 of int16 before #433) and the whole struct stays within 4.1 KiB.
  */
 TT_TEST(chorus_memory_is_fixed_and_small)
 {
     static fm_chorus ch;
-    TT_CHECK_EQ(sizeof ch.line, 2048);
+    TT_CHECK_EQ(sizeof ch.line, 4096);
     TT_CHECK_EQ(FM_CHORUS_DELAY_LEN & (FM_CHORUS_DELAY_LEN - 1), 0);
-    TT_CHECK(sizeof(fm_chorus) <= 2048 + 64);
+    TT_CHECK(sizeof(fm_chorus) <= 4096 + 64);
 }
 
 /*
@@ -898,8 +898,65 @@ TT_TEST(chorus_wet_coefficient_is_exact_at_every_rate)
     }
 }
 
+/*
+ * A quiet passage keeps a clean wet (#433). The chorus is linear but for its rounding, so the same input 256 times
+ * as loud through a second chorus, its output divided by 256, is the reference: that one's rounding ends up 48 dB
+ * further down. The input is the chord C4 E4 G4 as sines, peaking near 0.0045 (-47 dBFS; 1.0 is the mix's full
+ * scale), a patch that sends the chorus a low level. What is left between the two outputs is the delay line's
+ * rounding as it comes out of the taps and the wet path. It does not fall with the signal, and on a chord of
+ * periodic voices it gathers into difference tones (#433: 62 and 68 Hz under this chord). Returns its RMS on the
+ * worse side, dB re 1.0, from 0.1 s to 2 s; *wet_db gets the left wet's own RMS there (the reference's, less the
+ * dry). The floor must stay under -115 dB: the int16 line (14 fraction bits) left it at -101.8 in every mode,
+ * 48.6 dB under this chord's wet; the int32 line (18 bits) puts it at -125.5.
+ */
+#define CH_QUIET_LOUDER 256
+#define CH_QUIET_FLOOR_DB -115.0
+
+static double ch_quiet_floor_db(uint8_t mode, double *wet_db)
+{
+    static const double hz[3] = { 261.626, 329.628, 391.995 };
+    static fm_chorus quiet, loud;
+    const double one = (double)(1 << 24);
+    double err_l = 0, err_r = 0, wet = 0;
+    uint32_t n, count = 0;
+    fm_chorus_init(&quiet, CH_RATE);
+    fm_chorus_init(&loud, CH_RATE);
+    fm_chorus_set_mode(&quiet, mode);
+    fm_chorus_set_mode(&loud, mode);
+    for (n = 0; n < CH_RATE * 2; n++) {
+        double t = 2 * 3.14159265358979 * (double)n / CH_RATE, ref_l, ref_r;
+        int32_t x = (int32_t)floor(0.0015 * one * (sin(hz[0] * t) + sin(hz[1] * t) + sin(hz[2] * t)) + 0.5);
+        int32_t l, r, big_l, big_r;
+        fm_chorus_process(&quiet, x, &l, &r);
+        fm_chorus_process(&loud, x * CH_QUIET_LOUDER, &big_l, &big_r);
+        if (n < CH_RATE / 10) continue;
+        ref_l = (double)big_l / CH_QUIET_LOUDER;
+        ref_r = (double)big_r / CH_QUIET_LOUDER;
+        err_l += (l - ref_l) * (l - ref_l);
+        err_r += (r - ref_r) * (r - ref_r);
+        wet += (ref_l - x) * (ref_l - x);
+        count++;
+    }
+    if (err_r > err_l) err_l = err_r;
+    *wet_db = 10 * log10(wet / count / (one * one));
+    return 10 * log10(err_l / count / (one * one) + 1e-30);
+}
+
+TT_TEST(chorus_keeps_a_quiet_chords_wet_clean)
+{
+    int mode, noisy = 0;
+    for (mode = 1; mode < FM_CHORUS_MODE_COUNT; mode++) {
+        double wet, floor_db = ch_quiet_floor_db((uint8_t)mode, &wet);
+        printf("    chorus mode %d: quiet chord's wet %.1f dB, its rounding floor %.1f dB (%.1f dB under the wet)\n",
+               mode, wet, floor_db, wet - floor_db);
+        if (!(floor_db < CH_QUIET_FLOOR_DB)) noisy++;
+    }
+    TT_CHECK_EQ(noisy, 0);
+}
+
 static void run_chorus_tests(void)
 {
+    TT_RUN(chorus_keeps_a_quiet_chords_wet_clean);
     TT_RUN(chorus_left_right_correlation_matches_pg8x);
     TT_RUN(chorus_wet_path_matches_pg8x);
     TT_RUN(chorus_wet_tail_settles_to_exact_silence);

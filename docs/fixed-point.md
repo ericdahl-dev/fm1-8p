@@ -568,9 +568,14 @@ Q8.24 come out, and each is saturated to int16 as before. The `chorus_mode` para
 
 How it works, per sample:
 
-- The input is written to one delay line of 1024 `int16_t` samples, in units
-  of Q8.24 >> 10 (1.0 = 16384), rounded, saturating at +-2.0. That keeps 14
-  fraction bits, one fewer than the int16 output, on the wet signal only.
+- The input is written to one delay line of 1024 `int32_t` samples, in units
+  of Q8.24 >> 6 (1.0 = 2^18), rounded, saturating at +-2.0. That keeps 18
+  fraction bits on the wet signal. As `int16_t` with 14 (Q8.24 >> 10, before
+  #433) the line's rounding left a floor near -95 dBFS at the output that
+  did not fall with the signal: 30 to 40 dB under a patch that sends the
+  chorus a low level, and difference tones under its chords.
+  `chorus_keeps_a_quiet_chords_wet_clean` holds the floor under a quiet
+  chord's wet below -115 dB re 1.0 (now -125.5; -101.8 with the int16 line).
   The chorus takes the mix after the mix gain, which peaks at 0.72 (every
   voice's two oscillators at full with lined-up peaks, 2.0 each, times
   `0.36 / voice_count`; see
@@ -587,7 +592,9 @@ How it works, per sample:
   arbitrary anyway; starting where PG-8X does lines our renders up with
   its, so the scorecard's short sections compare like with like. Delays are
   Q16.16 samples; each tap reads two neighbors and interpolates linearly
-  (Q0.15 fraction, 32-bit math).
+  (Q0.11 fraction, 32-bit math: two samples can differ by 2^20 line units,
+  which leaves a 32-bit product 11 bits of fraction; Q0.15 with the int16
+  line before #433).
 - Each output is the dry input plus its tap's wet path: the tap times 1.21,
   through two 1-poles at 4075 Hz (`y += k (x - y)`, k = 1 - e^-w worked out
   from its series in `fm_chorus_set_mode`, rounded steps). That is PG-8X
@@ -636,15 +643,15 @@ How it works, per sample:
   `fm_engine.mix_right`); with the chorus off it skips the call entirely and
   the block costs one check. Divisions run only when the mode is set.
 
-Memory: the delay line is 2048 bytes and the whole `fm_chorus` struct about
-2.1 KiB (2072 bytes on x86-64), inside `fm_engine`, plus the 256-byte
+Memory: the delay line is 4096 bytes (1024 `int32_t` samples, #433) and the whole
+`fm_chorus` struct about 4.1 KiB (4140 bytes), inside `fm_engine`, plus the 256-byte
 `mix_right` buffer. `mix_right` doubles as the voices' scratch: before the
 chorus writes it, each voice renders its oscillators' chunk there
 (`fm_voice_render_add` takes it as `osc`, `fm_osc_pair_render` fills it),
 which is safe because the chorus only writes it
 (`chorus_block_writes_right_without_reading_it`). With the voices' modulation sources and sums (the pitch envelope among them), their note velocities, their sync and
 cross-mod state, their filters (124 bytes each) and their mix envelope
-settings, that makes `fm_engine` about 6.1 KiB (at most
+settings, that makes `fm_engine` about 8.8 KiB (9040 bytes on a 32-bit build; at most
 `FM_ENGINE_BUDGET_32` bytes on the FM-1 and `FM_ENGINE_BUDGET_64` on x86-64:
 a base plus 4 bytes a param, in `engine/fm1_8p.h`), so
 static storage is recommended over a task stack. Nothing is allocated and

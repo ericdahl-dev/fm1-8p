@@ -24,6 +24,7 @@
 #define WET_HZ 4075u
 
 #define MASK (FM_CHORUS_DELAY_LEN - 1)
+#define LINE_MAX ((1 << 19) - 1) /* +2.0 in line units, less one */
 
 typedef struct {
     uint32_t rate_mhz;  /* LFO rate, millihertz */
@@ -128,16 +129,21 @@ FM_HOT static int32_t triangle(uint32_t phase)
     return (int32_t)x - (1 << 30);
 }
 
-/* Delay-line value `delay` (Q16.16, >= 1.0) samples back, as Q8.24. */
+/*
+ * Delay-line value `delay` (Q16.16, >= 1.0) samples back, as Q8.24. The
+ * delay's fraction is cut to 11 bits so the interpolation stays in 32 bits:
+ * the line's samples are within +-2^19 (#433), so two of them differ by
+ * less than 2^20.
+ */
 FM_HOT static int32_t tap(const fm_chorus *c, int32_t delay)
 {
     uint32_t whole = (uint32_t)delay >> 16;
-    int32_t frac = (int32_t)(((uint32_t)delay & 0xFFFFu) >> 1); /* Q0.15 */
+    int32_t frac = (int32_t)(((uint32_t)delay & 0xFFFFu) >> 5); /* Q0.11 */
     int32_t s0 = c->line[(c->pos - whole) & MASK];
     int32_t s1 = c->line[(c->pos - whole - 1u) & MASK];
-    /* |s0 * 2^15| <= 2^30 and |(s1 - s0) * frac| < 2^31 */
-    int32_t v = s0 * 32768 + (s1 - s0) * frac;
-    /* line units are 2^10 in Q8.24 and v has 15 more bits: drop 5, rounded */
+    /* |s0 * 2^11| <= 2^30 and |(s1 - s0) * frac| < 2^31 */
+    int32_t v = s0 * 2048 + (s1 - s0) * frac;
+    /* line units are 2^6 in Q8.24 and v has 11 more bits: drop 5, rounded */
     return (v + 16) >> 5;
 }
 
@@ -154,12 +160,12 @@ FM_HOT static void process_on(fm_chorus *c, int32_t in, int32_t *left,
                        int32_t *right)
 {
     int32_t q, sweep, dry, l, r;
-    /* Q8.24 -> line units (1.0 = 16384), rounded, saturating at +-2.0 */
-    q = (in >> 10) + ((in >> 9) & 1);
-    if (q > 32767) q = 32767;
-    if (q < -32768) q = -32768;
+    /* Q8.24 -> line units (1.0 = 2^18), rounded, saturating at +-2.0 */
+    q = (in >> 6) + ((in >> 5) & 1);
+    if (q > LINE_MAX) q = LINE_MAX;
+    if (q < -LINE_MAX - 1) q = -LINE_MAX - 1;
     c->pos = (uint16_t)((c->pos + 1u) & MASK);
-    c->line[c->pos] = (int16_t)q;
+    c->line[c->pos] = q;
 
     sweep = (int32_t)(((int64_t)c->depth * triangle(c->lfo_phase)) >> 30);
     c->lfo_phase += c->lfo_inc;
