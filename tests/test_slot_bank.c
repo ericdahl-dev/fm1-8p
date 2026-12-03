@@ -2,8 +2,10 @@
  * 1 and 2, patterns in 3 and 4 (patch_store.h, pattern_store.h). */
 
 /* the four banks as c2d4941 (before the shared slot bank) wrote them, with #410's two new params in every
- * patch record (tags 57 and 58: 6 bytes more a record, and 59 in its tag count; c2d4941's own: 1035683248) */
-#define SB_FLASH_FNV 1467602659u
+ * patch record (tags 57 and 58: 6 bytes more a record, and 59 in its tag count; c2d4941's own: 1035683248),
+ * and the factory patches' decay and release times refit to PG-8X's tau (before it: 1467602659), and their
+ * ENV KEY at PG-8X's per mille a position (before it: 2979469342) */
+#define SB_FLASH_FNV 4031809358u
 
 /* FNV-1a over n bytes, from h */
 static uint32_t sb_fnv(uint32_t h, const uint8_t *p, uint32_t n)

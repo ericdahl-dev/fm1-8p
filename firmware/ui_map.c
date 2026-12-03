@@ -67,10 +67,11 @@ static const int16_t DYNA_ORDER[4] = {0, 1, 2, 3};
 /* LFO WAVE: RANDOM, SQUARE, TRI (the panel's), and our SAW; GLIDE and VOICE: two positions */
 static const int16_t LFO_ORDER[4] = {FM_LFO_RANDOM, FM_LFO_SQUARE, FM_LFO_TRIANGLE, FM_LFO_SAW};
 static const int16_t TWO_ORDER[2] = {0, 1};
-/* VCA MODE: ENV2, GATE (#63); CHORUS: OFF, I, II, and our FAST; ENV KEY: OFF, 1, 2, 3 (260 per mille) */
+/* VCA MODE: ENV2, GATE (#63); CHORUS: OFF, I, II, and our FAST; ENV KEY: OFF, 1, 2, 3 (PG-8X's per mille
+ * a position, as the converter gives them: tools/jx8p.py KEY_FOLLOW_PERMILLE, #436) */
 static const int16_t GATE_ORDER[2] = {0, 1};
 static const int16_t CHORUS_ORDER[4] = {0, 1, 2, 3};
-static const int16_t KEY_ORDER[4] = {0, 260, 520, 780};
+static const int16_t KEY_ORDER[4] = {0, 276, 549, 808};
 /* ENV MODE (tools/jx8p.py env_mode): ENV2 INV, ENV2, ENV1 INV, ENV1, as source | inverted << 1 */
 static const int16_t MODE_ORDER[4] = {3, 1, 2, 0};
 #define CHOICE(n, l, f, id, o) {n, l, f, id, UI_LIVE, 1, 1, o, sizeof o / 2u, (1u << sizeof o / 2u) - 1u, 0, 0, 0}

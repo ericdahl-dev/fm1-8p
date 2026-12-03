@@ -3,6 +3,7 @@
 #include "../firmware/ui_settings.h"
 #include "../firmware/ui_seq.h"
 #include "../firmware/skyline.h"
+#include "../firmware/jx8p_tables.h"
 
 static play ui_p;
 static ui ui_u;
@@ -856,6 +857,48 @@ TT_TEST(ui_choice_meter_lights_its_position)
     TT_CHECK_EQ(ui_choice_pos(hpf, 3, &n), 3u);
 }
 
+/* ENV KEY's stops are the converter's positions (PG-8X's per mille, #436): a key follow set on the panel
+ * is the one a JX-8P tone with that switch converts to. */
+TT_TEST(ui_key_follow_stops_are_the_converters)
+{
+    static const uint16_t IDS[2] = {FM_PARAM_AMP_KEY_FOLLOW, FM_PARAM_FILTER_ENV_KEY_FOLLOW};
+    const ui_slot *k;
+    uint32_t i, j;
+    for (j = 0; j < 2u; j++) {
+        ui_setup();
+        k = ui_page_slot(&ui_u, ui_goto(IDS[j]) - UI_ENC_KNOB1);
+        TT_CHECK_EQ(k->n_order, 4u);
+        for (i = 0; i < 4u; i++)
+            TT_CHECK_EQ(k->order[i], JX8P_AT(JX8P_KEY_FOLLOW, 32u * i));
+    }
+}
+
+/* A key follow saved before the stops moved (260, 520, 780 per mille a position: an old record, or any
+ * value off the stops) sits at the position it shows as: a click steps to its neighbor, not to the last
+ * stop, the meter lights that position, and a CC sent for it is that position's. */
+TT_TEST(ui_old_key_follow_steps_to_its_neighbor)
+{
+    static const int32_t OLD[3] = {260, 520, 780};
+    const ui_slot *k;
+    uint32_t enc, i, n, cc;
+    ui_setup();
+    enc = ui_goto(FM_PARAM_AMP_KEY_FOLLOW);
+    k = ui_page_slot(&ui_u, enc - UI_ENC_KNOB1);
+    for (i = 0; i < 3u; i++) {
+        TT_CHECK_EQ(ui_choice_pos(k, OLD[i], &n), i + 1u);
+        play_set_param(&ui_p, FM_PARAM_AMP_KEY_FOLLOW, OLD[i]);
+        ui_event(&ui_u, UI_EV_ENC | enc, -1, 0);
+        TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_AMP_KEY_FOLLOW), k->order[i]);
+        play_set_param(&ui_p, FM_PARAM_AMP_KEY_FOLLOW, OLD[i]);
+        ui_event(&ui_u, UI_EV_ENC | enc, 1, 0);
+        TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_AMP_KEY_FOLLOW), k->order[i < 2u ? i + 2u : 3u]);
+        play_set_param(&ui_p, FM_PARAM_AMP_KEY_FOLLOW, OLD[i]);   /* and a CC sent for it is its position's */
+        cc = ui_cc_scale(&ui_u, k);
+        play_set_param(&ui_p, FM_PARAM_AMP_KEY_FOLLOW, k->order[i + 1u]);
+        TT_CHECK_EQ(cc, ui_cc_scale(&ui_u, k));
+    }
+}
+
 /* Under turns every frame, each frame's bands are all drawn before the next frame's start, so the
  * columns aren't starved by the focus row and curve a turn marks again (#47, slice 1b): CUTOFF turns
  * every 33 ms, draw() comes every 10 ms, and the turned column still draws. */
@@ -1331,7 +1374,7 @@ TT_TEST(ui_time_table_steps_about_7_percent)
 }
 
 /* Times read as interaction.md has them: 0 ms .. 999 ms, 1.00 s .. 9.99 s, 10.0 s .. 32.0 s; sustain
- * 0..100; ENV KEY OFF, 1, 2, 3 (260 per mille a position). */
+ * 0..100; ENV KEY OFF, 1, 2, 3 (PG-8X's per mille a position; positions read as (v + 130) / 260). */
 /* PORTA (#62) is a time with OFF at 0 (P6: the time table with OFF) */
 TT_TEST(ui_porta_reads_off_at_zero)
 {
@@ -3016,6 +3059,8 @@ static void run_ui_tests(void)
     TT_RUN(ui_sel_opens_dco1);
     TT_RUN(ui_steady_turns_still_reach_the_columns);
     TT_RUN(ui_choice_meter_lights_its_position);
+    TT_RUN(ui_key_follow_stops_are_the_converters);
+    TT_RUN(ui_old_key_follow_steps_to_its_neighbor);
     TT_RUN(ui_hpf_off_the_panel_snaps_the_way_it_turns);
     TT_RUN(ui_hpf_reads_as_its_positions);
     TT_RUN(ui_meter_bar_spans_the_value);
