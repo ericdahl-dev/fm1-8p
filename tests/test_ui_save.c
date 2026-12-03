@@ -1152,8 +1152,231 @@ TT_TEST(save_pattern_destination_wraps_at_88)
     TT_CHECK(strcmp(n, "B48") == 0);
 }
 
+/* ---- what SAVE does the same for a patch and a pattern, and what only one of them does ---- */
+
+/* SEL held in SAVE, on the slot its PRESETS is on: the question */
+static void save_hold_sel(uint32_t ms)
+{
+    ui_event(&ui_u, UI_EV_BTN_DOWN | UI_BTN_SEL, 0, ms);
+    ui_event(&ui_u, UI_EV_BTN_UP | UI_BTN_SEL, 0, ms + 1600u);
+}
+
+/* #324: SAVE's "+ EDITS" changes with a delete of the pattern's own slot only. Another pattern's slot
+ * deleted at once leaves it off: the pattern SAVE opened on still matches its slot */
+TT_TEST(save_delete_now_of_another_patterns_slot_leaves_its_edits_off)
+{
+    static seq_pattern there;
+    save_seq_setup();                                       /* step 1 C4 */
+    seq_pattern_empty(&there);
+    there.length = 4;
+    TT_CHECK_EQ(pat_slot_write(&save_plib, &store_fake_io, 1, &there, "GROOVE"), 0);
+    save_tap(UI_BTN_SAVE, 1000);
+    save_tap(UI_BTN_SAVE, 2000);                            /* 11 holds it: not edited */
+    save_tap(UI_BTN_SAVE, 3000);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, 1, 3050);  /* 12 */
+    save_hold_sel(3100);                                    /* DELETE 12 GROOVE? */
+    TT_CHECK_EQ(ui_u.save_step, UI_SAVE_DELETE);
+    save_tap(UI_BTN_SEL, 5000);                             /* silent: now */
+    TT_CHECK(!pat_slot_used(&save_plib, 1));
+    TT_CHECK(strcmp(ui_banner(&ui_u), "DELETED PATTERN 12") == 0);
+    TT_CHECK(pat_slot_used(&save_plib, 0));
+    TT_CHECK(!ui_save_edited(&ui_u));
+}
+
+/* #324: ... and a pattern of rests only, its own slot deleted, shows no "+ EDITS" either: it plays as the
+ * slot now EMPTY does */
+TT_TEST(save_delete_now_of_a_resting_patterns_slot_shows_no_edits)
+{
+    save_seq_setup();
+    seq_clear_step(play_seq(&ui_p), 0);                    /* rests only, as an empty slot's */
+    TT_CHECK(!seq_edited(play_seq(&ui_p)));
+    save_tap(UI_BTN_SAVE, 1000);
+    save_tap(UI_BTN_SAVE, 2000);                            /* saved all the same: 11 holds it */
+    TT_CHECK(pat_slot_used(&save_plib, 0));
+    save_tap(UI_BTN_SAVE, 3000);
+    save_hold_sel(3100);                                    /* DELETE 11? */
+    TT_CHECK_EQ(ui_u.save_step, UI_SAVE_DELETE);
+    save_tap(UI_BTN_SEL, 5000);                             /* silent: now */
+    TT_CHECK(!pat_slot_used(&save_plib, 0));
+    TT_CHECK(strcmp(ui_banner(&ui_u), "DELETED PATTERN 11") == 0);
+    TT_CHECK(!ui_save_edited(&ui_u));
+}
+
+/* A pattern's write that fails says SAVE FAILED and its delete DELETE FAILED, the words a patch's has: no
+ * PATTERN and no slot. The slot stays as it was, and a failed delete of the pattern's own slot leaves
+ * "+ EDITS" off */
+TT_TEST(save_in_seq_view_failed_write_and_delete_say_so)
+{
+    save_seq_setup();                                       /* step 1 C4 */
+    store_flash.fail = 1;
+    save_tap(UI_BTN_SAVE, 1000);
+    save_tap(UI_BTN_SAVE, 2000);
+    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVE FAILED") == 0);
+    TT_CHECK(!pat_slot_used(&save_plib, 0));
+    TT_CHECK(seq_edited(play_seq(&ui_p)));
+    store_flash.fail = 0;
+    save_tap(UI_BTN_SAVE, 3000);
+    save_tap(UI_BTN_SAVE, 4000);                            /* 11 holds it */
+    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVED PATTERN 11") == 0);
+    save_tap(UI_BTN_SAVE, 5000);
+    save_hold_sel(5100);
+    store_flash.fail = 1;
+    save_tap(UI_BTN_SEL, 7000);
+    TT_CHECK(strcmp(ui_banner(&ui_u), "DELETE FAILED") == 0);
+    TT_CHECK(pat_slot_used(&save_plib, 0));
+    TT_CHECK(!ui_save_edited(&ui_u));
+    store_flash.fail = 0;
+}
+
+/* In SEQ view's SAVE the cancels say what a patch's do, with no PATTERN and no slot: SAVE CANCELED from
+ * SAVE's HOME and from a waiting write's second HOME, DELETE CANCELED from a waiting delete's */
+TT_TEST(save_in_seq_view_cancels_in_a_patchs_words)
+{
+    save_seq_setup();
+    save_tap(UI_BTN_SAVE, 1000);
+    save_tap(UI_BTN_HOME, 1200);
+    TT_CHECK_EQ(ui_u.state, UI_SEQ);
+    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVE CANCELED") == 0);
+    save_tap(UI_BTN_SAVE, 2000);
+    save_tap(UI_BTN_SAVE, 2200);                            /* 11 holds it */
+    TT_CHECK(pat_slot_used(&save_plib, 0));
+    seq_play(play_seq(&ui_p));
+    save_render(4);
+    save_tap(UI_BTN_SAVE, 3000);
+    save_tap(UI_BTN_SAVE, 3200);                            /* waits: playing */
+    TT_CHECK(ui_u.save_waiting);
+    save_tap(UI_BTN_HOME, 3400);
+    TT_CHECK(strcmp(ui_banner(&ui_u), "HOME AGAIN TO CANCEL SAVE") == 0);
+    save_tap(UI_BTN_HOME, 3600);
+    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVE CANCELED") == 0);
+    TT_CHECK(!ui_u.save_waiting);
+    save_tap(UI_BTN_SAVE, 6000);
+    save_hold_sel(6100);
+    save_tap(UI_BTN_SEL, 8000);                             /* the delete waits too */
+    TT_CHECK(ui_u.save_waiting);
+    save_tap(UI_BTN_HOME, 8200);
+    TT_CHECK(strcmp(ui_banner(&ui_u), "HOME AGAIN TO CANCEL DELETE") == 0);
+    save_tap(UI_BTN_HOME, 8400);
+    TT_CHECK(strcmp(ui_banner(&ui_u), "DELETE CANCELED") == 0);
+    TT_CHECK(!ui_u.save_waiting);
+    TT_CHECK(pat_slot_used(&save_plib, 0));
+}
+
+/* The banner names the last slot of each kind as any other: SAVED PATTERN 88 and DELETED PATTERN 88,
+ * SAVED B48 and DELETED B48 */
+TT_TEST(save_banner_names_the_last_slot)
+{
+    save_seq_setup();
+    save_tap(UI_BTN_SAVE, 1000);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, -1, 1100);  /* 88 */
+    save_tap(UI_BTN_SAVE, 1200);
+    TT_CHECK(pat_slot_used(&save_plib, PAT_SLOTS - 1u));
+    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVED PATTERN 88") == 0);
+    save_tap(UI_BTN_SAVE, 2000);                            /* on 88: the pattern's slot now */
+    TT_CHECK_EQ(ui_u.save_dest, PAT_SLOTS - 1u);
+    save_hold_sel(2100);
+    save_tap(UI_BTN_SEL, 4000);
+    TT_CHECK(!pat_slot_used(&save_plib, PAT_SLOTS - 1u));
+    TT_CHECK(strcmp(ui_banner(&ui_u), "DELETED PATTERN 88") == 0);
+    save_setup();
+    save_tap(UI_BTN_SAVE, 1000);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, -1, 1100);  /* B48 */
+    save_tap(UI_BTN_SAVE, 1200);
+    TT_CHECK(store_slot_used(&store_lib_a, STORE_USER_SLOTS - 1u));
+    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVED B48") == 0);
+    save_tap(UI_BTN_SAVE, 2000);                            /* on B48: the patch's slot now */
+    TT_CHECK_EQ(ui_u.save_dest, STORE_USER_SLOTS - 1u);
+    save_hold_sel(2100);
+    save_tap(UI_BTN_SEL, 4000);
+    TT_CHECK(!store_slot_used(&store_lib_a, STORE_USER_SLOTS - 1u));
+    TT_CHECK(strcmp(ui_banner(&ui_u), "DELETED B48") == 0);
+}
+
+/* #303: after a delete done at once SAVE is still open, and its SAVE tap writes, not deletes again: the
+ * slot, EMPTY a moment ago, holds the patch */
+TT_TEST(save_tap_after_a_delete_writes)
+{
+    static store_patch out;
+    save_on_other();
+    save_ask_delete(1200);
+    save_tap(UI_BTN_SEL, 3000);                             /* DELETED A12; SAVE stays, on 12 */
+    TT_CHECK(!store_slot_used(&store_lib_a, 1));
+    save_tap(UI_BTN_SAVE, 3200);
+    TT_CHECK_EQ(store_slot_read(&store_lib_a, 1, &out), 0);
+    TT_CHECK(strcmp(out.name, "SOUNDTRACK") == 0);
+    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVED A12") == 0);
+}
+
+/* With no pattern slots (a host without them, or a SAVE before the first draws read them), SEQ view's SAVE
+ * still opens and never reads them: every slot shows empty with no name, ALGORITHM's next empty slot is
+ * the next one, a SEL hold asks nothing, and the write says SAVE FAILED */
+TT_TEST(save_in_seq_view_without_pattern_slots_says_save_failed)
+{
+    char name[STORE_NAME_LEN + 1u];
+    (void)play_init(&ui_p);                                 /* no play_attach_patterns: plib is NULL */
+    ui_init(&ui_u, &ui_p);
+    save_tap(UI_BTN_SEQ, 100);
+    TT_CHECK_EQ(ui_u.state, UI_SEQ);
+    save_tap(UI_BTN_SAVE, 1000);
+    TT_CHECK_EQ(ui_u.state, UI_SAVE);
+    TT_CHECK(ui_u.save_pattern);
+    name[0] = 'X';
+    TT_CHECK_EQ(ui_save_slot_used(&ui_u, 0, name), 0);
+    TT_CHECK(name[0] == 0);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_ALGORITHM, 1, 1100);
+    TT_CHECK_EQ(ui_u.save_dest, 1u);
+    save_hold_sel(1200);
+    TT_CHECK_EQ(ui_u.save_step, UI_SAVE_EDITING);
+    save_tap(UI_BTN_SAVE, 3000);
+    TT_CHECK_EQ(ui_u.state, UI_SEQ);
+    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVE FAILED") == 0);
+}
+
+/* A P patch with every user slot used has no empty slot to start on: SAVE opens on A11, and its SAVE tap
+ * asks before replacing what is there */
+TT_TEST(save_with_every_slot_used_starts_at_11)
+{
+    static store_patch other;
+    uint32_t i, written = 0;
+    save_setup();
+    store_from_factory(9, &other);
+    for (i = 0; i < STORE_USER_SLOTS; i++)
+        written += store_slot_write(&store_lib_a, &store_fake_io, i, &other) == 0;
+    TT_CHECK_EQ(written, STORE_USER_SLOTS);
+    TT_CHECK_EQ(play_prog(&ui_p), PLAY_PROG_P + PATCH_SOUNDTRACK);
+    save_tap(UI_BTN_SAVE, 1000);
+    TT_CHECK_EQ(ui_u.save_dest, 0u);                        /* A11 */
+    save_tap(UI_BTN_SAVE, 1200);
+    TT_CHECK_EQ(ui_u.save_step, UI_SAVE_CONFIRM);
+}
+
+/* SAVE's "+ EDITS" for a patch is its edit buffer's: off on a patch as loaded, on once a param has moved */
+TT_TEST(save_shows_the_patchs_edits)
+{
+    uint32_t enc;
+    save_setup();
+    save_tap(UI_BTN_SAVE, 1000);
+    TT_CHECK_EQ(ui_u.state, UI_SAVE);
+    TT_CHECK(!ui_save_edited(&ui_u));
+    save_tap(UI_BTN_HOME, 1100);
+    enc = ui_goto(FM_PARAM_FILTER_RESONANCE);
+    ui_event(&ui_u, UI_EV_ENC | enc, 5, 1200);
+    save_tap(UI_BTN_SAVE, 2000);
+    TT_CHECK_EQ(ui_u.state, UI_SAVE);
+    TT_CHECK(ui_save_edited(&ui_u));
+}
+
 static void run_ui_save_tests(void)
 {
+    TT_RUN(save_delete_now_of_another_patterns_slot_leaves_its_edits_off);
+    TT_RUN(save_delete_now_of_a_resting_patterns_slot_shows_no_edits);
+    TT_RUN(save_in_seq_view_failed_write_and_delete_say_so);
+    TT_RUN(save_in_seq_view_cancels_in_a_patchs_words);
+    TT_RUN(save_banner_names_the_last_slot);
+    TT_RUN(save_tap_after_a_delete_writes);
+    TT_RUN(save_in_seq_view_without_pattern_slots_says_save_failed);
+    TT_RUN(save_with_every_slot_used_starts_at_11);
+    TT_RUN(save_shows_the_patchs_edits);
     TT_RUN(save_pattern_destination_wraps_at_88);
     TT_RUN(save_sel_held_asks_to_delete);
     TT_RUN(save_sel_again_deletes_the_slot);
