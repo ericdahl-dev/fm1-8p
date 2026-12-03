@@ -15,7 +15,7 @@ const ui_slot *ui_page_slot(const ui *u, uint32_t k)
 static const uint32_t SEMI[13] = {130813, 138591, 146832, 155563, 164814, 174614, 184997,
                                   195998, 207652, 220000, 233082, 246942, 261626};
 
-/* cutoff cents (0..14400) as mHz: the octave a shift, the semitone from SEMI, the cents between
+/* cutoff cents (0..14400; a setting under 0 plays and shows as 0) as mHz: the octave a shift, the semitone from SEMI, the cents between
  * two semitones a straight line (under 0.05 % off) */
 static uint32_t cutoff_mhz(int32_t cents)
 {
@@ -265,7 +265,7 @@ void ui_curve_begin(ui_curve *c, int32_t cutoff_cents, int32_t reso_permille, ui
     uint32_t r = (uint32_t)(reso_permille < 0 ? 0 : reso_permille) * 4096u / 1000u;
     uint32_t q = 2867u + 6u * (r * ui_isqrt(r) / 64u);
     c->q2 = q * q >> 16;                        /* q^2, Q8 */
-    c->cut = cutoff_cents * 9830 / 14400;       /* 2.4 cut decades, Q12 */
+    c->cut = (cutoff_cents < 0 ? 0 : cutoff_cents) * 9830 / 14400;   /* 2.4 cut decades, Q12; under 0 plays as 0 */
     c->n1 = n > 1u ? n - 1u : 1u;
 }
 
@@ -282,10 +282,21 @@ int32_t ui_curve_db(const ui_curve *c, uint32_t i)
     return -((log2_q12(d) - 16 * 4096) * 301 / 40960);   /* -100 log10 d, in tenths of a dB */
 }
 
+/* The bottom of a param's knob, meter and CC: its min, except CUTOFF's, 0. Its setting goes on under 0, to
+ * FM_FILTER_BASE_MIN_CENTS (VCF FREQ under 13, which plays as 0 alone but sets where the envelope and key
+ * tracking lift the cutoff from), but only a converted tone sets that: the panel and CC keep 0..the top. */
+static int32_t knob_lo(uint16_t id, const fm_param_info *in)
+{
+    if (!in)                                    /* (an unknown param: no bottom; on the FM-1 a NULL read faults) */
+        return INT32_MIN;
+    return id == FM_PARAM_FILTER_CUTOFF_CENTS ? 0 : in->min;
+}
+
 uint32_t ui_meter(uint16_t id, int32_t value)
 {
     const fm_param_info *in = fm_param_info_get(id);
     uint32_t k, lit = 0, span, at;
+    int32_t lo;
     if (!in || in->max <= in->min)
         return 0;
     if (in->min == -in->max) {                  /* bipolar: each segment's middle against the value */
@@ -297,20 +308,22 @@ uint32_t ui_meter(uint16_t id, int32_t value)
         }
         return lit;
     }
-    span = (uint32_t)(in->max - in->min);
-    at = value < in->min ? 0u : value > in->max ? span : (uint32_t)(value - in->min);
+    lo = knob_lo(id, in);
+    span = (uint32_t)(in->max - lo);
+    at = value < lo ? 0u : value > in->max ? span : (uint32_t)(value - lo);
     return (1u << ((2u * UI_METER_SEGS * at + span) / (2u * span))) - 1u;   /* rounded */
 }
 
 void ui_meter_bar(uint16_t id, int32_t value, int32_t w, int32_t *a, int32_t *b)
 {
     const fm_param_info *in = fm_param_info_get(id);
-    int32_t span, at, x;
+    int32_t span, at, x, lo;
     *a = *b = 0;
     if (!in || in->max <= in->min)
         return;
-    span = in->max - in->min;
-    at = value < in->min ? 0 : value > in->max ? span : value - in->min;
+    lo = knob_lo(id, in);
+    span = in->max - lo;
+    at = value < lo ? 0 : value > in->max ? span : value - lo;
     x = (2 * w * at + span) / (2 * span);       /* rounded (w x span stays well inside 32 bits) */
     if (in->min == -in->max) {                  /* bipolar: from the middle */
         *a = x < w / 2 ? x : w / 2;
@@ -745,7 +758,13 @@ static void turn(ui *u, uint32_t k, int32_t clicks, uint32_t ms)
         }
         play_set_param(u->p, s->id, v);
     } else {
-        set_slot(u, s, ui_slot_value(u, s) + (clicks >= 3 || clicks <= -3 ? s->fast : s->step) * clicks);
+        int32_t v = ui_slot_value(u, s), d = (clicks >= 3 || clicks <= -3 ? s->fast : s->step) * clicks;
+        int32_t lo = s->how == UI_HOW_PLAIN ? knob_lo(s->id, fm_param_info_get(s->id)) : INT32_MIN, nv = v + d;
+        if (v < lo)                             /* a converted base under the knob's bottom (CUTOFF's 0): up */
+            nv = d > 0 ? lo + d : v;            /* from the bottom, else it stays (no turn down raises it) */
+        else if (nv < lo)
+            nv = lo;
+        set_slot(u, s, nv);
     }
     u->dirty |= (u->focus < 4u ? UI_D_COL(u->focus) : 0u) | UI_D_COL(k) | UI_D_FOCUS;
     if (u->state == UI_PLAY) {                  /* the focus row reads the knob for 3 s; the slot is the art */
@@ -990,7 +1009,7 @@ static uint32_t cc_stops(const ui_slot *s, int32_t *at)
 static int32_t cc_value(const ui_slot *s, uint32_t v)
 {
     const fm_param_info *in = fm_param_info_get(s->id);
-    int32_t lo = s->how == UI_HOW_SIZE ? 0 : in->min;
+    int32_t lo = s->how == UI_HOW_SIZE ? 0 : knob_lo(s->id, in);
     if (s->how == UI_HOW_TIME)
         return UI_TIMES[(v * (UI_TIME_COUNT - 1u) + 63u) / 127u];
     if (s->how == UI_HOW_RATE)
@@ -1005,6 +1024,9 @@ static int cc_pick(ui *u, const ui_slot *s, uint32_t i, uint32_t v)
 {
     uint32_t a = v, b = v, j;
     int32_t cur = ui_slot_value(u, s);
+    int32_t lo = s->how == UI_HOW_PLAIN ? knob_lo(s->id, fm_param_info_get(s->id)) : INT32_MIN;
+    if (cur < lo)
+        cur = lo;                               /* (a converted CUTOFF base under 0: at the bottom) */
     if (u->cc_loads != u->p->loads) {
         for (j = 0; j < sizeof u->cc_picked / sizeof u->cc_picked[0]; j++)
             u->cc_picked[j] = 0;
@@ -1071,7 +1093,7 @@ uint32_t ui_cc_scale(const ui *u, const ui_slot *s)
             ;
         return (i * 127u + (n - 1u) / 2u) / (n - 1u);
     }
-    lo = s->how == UI_HOW_SIZE ? 0 : fm_param_info_get(s->id)->min;
+    lo = s->how == UI_HOW_SIZE ? 0 : knob_lo(s->id, fm_param_info_get(s->id));
     hi = fm_param_info_get(s->id)->max;
     v = v < lo ? lo : v > hi ? hi : v;
     return hi > lo ? (uint32_t)(((int64_t)(v - lo) * 127 + (hi - lo) / 2) / (hi - lo)) : 0u;

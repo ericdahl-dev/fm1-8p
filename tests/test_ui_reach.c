@@ -36,8 +36,9 @@ static void reach_ends(const ui_slot *s, int32_t *lo, int32_t *hi)
         int32_t b = s->how == UI_HOW_TIME ? ui_time_at(n - 1u) : ui_rate_at(n - 1u);
         *lo = a < in->min ? in->min : a;
         *hi = b > in->max ? in->max : b;
-    } else if (s->how == UI_HOW_SIZE) {         /* a depth's size: 0 up to its top */
-        *lo = 0;
+    } else if (s->how == UI_HOW_SIZE || s->id == FM_PARAM_FILTER_CUTOFF_CENTS) {
+        *lo = 0;                                /* a depth's size, or CUTOFF (its setting goes under 0 for a
+                                                 * converted tone only): 0 up to its top */
         *hi = in->max;
     } else {
         *lo = in->min;

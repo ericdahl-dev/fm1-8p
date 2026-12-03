@@ -477,9 +477,11 @@ def cutoff_cents(v):
     """VCF FREQ, 0..127 (or a knob-step sum, fractional), as the engine's cutoff in cents from MIDI
     note 0: tools/cutoff_curve.py's curve, fitted so the engine's resonant peak lands on PG-8X 2.0.13's
     (VCF RES 96-127, no key follow, C4; within 0.45 semitone over 48..96; docs/patches.md). Below 13
-    it is under the engine's lowest cutoff, note 0 (8.2 Hz), and clamps there. The engine plays its
-    cutoff sources' sum through the same curve (engine/filter.c, cutoff_curve, #253)."""
-    return max(0, rnd(cutoff_curve.cents(v)))
+    it is under the engine's lowest cutoff, note 0 (8.2 Hz), and goes on below it, to -1474 at 0
+    (FM_FILTER_BASE_MIN_CENTS): PG-8X 2.0.13 adds VCF ENV and KEY to a low FREQ in knob steps and
+    clamps only the sum, so a low FREQ still sets where they lift the cutoff to. The engine plays its
+    cutoff sources' sum through the same curve and clamps that (engine/filter.c, cutoff_curve, #253)."""
+    return rnd(cutoff_curve.cents(v))
 
 
 # PG-8X 2.0.13 adds VCF ENV and VCF KEY to VCF FREQ in knob steps, then plays the sum through
