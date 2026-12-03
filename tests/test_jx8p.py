@@ -326,21 +326,25 @@ class MapTest(unittest.TestCase):
         self.assertEqual(patch_with("SOUNDTRACK", VCF_ENV_MODE=0, VCA_MODE=127)["FILTER_ENV_AMOUNT_CENTS"],
                          -jx8p.filter_env_cents(60))
 
-    # #60: ENV KEY is a 4-position switch; PG-8X 2.0.13 shortens the times by 0.26 octave an octave
-    # above C2 per position, so 260 per mille each. The amp settings take ENV-2's (on GATE too:
-    # they run envelope 2 apart from the gate, #63); the filter envelope ENV-1's
+    # #60: ENV KEY is a 4-position switch: PG-8X 2.0.13 shortens every time by a share of an octave an
+    # octave above C2, the same at every note (an exponential per octave), decay byte, envelope, decay and
+    # release. Measured 2026-12-02 (ENV1 and ENV2 to DCO pitch, and ENV2 on the VCA; C2, C4, G4, C6, C7;
+    # decay 48, 80, 112 and release 80): per mille an octave per position, not a multiple of one step.
+    # The amp settings take ENV-2's (on GATE too: they run envelope 2 apart from the gate, #63); the
+    # filter envelope ENV-1's
+    PG8X_KEY_FOLLOW_PERMILLE = {0: 0, 32: 276, 64: 549, 96: 808}
     def test_env_key_switch_is_each_envelopes_key_follow(self):
         fields = {f.name: f for f in jx8p.FIELDS}
         self.assertEqual(fields["AMP_KEY_FOLLOW_PERMILLE"].param, "AMP_KEY_FOLLOW")
         self.assertEqual(fields["FILTER_ENV_KEY_FOLLOW_PERMILLE"].param, "FILTER_ENV_KEY_FOLLOW")
         got = {v: patch_with("SOUNDTRACK", ENV2_KEY=v, ENV1_KEY=127 - v, VCA_MODE=127)
                for v in (0, 32, 64, 96)}
-        self.assertEqual({v: e["AMP_KEY_FOLLOW_PERMILLE"] for v, e in got.items()},
-                         {0: 0, 32: 260, 64: 520, 96: 780})
-        self.assertEqual({v: e["FILTER_ENV_KEY_FOLLOW_PERMILLE"] for v, e in got.items()},
-                         {0: 780, 32: 520, 64: 260, 96: 0})
+        for v, e in got.items():
+            for got_pm, pg in ((e["AMP_KEY_FOLLOW_PERMILLE"], self.PG8X_KEY_FOLLOW_PERMILLE[v]),
+                               (e["FILTER_ENV_KEY_FOLLOW_PERMILLE"], self.PG8X_KEY_FOLLOW_PERMILLE[96 - v])):
+                self.assertLessEqual(abs(got_pm - pg), 0.015 * pg, (v, got_pm, pg))
         gate = patch_with("SOUNDTRACK", ENV2_KEY=96, ENV1_KEY=0, VCA_MODE=0, VCF_ENV_MODE=32)
-        self.assertEqual(gate["AMP_KEY_FOLLOW_PERMILLE"], 780)        # envelope 2, apart (#63)
+        self.assertEqual(gate["AMP_KEY_FOLLOW_PERMILLE"], jx8p.key_follow_permille(96))   # envelope 2, apart (#63)
         self.assertEqual(gate["FILTER_ENV_KEY_FOLLOW_PERMILLE"], 0)    # envelope 1 runs ENV-1
 
     # VCA DYNAMICS and MIX DYNAMICS are the engine's DYNAMICS positions (engine/dyna.c, PG-8X 2.0.13's
