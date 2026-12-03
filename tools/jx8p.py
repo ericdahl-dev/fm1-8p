@@ -474,7 +474,7 @@ def attack_ms(v):
     """ENV ATTACK, 0..127, as the engine's attack time in ms: the time to the peak of its RC charge toward 1.28 x
     the peak (engine/env.c), as PG-8X 2.0.13's, measured 2026-12-02 in the linear domain (ENV1 to DCO pitch, a fixed
     note-on, from 0 and from a retake of a releasing voice). From 32 up 14.6986 x (2.6985^(v / 16) + 0.2402) ms:
-    PG-8X's t50 and t90 within 1.5 % from 48 up, 5 % at 32..40. At most 32 s, the range's end (the patch table's
+    PG-8X's t50 and t90 within 1.5 % from 56 up, 5 % at 32..48 (PG-8X's own curve at 48 is 1.26 x). At most 32 s, the range's end (the patch table's
     int16): PG-8X's 124 is 32.26 s and its 127 38.84 s, so 124 plays 0.8 % short and 127 18 % (raising the range:
     #437). 12..28 are PG-8X's own times to the peak (_ATTACK_PEAK_MS_LOW), log-interpolated between; 8..11 its
     earlier-measured steps, and below 8 1 ms (PG-8X under 2 ms: a ramp, not a click, as GATE)."""

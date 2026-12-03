@@ -46,7 +46,7 @@ static int32_t start_segment(fm_env *e, int32_t d, uint32_t tau)
     if (n > SEG_MAX) n = SEG_MAX;
     if (n == 0) n = 1;
     /* x = floor(n * 2^30 / tau), Q30 <= 1: n * 2^24 < 2^31, then the
-     * remainder (< tau < 2^25 for any tau the settings allow) times 2^6 */
+     * remainder (< tau < 2^26 for any tau the settings allow, so r << 6 fits 32 bits) */
     q24 = (n << 24) / tau;
     r = (n << 24) - q24 * tau;
     x = (q24 << 6) + (r << 6) / tau;
