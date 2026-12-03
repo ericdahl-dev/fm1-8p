@@ -743,8 +743,9 @@ TT_TEST(mix_env_fades_osc2_in_with_the_envelope)
         amp[k] = tone_amp(buf + 2 * (size_t)(at[k] * RATE), 2048, 0, hz2, RATE);
     printf("    osc2 at 0.05 / 0.3 / 0.6 / 0.95 s: %.0f %.0f %.0f %.0f\n",
            amp[0], amp[1], amp[2], amp[3]);
+    /* (the attack's RC toward 1.28 x the peak: 0.77 of it at 0.6 s, 0.98 at 0.95, so the last step is smaller) */
     for (k = 1; k < 4; k++)
-        TT_CHECK(amp[k] > amp[k - 1] * 1.3);
+        TT_CHECK(amp[k] > amp[k - 1] * (k < 3 ? 1.3 : 1.2));
     TT_CHECK(amp[0] < amp[3] * 0.15);
 }
 

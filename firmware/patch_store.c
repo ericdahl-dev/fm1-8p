@@ -129,6 +129,14 @@ uint32_t store_encode(const store_patch *p, uint8_t *rec)
     return n;
 }
 
+/* ENV KEY saved before it took PG-8X's per mille a position (#436): 260, 520 and 780 exactly load as
+ * the position's new value (tools/jx8p.py KEY_FOLLOW_PERMILLE); anything else as saved */
+static int32_t key_follow_now(uint16_t id, int32_t v)
+{
+    if (id != FM_PARAM_AMP_KEY_FOLLOW && id != FM_PARAM_FILTER_ENV_KEY_FOLLOW) return v;
+    return v == 260 ? 276 : v == 520 ? 549 : v == 780 ? 808 : v;
+}
+
 int store_decode(const uint8_t *rec, uint32_t n, store_patch *p)
 {
     uint32_t i, count;
@@ -145,6 +153,7 @@ int store_decode(const uint8_t *rec, uint32_t n, store_patch *p)
         const fm_param_info *in;
         if (e[0] >= TAGS) continue;             /* newer firmware's param */
         in = fm_param_info_get(TAG_PARAM[e[0]]);
+        v = key_follow_now(TAG_PARAM[e[0]], v);
         p->v[TAG_PARAM[e[0]]] = v < in->min ? in->min : v > in->max ? in->max : v;
     }
     return 0;

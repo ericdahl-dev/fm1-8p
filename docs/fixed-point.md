@@ -344,9 +344,9 @@ resonant 4-pole (24 dB/octave) lowpass.
   note can reach the soft clip's knee at +-2.0. Turning it on from off
   starts its lowpass from zero: the output steps by the 2 dB and the bass
   comes in over a few milliseconds.
-- **Envelope curves.** Attack charges like an RC toward 1.6 x the peak (as
-  PG-8X 2.0.13's, fitted within 0.4 % of level) and stops on the peak at the
-  attack time, 0.98 of its tau. It eases in first, as PG-8X's onset does (#274):
+- **Envelope curves.** Attack charges like an RC toward 1.28 x the peak (as
+  PG-8X 2.0.13's, measured from 0 and from a retake of a releasing voice) and
+  stops on the peak at the attack time, 1.52 of its tau. It eases in first, as PG-8X's onset does (#274):
   four 2-sample segments at 1/16, 1/8, 1/4 and 1/2 of the curve's slope, which
   add about 6 samples to the time to the peak. The amp attack is at least
   1.4 ms on every key, after key follow (at full by about 1.5 ms with the

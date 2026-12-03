@@ -4,6 +4,7 @@ import os
 import re
 import sys
 import tempfile
+import math
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -176,38 +177,63 @@ class MapTest(unittest.TestCase):
     # 2..10000 ms.
     def test_env2_is_the_amp_envelope(self):
         e = patch("SOUNDTRACK")                 # ENV-2: 80, 109, 57, 77
-        self.assertEqual(e["AMP_ATTACK_MS"], 1884)   # attack_ms(80)
-        self.assertEqual(e["AMP_DECAY_MS"], 7986)   # tau (decay_ms)
+        self.assertEqual(e["AMP_ATTACK_MS"], 2107)   # attack_ms(80)
+        self.assertEqual(e["AMP_DECAY_MS"], 8410)   # tau (decay_ms)
         self.assertEqual(e["AMP_SUSTAIN_PERMILLE"], 449)
-        self.assertEqual(e["AMP_RELEASE_MS"], 1118)   # tau
+        self.assertEqual(e["AMP_RELEASE_MS"], 1161)   # tau
         self.assertEqual(e["AMP_GATE"], 0)
 
-    # Attack as PG-8X 2.0.13 plays it (2026-11-11): an RC charge toward 1.6 x the peak; the time to
-    # the peak (the RC fit's 0.98 tau, |analytic signal| of a held C5 under a 5 ms moving median; the
-    # same probe reads ours within 1 % of its setting). Below 16 it falls to a few ms by 8
-    PG8X_ATTACK_TO_PEAK_MS = {16: 29, 24: 61, 32: 98, 40: 157, 48: 255, 56: 419, 64: 687, 72: 1129,
-                              80: 1854, 88: 3041, 96: 5000, 104: 8218, 112: 13505, 120: 22147, 127: 34190}
-    PG8X_LOW_ATTACK_MS = {8: 3, 10: 6, 11: 8, 12: 11, 13: 14, 14: 18, 15: 23}
+    # Attack as PG-8X 2.0.13 plays it, measured 2026-12-02 in the linear domain (ENV1 to DCO pitch, a fixed
+    # note-on): an RC charge toward 1.28 x the peak (engine/env.c), so from 0 it is at half the peak at 0.326 of
+    # the attack time and at 0.9 at 0.799. PG-8X's times from 0 (s): bytes 48..124 on C5 (20 ms frames), 32..40
+    # on C8 (1.5 ms frames). Within 1.5 % from 56 up; 48 (PG-8X's curve there is 1.26 x, its t50 1.7 % early) and
+    # 32..40 within 5 %
+    PG8X_ATTACK_T50_T90_S = {56: (0.1542, 0.3804), 64: (0.2539, 0.6243),
+                             72: (0.4175, 1.025), 80: (0.6865, 1.683), 88: (1.127, 2.765), 96: (1.853, 4.54),
+                             104: (3.046, 7.457), 112: (5.003, 12.25), 120: (8.218, 20.12), 124: (10.53, 25.79)}
+    PG8X_ATTACK_T50_T90_SHORT_S = {32: (0.03523, 0.08558), 36: (0.0452, 0.1105), 40: (0.05559, 0.1406),
+                                   48: (0.09354, 0.232)}
+    # 12..28 leave the 1.28 curve (t90 / t50 2.48..2.74): their time to the peak, each from its own RC fit (ms)
+    PG8X_ATTACK_PEAK_MS_LOW = {12: 12.11, 16: 32.26, 20: 53.33, 24: 74.11, 28: 95.29}
+    ATTACK_K = 1.28
 
-    def test_attack_follows_pg8x_measured_curve(self):
+    def attack_t(self, v, share, from_level=0.0):
+        """the curve's time (s) from from_level to share of the way to the peak, at attack_ms(v)"""
+        k = self.ATTACK_K
+        tau = jx8p.attack_ms(v) / 1000 / math.log(k / (k - 1))
+        return tau * math.log((k - from_level) / (k - from_level - share * (1 - from_level)))
+
+    def test_attack_follows_pg8x_measured_times(self):
         self.assertEqual(jx8p.attack_ms(0), 1)                    # at least 1 ms: a ramp, not a click
         self.assertEqual(jx8p.attack_ms(0), patch("E. BASS")["AMP_ATTACK_MS"])   # ENV-2 ATTACK 0
-        for v, ms in self.PG8X_ATTACK_TO_PEAK_MS.items():
-            if v == 127:                                          # the range's end: 32 s
-                self.assertEqual(jx8p.attack_ms(v), 32000)
-                continue
-            tol = 0.04 if v >= 40 else 0.12
-            self.assertLess(abs(jx8p.attack_ms(v) / ms - 1), tol, (v, jx8p.attack_ms(v), ms))
-        for v, ms in self.PG8X_LOW_ATTACK_MS.items():
-            self.assertLessEqual(abs(jx8p.attack_ms(v) - ms), max(1, 0.15 * ms), (v, jx8p.attack_ms(v), ms))
+        for table, tol in ((self.PG8X_ATTACK_T50_T90_S, 0.015), (self.PG8X_ATTACK_T50_T90_SHORT_S, 0.05)):
+            for v, (t50, t90) in table.items():
+                self.assertLess(abs(self.attack_t(v, 0.5) / t50 - 1), tol, (v, self.attack_t(v, 0.5), t50))
+                self.assertLess(abs(self.attack_t(v, 0.9) / t90 - 1), tol, (v, self.attack_t(v, 0.9), t90))
+        for v, ms in self.PG8X_ATTACK_PEAK_MS_LOW.items():
+            self.assertLess(abs(jx8p.attack_ms(v) / ms - 1), 0.15, (v, jx8p.attack_ms(v), ms))
+        self.assertEqual(jx8p.attack_ms(127), 32000)              # the range's end (PG-8X: 38.84 s, #437)
         times = [jx8p.attack_ms(v) for v in range(128)]
         self.assertEqual(times, sorted(times))
         self.assertLessEqual(times[127], 32000)
 
-    # ENV DECAY and RELEASE as PG-8X 2.0.13 plays them (match.py --param ENV2_DECAY / ENV2_REL,
-    # 2026-11-10): exponential, so the engine's time is the time constant tau = t_20dB / ln 10
-    PG8X_DECAY_TAU_MS = {16: 26, 32: 74, 48: 187, 64: 506, 80: 1333, 96: 3589, 112: 9644, 127: 24468}
-    PG8X_RELEASE_TAU_MS = {16: 24, 32: 69, 48: 182, 64: 493, 80: 1335, 96: 3570, 112: 9617}
+    # A retake of a releasing voice runs the same curve on from its level: PG-8X at byte 80 from 0.697 reached half
+    # the way left in 0.4223 s and 0.9 of it in 0.8786 s
+    def test_attack_retake_follows_pg8x(self):
+        self.assertLess(abs(self.attack_t(80, 0.5, 0.697) / 0.4223 - 1), 0.02)
+        self.assertLess(abs(self.attack_t(80, 0.9, 0.697) / 0.8786 - 1), 0.02)
+
+    # ENV DECAY and RELEASE as PG-8X 2.0.13 plays them: exponential, the engine's time the time constant
+    # tau. Measured 2026-12-02 in the linear domain: ENV1 to DCO-1 pitch (a saw alone, VCF open, DCO1 ENV 64),
+    # f0 per 30 ms frame from a fixed note-on, a log-linear fit of the offset over 2..95 % of full, one note
+    # per render off the control cadence. ENV2 reads the same, and so do releases from gate-off. The older
+    # figures (t_20dB / ln 10 of the VCA, 2026-11-10) read 3..6 % short
+    PG8X_DECAY_TAU_MS = {16: 23.7, 17: 29.3, 18: 32.2, 19: 34.1, 20: 36.1, 21: 38.2, 22: 40.5, 23: 43.0,
+                         24: 45.5, 32: 73.1, 40: 118.5, 48: 193.5, 56: 321.1, 64: 517.8, 72: 856.1, 80: 1390.5,
+                         88: 2289.2, 96: 3755.7, 104: 6165.8, 112: 10124.3, 120: 16631.6, 124: 21319.9,
+                         127: 25663.9}
+    PG8X_RELEASE_TAU_MS = {16: 23.5, 40: 118.5, 64: 517.7, 88: 2288.6, 112: 10124.8, 127: 25680.2}
+    TAU_TOLERANCE = 0.015   # or 1 ms, the table's step, where that is more
 
     # Bytes below 16, sample-accurate (2026-11-11: a C7, |analytic signal|, t_20dB after the peak or
     # note-off / ln 10). PG-8X steps in pairs there; its decay floors near 4 ms, its release does not
@@ -225,10 +251,9 @@ class MapTest(unittest.TestCase):
         self.assertEqual(times, sorted(times))
 
     def test_decay_and_release_are_pg8x_time_constants(self):
-        for table in (self.PG8X_DECAY_TAU_MS, self.PG8X_RELEASE_TAU_MS):
+        for table, f in ((self.PG8X_DECAY_TAU_MS, jx8p.decay_ms), (self.PG8X_RELEASE_TAU_MS, jx8p.release_ms)):
             for v, ms in table.items():
-                self.assertLess(abs(jx8p.decay_ms(v) / ms - 1), 0.08, (v, jx8p.decay_ms(v), ms))
-                self.assertLess(abs(jx8p.release_ms(v) / ms - 1), 0.08, (v, jx8p.release_ms(v), ms))
+                self.assertLessEqual(abs(f(v) - ms), max(1, self.TAU_TOLERANCE * ms), (f.__name__, v, f(v), ms))
         e = patch("SOUNDTRACK")                 # ENV-2: decay 109, release 77
         self.assertEqual((e["AMP_DECAY_MS"], e["AMP_RELEASE_MS"]), (jx8p.decay_ms(109), jx8p.release_ms(77)))
         times = [jx8p.decay_ms(v) for v in range(128)]
@@ -300,7 +325,7 @@ class MapTest(unittest.TestCase):
         self.assertEqual(e["FILTER_ENV_SOURCE"], 0)
         self.assertEqual(e["FILTER_ENV_AMOUNT_CENTS"], jx8p.filter_env_cents(60))
         self.assertEqual((e["FILTER_ENV_ATTACK_MS"], e["FILTER_ENV_DECAY_MS"],
-                          e["FILTER_ENV_SUSTAIN_PERMILLE"]), (32000, 1616, 425))   # attack_ms(127), the range's end; decay: tau
+                          e["FILTER_ENV_SUSTAIN_PERMILLE"]), (32000, 1683, 425))   # attack_ms(127), the range's end; decay: tau
         e = patch("VOICES")                     # ENV-1 inverted, depth 5
         self.assertEqual(e["FILTER_ENV_SOURCE"], 0)
         self.assertEqual(e["FILTER_ENV_AMOUNT_CENTS"], -jx8p.filter_env_cents(5))
@@ -320,21 +345,25 @@ class MapTest(unittest.TestCase):
         self.assertEqual(patch_with("SOUNDTRACK", VCF_ENV_MODE=0, VCA_MODE=127)["FILTER_ENV_AMOUNT_CENTS"],
                          -jx8p.filter_env_cents(60))
 
-    # #60: ENV KEY is a 4-position switch; PG-8X 2.0.13 shortens the times by 0.26 octave an octave
-    # above C2 per position, so 260 per mille each. The amp settings take ENV-2's (on GATE too:
-    # they run envelope 2 apart from the gate, #63); the filter envelope ENV-1's
+    # #60: ENV KEY is a 4-position switch: PG-8X 2.0.13 shortens every time by a share of an octave an
+    # octave above C2, the same at every note (an exponential per octave), decay byte, envelope, decay and
+    # release. Measured 2026-12-02 (ENV1 and ENV2 to DCO pitch, and ENV2 on the VCA; C2, C4, G4, C6, C7;
+    # decay 48, 80, 112 and release 80): per mille an octave per position, not a multiple of one step.
+    # The amp settings take ENV-2's (on GATE too: they run envelope 2 apart from the gate, #63); the
+    # filter envelope ENV-1's
+    PG8X_KEY_FOLLOW_PERMILLE = {0: 0, 32: 276, 64: 549, 96: 808}
     def test_env_key_switch_is_each_envelopes_key_follow(self):
         fields = {f.name: f for f in jx8p.FIELDS}
         self.assertEqual(fields["AMP_KEY_FOLLOW_PERMILLE"].param, "AMP_KEY_FOLLOW")
         self.assertEqual(fields["FILTER_ENV_KEY_FOLLOW_PERMILLE"].param, "FILTER_ENV_KEY_FOLLOW")
         got = {v: patch_with("SOUNDTRACK", ENV2_KEY=v, ENV1_KEY=127 - v, VCA_MODE=127)
                for v in (0, 32, 64, 96)}
-        self.assertEqual({v: e["AMP_KEY_FOLLOW_PERMILLE"] for v, e in got.items()},
-                         {0: 0, 32: 260, 64: 520, 96: 780})
-        self.assertEqual({v: e["FILTER_ENV_KEY_FOLLOW_PERMILLE"] for v, e in got.items()},
-                         {0: 780, 32: 520, 64: 260, 96: 0})
+        for v, e in got.items():
+            for got_pm, pg in ((e["AMP_KEY_FOLLOW_PERMILLE"], self.PG8X_KEY_FOLLOW_PERMILLE[v]),
+                               (e["FILTER_ENV_KEY_FOLLOW_PERMILLE"], self.PG8X_KEY_FOLLOW_PERMILLE[96 - v])):
+                self.assertLessEqual(abs(got_pm - pg), 0.015 * pg, (v, got_pm, pg))
         gate = patch_with("SOUNDTRACK", ENV2_KEY=96, ENV1_KEY=0, VCA_MODE=0, VCF_ENV_MODE=32)
-        self.assertEqual(gate["AMP_KEY_FOLLOW_PERMILLE"], 780)        # envelope 2, apart (#63)
+        self.assertEqual(gate["AMP_KEY_FOLLOW_PERMILLE"], jx8p.key_follow_permille(96))   # envelope 2, apart (#63)
         self.assertEqual(gate["FILTER_ENV_KEY_FOLLOW_PERMILLE"], 0)    # envelope 1 runs ENV-1
 
     # VCA DYNAMICS and MIX DYNAMICS are the engine's DYNAMICS positions (engine/dyna.c, PG-8X 2.0.13's
