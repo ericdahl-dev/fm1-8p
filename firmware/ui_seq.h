@@ -109,8 +109,10 @@ void ui_seq_view_header(const ui *u, ui_seq_header *h);
  * tie's, held on from the step that played them (drawn fainter), and joined 1 when the next step ties on
  * (they run through the gap between the columns). playing 1 under the playhead. entry, entry_n: on a
  * step taking notes (tapped, or REC's), the notes played for it so far, every one (ui's own: the same
- * rule). cursor: the cursor's frame here, in px: 0 none, 1 the cursor, 2 on a step taking notes, which
- * blinks (0 in its dark half). */
+ * rule). A pointer is not to be read past its count: note is NULL on a column that shows none (n 0), and
+ * entry is NULL everywhere but on a step taking notes (there it is set before the first note too, with
+ * entry_n 0). cursor: the cursor's frame here, in px: 0 none, 1 the cursor, 2 on a step taking notes,
+ * which blinks (0 in its dark half). */
 typedef struct {
     uint32_t lo, pps;
     const uint8_t *note, *entry;

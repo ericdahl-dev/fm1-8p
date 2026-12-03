@@ -2291,6 +2291,35 @@ TT_TEST(seq_view_footer_alerts_and_the_clock_states)
     TT_CHECK_EQ(f.alert, 1u);
 }
 
+/* WAITING FOR CLOCK beats NEXT nn (interaction.md 7: it always shows): a pattern queued while it played
+ * on its own clock, then G13 to MIDI and a MIDI start with no tick yet. The pattern stays queued; the
+ * footer says the wait, with the pattern's number alone at the left */
+TT_TEST(seq_view_footer_waiting_beats_a_queued_pattern)
+{
+    static const uint8_t C[1] = {60};
+    ui_seq_footer f;
+    seq *s;
+    ui_setup();
+    s = play_seq(&ui_p);
+    ui_tap(UI_BTN_SEQ, 1000);
+    seq_set_step(s, 0, C, 1, 100);
+    seq_play(s);
+    seq_render_to(0);
+    pattern_queue(play_patterns(&ui_p), 1);                   /* queued: 12 */
+    ui_seq_view_footer(&ui_u, &f);
+    TT_CHECK(seq_str_is("the right", f.right, "NEXT 12"));
+    seq_set_clock_source(s, SEQ_CLK_MIDI);
+    seq_clock_in(s, 0xFAu, 1000u);                            /* a start, no tick: waiting */
+    TT_CHECK(seq_waiting(s));
+    TT_CHECK_EQ(pattern_queued(play_patterns(&ui_p), 0), 1);  /* (still queued) */
+    ui_seq_view_footer(&ui_u, &f);
+    TT_CHECK(seq_str_is("the banner", f.banner, ""));
+    TT_CHECK(seq_str_is("the left", f.left, "PTN 11"));
+    TT_CHECK(seq_str_is("the right", f.right, "WAITING FOR CLOCK"));
+    TT_CHECK(seq_str_is("the tempo", f.tempo, ""));
+    TT_CHECK_EQ(f.alert, 1u);
+}
+
 /* While a banner is up it has the footer's line: nothing else is said (the pattern isn't even looked
  * at). In REC the legend names FX's BACK in place of LFO's MOVE */
 TT_TEST(seq_view_footer_gives_way_to_a_banner_and_rec_has_its_legend)
@@ -2775,6 +2804,7 @@ static void run_ui_seq_tests(void)
     TT_RUN(seq_view_header_names_the_clock_and_rec);
     TT_RUN(seq_view_footer_says_the_pattern_and_the_clock);
     TT_RUN(seq_view_footer_alerts_and_the_clock_states);
+    TT_RUN(seq_view_footer_waiting_beats_a_queued_pattern);
     TT_RUN(seq_view_footer_gives_way_to_a_banner_and_rec_has_its_legend);
     TT_RUN(seq_view_readout_says_the_cursor_step);
     TT_RUN(seq_view_readout_names_a_tie);
