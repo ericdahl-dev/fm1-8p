@@ -131,19 +131,21 @@ TT_TEST(slot_bank_pattern_slot_past_the_last_is_refused)
     TT_CHECK(memcmp(sb_pguarded.guard, sb_guard_was, sizeof sb_guard_was) == 0);
 }
 
-/* SAVE's look at a slot (ui_save_slot_used, as its screen asks) finds nothing past B48: not used, no
- * name. */
+/* SAVE's look at a slot (as its screen asks, ui_save_view_dest) finds nothing past B48: not used, no
+ * name, so EMPTY. (SAVE's PRESETS never leaves the bank; the slot is set here.) */
 TT_TEST(slot_bank_save_screen_sees_no_patch_past_the_last_slot)
 {
-    char name[STORE_NAME_LEN + 1u];
+    ui_save_dest d;
     sb_guard_setup();
     (void)play_init(&ui_p);
     play_attach_store(&ui_p, &sb_guarded.lib, &store_fake_io);
     while (play_store_tick(&ui_p)) {}
     ui_init(&ui_u, &ui_p);
-    memset(name, 'x', sizeof name);
-    TT_CHECK_EQ(ui_save_slot_used(&ui_u, 96, name), 0);
-    TT_CHECK_EQ(name[0], '\0');
+    ui_save_open(&ui_u, 1000);
+    ui_u.save_dest = 96;
+    memset(d.there, 'x', sizeof d.there);
+    ui_save_view_dest(&ui_u, &d);
+    TT_CHECK(strcmp(d.there, "EMPTY") == 0);
 }
 
 /* Whether a user bank is in flash (the importer's question after a failed write): not before its

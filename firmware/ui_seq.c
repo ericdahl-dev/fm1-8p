@@ -211,7 +211,9 @@ const ui_seq_slot UI_SEQ_SLOTS[UI_SEQ_PAGES][4] = {
     {{"TRANSP", "TRANSPOSE", 1}, {"KEYTR", "KEY TRANSPOSE", 1}, {0, 0, 0}, {0, 0, 0}},
 };
 
-int32_t ui_seq_value(const ui *u, uint32_t k)
+/* knob k's value on the SEQ page shown: TEMPO in tenths of a BPM, LENGTH, SWING %, GATE %, VEL (the
+ * cursor step's, 0 for a rest or a tie), TRANSPOSE in semitones */
+static int32_t knob_value(const ui *u, uint32_t k)
 {
     seq *s = play_seq(u->p);
     const seq_step *st = seq_get_step(s, u->seq_cursor);
@@ -236,7 +238,7 @@ static void turn(ui *u, uint32_t k, int32_t clicks)
     seq *s = play_seq(u->p);
     int32_t fast = clicks >= 3 || clicks <= -3, v;
     (void)pattern_running(play_patterns(u->p), 0);   /* a takeover first: the value is the running one's */
-    v = ui_seq_value(u, k);
+    v = knob_value(u, k);
     if (!UI_SEQ_SLOTS[u->seq_page][k].live)
         return;
     HANDOFF_GAP("turn", 1);                     /* (#348: a takeover here, before the setter's take-in) */
@@ -464,9 +466,11 @@ static char *put_s(char *s, const char *t)
     return s;
 }
 
-void ui_seq_column(const ui *u, uint32_t k, char *num, char *unit)
+/* knob k's value as its cell reads it: the number into num, a short unit into unit (UI_VALUE_LEN each):
+ * TEMPO 120 / 123.5 BPM, LENGTH 16, SWING and GATE 50 %, VEL 100, TRANSPOSE +3 st; -- waits */
+static void knob_column(const ui *u, uint32_t k, char *num, char *unit)
 {
-    int32_t v = ui_seq_value(u, k);
+    int32_t v = knob_value(u, k);
     char *n = num;
     *num = 0, *unit = 0;
     if (!UI_SEQ_SLOTS[u->seq_page][k].label)
@@ -525,15 +529,19 @@ void ui_seq_column(const ui *u, uint32_t k, char *num, char *unit)
     }
 }
 
-int ui_seq_active(const ui *u, uint32_t k)
+/* 0 when knob k shows a value it can't change now: S2's knobs on a rest or a tie, which keep their bend,
+ * mod and move (#42) but have no notes to play them with; the screen dims it */
+static int knob_active(const ui *u, uint32_t k)
 {
     (void)k;                                    /* (every S2 knob is the cursor step's) */
     return u->seq_page != 1u || seq_get_step(play_seq(u->p), u->seq_cursor)->kind == SEQ_NOTES_ON;
 }
 
-void ui_seq_detail(const ui *u, uint32_t k, char *s)
+/* knob k's value in full, for the readout's last line while it has the focus: S2's BEND as the percent
+ * and the semitones it gives at BEND RANGE now ("+52 % = +1.0 st"); "" for the others. s: UI_SEQ_TEXT_LEN */
+static void knob_detail(const ui *u, uint32_t k, char *s)
 {
-    int32_t v = ui_seq_value(u, k), a = v < 0 ? -v : v, r;
+    int32_t v = knob_value(u, k), a = v < 0 ? -v : v, r;
     uint32_t t;
     char *n = s;
     *s = 0;
@@ -565,7 +573,8 @@ static void note_names(const uint8_t *note, uint32_t n, char *s)
     }
 }
 
-void ui_seq_step_text(const ui *u, uint32_t i, char *s)
+/* step i as notes by name ("C4 E4 G4"), REST or TIE. s: UI_SEQ_TEXT_LEN */
+static void step_text(const ui *u, uint32_t i, char *s)
 {
     const seq_step *st = seq_get_step(play_seq(u->p), i);
     if (st->kind == SEQ_TIE)
@@ -576,7 +585,9 @@ void ui_seq_step_text(const ui *u, uint32_t i, char *s)
         note_names(st->note, st->n, s);
 }
 
-void ui_seq_chord_text(const ui *u, char *s)
+/* while a step is armed (tapped, or REC's), the notes played for it so far by name; "" none, or not armed.
+ * s: UI_SEQ_TEXT_LEN */
+static void entry_text(const ui *u, char *s)
 {
     note_names(u->built, u->seq_armed || u->seq_rec ? (u->built_n < PLAY_VOICES ? u->built_n : PLAY_VOICES) : 0u, s);
 }
@@ -590,7 +601,9 @@ static char *put_slot(char *s, uint32_t q)
     return s;
 }
 
-/* ui_seq_footer_text; returns where left's number ends ("PTN 11"), before the name and the `*` */
+/* the footer's pattern: left the one playing ("PTN 11 NIGHT DRIVE*", `*` edited), right "NEXT 12" while one
+ * is queued, else "" (each UI_SEQ_TEXT_LEN); returns where left's number ends ("PTN 11"), before the name
+ * and the `*` */
 static char *pattern_text(const ui *u, char *left, char *right)
 {
     pattern_seen v;                             /* one look: no takeover between its parts */
@@ -607,11 +620,6 @@ static char *pattern_text(const ui *u, char *left, char *right)
     if (v.queued >= 0)
         put_slot(put_s(right, "NEXT "), (uint32_t)v.queued);
     return num;
-}
-
-void ui_seq_footer_text(const ui *u, char *left, char *right)
-{
-    (void)pattern_text(u, left, right);
 }
 
 /* every note of the pattern's steps (within its length) and an armed step's notes so far, into *lo, *hi;
@@ -688,7 +696,9 @@ void ui_seq_tick(ui *u, uint32_t ms)
     }
 }
 
-void ui_seq_chord_name(const uint8_t *note, uint32_t n, char *s)
+/* notes' chord name when they're a common triad or seventh (Eric, R3: MAJ, MIN, DIM, AUG, SUS2, SUS4, 7,
+ * MAJ7, MIN7), "C MIN7"; else "". s: UI_SEQ_TEXT_LEN */
+static void chord_name(const uint8_t *note, uint32_t n, char *s)
 {
     static const struct { uint16_t set; const char *name; } Q[9] = {
         {0x091u, "MAJ"}, {0x089u, "MIN"}, {0x049u, "DIM"}, {0x111u, "AUG"}, {0x085u, "SUS2"},
@@ -719,7 +729,9 @@ int ui_seq_no_clock(const ui *u)
     return q->clk_src == SEQ_CLK_MIDI && !seq_clock_tempo(q);
 }
 
-void ui_seq_clock_text(const ui *u, char *s)
+/* the transport's clock (interaction.md 7): "INT", "MIDI", "MIDI NO CLOCK", or "WAITING FOR CLOCK" while
+ * PLAY waits for the clock's start. s: UI_SEQ_TEXT_LEN */
+static void clock_text(const ui *u, char *s)
 {
     const seq *q = play_seq(u->p);
     put_s(s, seq_waiting(q) ? "WAITING FOR CLOCK" : ui_seq_no_clock(u) ? "MIDI NO CLOCK" :
@@ -811,27 +823,27 @@ void ui_seq_view_readout(const ui *u, ui_seq_readout *r)
     r->num[0] = (char)('0' + (u->seq_cursor + 1u) / 10u);
     r->num[1] = (char)('0' + (u->seq_cursor + 1u) % 10u);
     r->num[2] = 0;
-    ui_seq_step_text(u, u->seq_cursor, r->notes);
+    step_text(u, u->seq_cursor, r->notes);
     r->sounds = st->kind == SEQ_NOTES_ON;
     r->name[0] = 0;
     if (st->kind == SEQ_NOTES_ON)
-        ui_seq_chord_name(st->note, st->n, r->name);
+        chord_name(st->note, st->n, r->name);
     r->tie[0] = 0;
     if (st->kind == SEQ_TIE)                    /* TIE > n: the step it holds into is this one */
         put_u(put_s(r->tie, "TIE > "), u->seq_cursor + 1u);
     r->word = "";
     r->live = 0;
-    ui_seq_chord_text(u, r->text);
+    entry_text(u, r->text);
     if (u->seq_armed || u->seq_rec) {           /* PLAY (a tapped step) or REC, and the notes so far */
         r->last = UI_SEQ_LAST_ENTRY;
         r->word = u->seq_rec ? "REC" : "PLAY";
         r->live = *r->text != 0;
         if (!r->live)
             put_s(r->text, "ITS NOTES");
-    } else if (u->focus < 4u && (ui_seq_detail(u, u->focus, r->text), *r->text)) {
+    } else if (u->focus < 4u && (knob_detail(u, u->focus, r->text), *r->text)) {
         r->last = UI_SEQ_LAST_DETAIL;           /* S2 BEND: the semitones it gives */
         r->word = "BEND";
-        r->live = ui_seq_active(u, u->focus) != 0;
+        r->live = knob_active(u, u->focus) != 0;
     } else {
         r->last = UI_SEQ_LAST_HINT;
         put_s(r->text, "TAP STEP, THEN PLAY");
@@ -845,7 +857,7 @@ void ui_seq_view_cell(const ui *u, uint32_t k, ui_seq_cell *c)
     c->narrow = 0;
     c->clocked = 0;
     c->focus = k == u->focus;
-    c->live = sl->live && ui_seq_active(u, k);
+    c->live = sl->live && knob_active(u, k);
     c->num[0] = c->unit[0] = 0;
     if (!sl->label)
         return;
@@ -854,7 +866,7 @@ void ui_seq_view_cell(const ui *u, uint32_t k, ui_seq_cell *c)
         c->narrow = "MIDI";
         c->clocked = 1;
     }
-    ui_seq_column(u, k, c->num, c->unit);
+    knob_column(u, k, c->num, c->unit);
 }
 
 /* the tempo shown, tenths of a BPM, as "120 BPM" or "123.5 BPM" */
@@ -878,12 +890,12 @@ void ui_seq_view_footer(const ui *u, ui_seq_footer *f)
     num = pattern_text(u, f->left, f->right);
     if (seq_waiting(play_seq(u->p))) {          /* WAITING FOR CLOCK always shows (interaction.md 7) */
         *num = 0;                               /* (and the pattern's number alone, "PTN 11") */
-        ui_seq_clock_text(u, f->right);
+        clock_text(u, f->right);
         f->alert = 1;
     } else if (*f->right) {                     /* NEXT nn */
         f->alert = 1;
     } else {                                    /* the tempo and the clock: 120 BPM INT, or MIDI */
-        ui_seq_clock_text(u, f->right);
+        clock_text(u, f->right);
         if (!ui_seq_no_clock(u))                /* (MIDI NO CLOCK: no tempo) */
             put_tempo(f->tempo, ui_seq_tempo_shown(u));   /* (#38: the clock's, when it runs the steps or
                                                            * they're stopped) */
