@@ -495,9 +495,10 @@ void ui_save_view_header(const ui *u, ui_save_header *h)
     h->what = save_to(u)->what;
 }
 
-/* a slot as SAVE names it (label: "A23" the longest), and EMPTY, fit the destination row's texts */
+/* a slot as SAVE names it (label: "A23"; ui_prog_number's longest, P and a uint32_t's ten digits, for a
+ * destination no key reaches), and EMPTY, fit the destination row's texts */
 static const char EMPTY[] = "EMPTY";
-typedef char ui_require_dest_texts_fit[sizeof "A23" <= sizeof ((ui_save_dest *)0)->to &&
+typedef char ui_require_dest_texts_fit[sizeof "P4294967295" <= sizeof ((ui_save_dest *)0)->to &&
                                        sizeof EMPTY <= sizeof ((ui_save_dest *)0)->there ? 1 : -1];
 
 void ui_save_view_dest(const ui *u, ui_save_dest *d)

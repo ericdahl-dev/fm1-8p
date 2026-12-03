@@ -1530,6 +1530,19 @@ TT_TEST(save_view_dest_names_the_slot)
     TT_CHECK(save_str_is("the slot", d.to, "88"));
 }
 
+/* The slot's text has room for any number ui could hold (a patch's P and ten digits), as the screen's own
+ * buffer had: a destination no key reaches still ends inside it, and what is there reads on its own */
+TT_TEST(save_view_dest_has_room_for_any_slot_number)
+{
+    ui_save_dest d;
+    save_setup();
+    save_tap(UI_BTN_SAVE, 1000);
+    ui_u.save_dest = 0xFFFFFFFFu;               /* (program 4294967295: P4294967200, 96 slots before P1) */
+    ui_save_view_dest(&ui_u, &d);
+    TT_CHECK(save_str_is("the slot", d.to, "P4294967200"));
+    TT_CHECK(save_str_is("what is there", d.there, "EMPTY"));
+}
+
 /* "+ EDITS" beside the slot when what SAVE writes is edited (a rename saves the edits too): a patch's
  * edit buffer once a param has moved, a pattern once a step is written; nothing there otherwise */
 TT_TEST(save_view_dest_says_plus_edits)
@@ -1673,6 +1686,7 @@ static void run_ui_save_tests(void)
     TT_RUN(save_view_dest_says_what_is_there);
     TT_RUN(save_view_dest_says_plus_edits);
     TT_RUN(save_view_dest_names_the_slot);
+    TT_RUN(save_view_dest_has_room_for_any_slot_number);
     TT_RUN(save_view_header_says_what_it_saves);
     TT_RUN(save_of_a_patch_follows_a_program_change_while_open);
     TT_RUN(save_open_is_one_look_through_a_takeover);

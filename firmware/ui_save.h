@@ -29,11 +29,12 @@ typedef struct {
 void ui_save_view_header(const ui *u, ui_save_header *h);
 
 /* The destination row. label: TO. to: the slot it writes, as SAVE names it (a patch's A23 or B12, a
- * pattern's 23). edits: "+ EDITS" when what it saves is edited (a rename saves the edits too), else "".
- * there: what the slot holds now, by name ("" for one with no name), or EMPTY. */
+ * pattern's 23; room for any number ui could hold). edits: "+ EDITS" when what it saves is edited (a rename
+ * saves the edits too), else "". there: what the slot holds now, by name ("" for one with no name), or
+ * EMPTY. */
 typedef struct {
     const char *label, *edits;
-    char to[4], there[STORE_NAME_LEN + 1u];
+    char to[UI_VALUE_LEN], there[STORE_NAME_LEN + 1u];
 } ui_save_dest;
 void ui_save_view_dest(const ui *u, ui_save_dest *d);
 
