@@ -2138,6 +2138,579 @@ TT_TEST(seq_key_transpose_the_same_pitch_on_two_channels)
     TT_CHECK_EQ(ui_seq_ktr_note(&ui_u, 60, 0, 0), 1);        /* ch 2's off: taken too */
 }
 
+/* ---- What SEQ view shows, a band at a time (ui_seq_view_*): the text and the choices the screen paints */
+
+static int seq_str_is(const char *what, const char *got, const char *want)
+{
+    if (strcmp(got, want) != 0) {
+        printf("    %s reads \"%s\", not \"%s\"\n", what, got, want);
+        return 0;
+    }
+    return 1;
+}
+
+/* The header (visual.md): SEQ on the chip, the page's name, and the transport at the right: the step
+ * playing (-- stopped), the tempo in whole BPM and the clock; a stop mark until PLAY, then a play mark */
+TT_TEST(seq_view_header_says_the_transport)
+{
+    ui_seq_header h;
+    ui_setup();
+    ui_tap(UI_BTN_SEQ, 1000);
+    ui_seq_view_header(&ui_u, &h);
+    TT_CHECK(seq_str_is("the chip", h.chip, "SEQ"));
+    TT_CHECK(seq_str_is("the page", h.page, "S1 PATTERN"));
+    TT_CHECK(seq_str_is("the transport", h.transport, "-- 120 INT"));
+    TT_CHECK_EQ(h.playing, 0u);
+}
+
+/* Playing: the step under the playhead from 01, two digits, and the play mark; the tempo's tenths don't
+ * show here (123.5 reads 123); the page named is the one open */
+TT_TEST(seq_view_header_counts_the_step_playing)
+{
+    ui_seq_header h;
+    ui_setup();
+    ui_tap(UI_BTN_SEQ, 1000);
+    seq_set_tempo(play_seq(&ui_p), 1235);
+    ui_tap(UI_BTN_PLAY, 1100);
+    seq_render_to(6);
+    ui_seq_view_header(&ui_u, &h);
+    TT_CHECK(seq_str_is("the transport", h.transport, "07 123 INT"));
+    TT_CHECK_EQ(h.playing, 1u);
+    seq_render_to(15);
+    ui_seq_view_header(&ui_u, &h);
+    TT_CHECK(seq_str_is("the transport", h.transport, "16 123 INT"));
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_ALGORITHM, 1, 1200);
+    ui_seq_view_header(&ui_u, &h);
+    TT_CHECK(seq_str_is("the page", h.page, "S2 STEP"));
+    ui_tap(UI_BTN_PLAY, 1300);                                /* STOP asked: the stop mark at once, and -- */
+    ui_seq_view_header(&ui_u, &h);
+    TT_CHECK(seq_str_is("the transport", h.transport, "-- 123 INT"));
+    TT_CHECK_EQ(h.playing, 0u);
+}
+
+/* The clock in the header (#38): MIDI under G13 MIDI or a followed clock, with the clock's tempo (-- with
+ * no clock coming); WAIT while PLAY waits for the clock, with the play mark (PLAY is on) and no step yet.
+ * REC on the chip while step record is armed */
+TT_TEST(seq_view_header_names_the_clock_and_rec)
+{
+    ui_seq_header h;
+    seq *s;
+    ui_setup();
+    s = play_seq(&ui_p);
+    ui_tap(UI_BTN_SEQ, 1000);
+    ui_tap(UI_BTN_REC, 1050);
+    ui_seq_view_header(&ui_u, &h);
+    TT_CHECK(seq_str_is("the chip", h.chip, "REC"));
+    ui_tap(UI_BTN_REC, 1100);
+    ui_seq_view_header(&ui_u, &h);
+    TT_CHECK(seq_str_is("the chip", h.chip, "SEQ"));
+    seq_set_clock_source(s, SEQ_CLK_MIDI);                    /* G13 MIDI, no clock yet */
+    ui_seq_view_header(&ui_u, &h);
+    TT_CHECK(seq_str_is("the transport", h.transport, "-- -- MIDI"));
+    TT_CHECK_EQ(h.playing, 0u);
+    seq_clock_at(140.0, 0, 96);
+    ui_seq_view_header(&ui_u, &h);
+    TT_CHECK(seq_str_is("the transport", h.transport, "-- 140 MIDI"));
+    ui_tap(UI_BTN_PLAY, 1200);                                /* armed: waiting for the clock's start */
+    TT_CHECK(seq_waiting(s));
+    ui_seq_view_header(&ui_u, &h);
+    TT_CHECK(seq_str_is("the transport", h.transport, "-- 140 WAIT"));
+    TT_CHECK_EQ(h.playing, 1u);
+    seq_clock_poll(s, 1000u + 96u * (SEQ_CLK_HZ * 60u / (140u * SEQ_CLK_PPQN)) + SEQ_CLK_HZ / 2u);   /* gone */
+    TT_CHECK(seq_waiting(s));
+    ui_seq_view_header(&ui_u, &h);
+    TT_CHECK(seq_str_is("the transport", h.transport, "-- -- WAIT"));
+}
+
+/* The footer (visual.md): over the key strip what the section buttons mean; under it the pattern at the
+ * left (`*` edited), the clock at the right, dim, and the tempo beside it, with its tenth when it has one */
+TT_TEST(seq_view_footer_says_the_pattern_and_the_clock)
+{
+    static const uint8_t C[1] = {60};
+    ui_seq_footer f;
+    ui_setup();
+    ui_tap(UI_BTN_SEQ, 1000);
+    (void)ui_take(&ui_u, 3000);                               /* (no banner) */
+    ui_seq_view_footer(&ui_u, &f);
+    TT_CHECK(seq_str_is("the legend", f.legend, "SEL REST  ENV TIE  LFO MOVE"));
+    TT_CHECK(seq_str_is("the banner", f.banner, ""));
+    TT_CHECK(seq_str_is("the left", f.left, "PTN 11"));
+    TT_CHECK(seq_str_is("the right", f.right, "INT"));
+    TT_CHECK(seq_str_is("the tempo", f.tempo, "120 BPM"));
+    TT_CHECK_EQ(f.alert, 0u);
+    seq_set_step(play_seq(&ui_p), 0, C, 1, 100);
+    seq_set_tempo(play_seq(&ui_p), 1235);
+    ui_seq_view_footer(&ui_u, &f);
+    TT_CHECK(seq_str_is("the left", f.left, "PTN 11*"));
+    TT_CHECK(seq_str_is("the tempo", f.tempo, "123.5 BPM"));
+}
+
+/* The footer's right side, lit when it needs the eye: NEXT nn while a pattern is queued, and WAITING FOR
+ * CLOCK while PLAY waits (interaction.md 7), when the left is the pattern's number alone, without its
+ * name or `*`; neither has a tempo beside it. MIDI with no clock coming has none either */
+TT_TEST(seq_view_footer_alerts_and_the_clock_states)
+{
+    static const uint8_t C[1] = {60};
+    ui_seq_footer f;
+    seq *s;
+    ui_setup();
+    s = play_seq(&ui_p);
+    ui_tap(UI_BTN_SEQ, 1000);
+    seq_set_step(s, 0, C, 1, 100);
+    seq_play(s);
+    seq_render_to(0);
+    pattern_queue(play_patterns(&ui_p), 1);                   /* queued: 12 */
+    ui_seq_view_footer(&ui_u, &f);
+    TT_CHECK(seq_str_is("the left", f.left, "PTN 11*"));
+    TT_CHECK(seq_str_is("the right", f.right, "NEXT 12"));
+    TT_CHECK(seq_str_is("the tempo", f.tempo, ""));
+    TT_CHECK_EQ(f.alert, 1u);
+    ui_setup();
+    s = play_seq(&ui_p);
+    ui_tap(UI_BTN_SEQ, 1000);
+    (void)ui_take(&ui_u, 3000);
+    seq_set_step(s, 0, C, 1, 100);
+    seq_set_clock_source(s, SEQ_CLK_MIDI);                    /* G13 MIDI, no clock yet */
+    ui_seq_view_footer(&ui_u, &f);
+    TT_CHECK(seq_str_is("the left", f.left, "PTN 11*"));
+    TT_CHECK(seq_str_is("the right", f.right, "MIDI NO CLOCK"));
+    TT_CHECK(seq_str_is("the tempo", f.tempo, ""));
+    TT_CHECK_EQ(f.alert, 0u);
+    seq_clock_at(140.0, 0, 96);
+    ui_seq_view_footer(&ui_u, &f);
+    TT_CHECK(seq_str_is("the right", f.right, "MIDI"));
+    TT_CHECK(seq_str_is("the tempo", f.tempo, "140 BPM"));
+    TT_CHECK_EQ(f.alert, 0u);
+    ui_tap(UI_BTN_PLAY, 3100);                                /* armed: waiting */
+    (void)ui_take(&ui_u, 6000);
+    TT_CHECK(seq_waiting(s));
+    ui_seq_view_footer(&ui_u, &f);
+    TT_CHECK(seq_str_is("the left", f.left, "PTN 11"));
+    TT_CHECK(seq_str_is("the right", f.right, "WAITING FOR CLOCK"));
+    TT_CHECK(seq_str_is("the tempo", f.tempo, ""));
+    TT_CHECK_EQ(f.alert, 1u);
+}
+
+/* WAITING FOR CLOCK beats NEXT nn (interaction.md 7: it always shows): a pattern queued while it played
+ * on its own clock, then G13 to MIDI and a MIDI start with no tick yet. The pattern stays queued; the
+ * footer says the wait, with the pattern's number alone at the left */
+TT_TEST(seq_view_footer_waiting_beats_a_queued_pattern)
+{
+    static const uint8_t C[1] = {60};
+    ui_seq_footer f;
+    seq *s;
+    ui_setup();
+    s = play_seq(&ui_p);
+    ui_tap(UI_BTN_SEQ, 1000);
+    seq_set_step(s, 0, C, 1, 100);
+    seq_play(s);
+    seq_render_to(0);
+    pattern_queue(play_patterns(&ui_p), 1);                   /* queued: 12 */
+    ui_seq_view_footer(&ui_u, &f);
+    TT_CHECK(seq_str_is("the right", f.right, "NEXT 12"));
+    seq_set_clock_source(s, SEQ_CLK_MIDI);
+    seq_clock_in(s, 0xFAu, 1000u);                            /* a start, no tick: waiting */
+    TT_CHECK(seq_waiting(s));
+    TT_CHECK_EQ(pattern_queued(play_patterns(&ui_p), 0), 1);  /* (still queued) */
+    ui_seq_view_footer(&ui_u, &f);
+    TT_CHECK(seq_str_is("the banner", f.banner, ""));
+    TT_CHECK(seq_str_is("the left", f.left, "PTN 11"));
+    TT_CHECK(seq_str_is("the right", f.right, "WAITING FOR CLOCK"));
+    TT_CHECK(seq_str_is("the tempo", f.tempo, ""));
+    TT_CHECK_EQ(f.alert, 1u);
+}
+
+/* While a banner is up it has the footer's line: nothing else is said (the pattern isn't even looked
+ * at). In REC the legend names FX's BACK in place of LFO's MOVE */
+TT_TEST(seq_view_footer_gives_way_to_a_banner_and_rec_has_its_legend)
+{
+    ui_seq_footer f;
+    ui_setup();
+    ui_tap(UI_BTN_SEQ, 1000);
+    ui_tap(UI_BTN_REC, 1100);
+    ui_seq_view_footer(&ui_u, &f);
+    TT_CHECK(seq_str_is("the legend", f.legend, "SEL REST  ENV TIE  FX BACK"));
+    ui_tap(UI_BTN_REC, 1200);
+    ui_tap(UI_BTN_PLAY, 1300);
+    ui_tap(UI_BTN_REC, 1400);                                 /* playing: STOP TO RECORD */
+    ui_seq_view_footer(&ui_u, &f);
+    TT_CHECK(seq_str_is("the legend", f.legend, "SEL REST  ENV TIE  LFO MOVE"));
+    TT_CHECK(seq_str_is("the banner", f.banner, "STOP TO RECORD"));
+    TT_CHECK(seq_str_is("the left", f.left, ""));
+    TT_CHECK(seq_str_is("the right", f.right, ""));
+    TT_CHECK(seq_str_is("the tempo", f.tempo, ""));
+    TT_CHECK_EQ(f.alert, 0u);
+}
+
+/* The readout (visual.md): the cursor step's number for the LED window, its notes by name (REST on an
+ * empty step, dim), a chord's name over them when it has one, and on the last line the hint */
+TT_TEST(seq_view_readout_says_the_cursor_step)
+{
+    static const uint8_t CH[3] = {60, 64, 67}, TWO[2] = {60, 61};
+    ui_seq_readout r;
+    seq *s;
+    ui_setup();
+    s = play_seq(&ui_p);
+    ui_tap(UI_BTN_SEQ, 1000);
+    ui_seq_view_readout(&ui_u, &r);
+    TT_CHECK(seq_str_is("the number", r.num, "01"));
+    TT_CHECK(seq_str_is("the name", r.name, ""));
+    TT_CHECK(seq_str_is("the notes", r.notes, "REST"));
+    TT_CHECK_EQ(r.sounds, 0u);
+    TT_CHECK(seq_str_is("the tie", r.tie, ""));
+    TT_CHECK_EQ(r.last, (uint32_t)UI_SEQ_LAST_HINT);
+    TT_CHECK(seq_str_is("the last line", r.text, "TAP STEP, THEN PLAY"));
+    seq_set_step(s, 11, CH, 3, 100);
+    seq_set_step(s, 12, TWO, 2, 100);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_SELECT, 11, 1100);
+    ui_seq_view_readout(&ui_u, &r);
+    TT_CHECK(seq_str_is("the number", r.num, "12"));
+    TT_CHECK(seq_str_is("the name", r.name, "C MAJ"));
+    TT_CHECK(seq_str_is("the notes", r.notes, "C4 E4 G4"));
+    TT_CHECK_EQ(r.sounds, 1u);
+    TT_CHECK_EQ(r.last, (uint32_t)UI_SEQ_LAST_HINT);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_SELECT, 1, 1200);     /* notes with no chord name: the notes alone */
+    ui_seq_view_readout(&ui_u, &r);
+    TT_CHECK(seq_str_is("the name", r.name, ""));
+    TT_CHECK(seq_str_is("the notes", r.notes, "C4 C#4"));
+    TT_CHECK_EQ(r.sounds, 1u);
+}
+
+/* A tie reads TIE, dim, with TIE > n beside it: n the step it holds into, this one, as it is counted
+ * (2, 13: no leading zero) */
+TT_TEST(seq_view_readout_names_a_tie)
+{
+    static const uint8_t C[1] = {60};
+    ui_seq_readout r;
+    seq *s;
+    ui_setup();
+    s = play_seq(&ui_p);
+    ui_tap(UI_BTN_SEQ, 1000);
+    seq_set_step(s, 0, C, 1, 100);
+    seq_toggle_tie(s, 1);
+    seq_toggle_tie(s, 12);
+    ui_seq_view_readout(&ui_u, &r);                           /* (step 1, a note: no tie text) */
+    TT_CHECK(seq_str_is("the tie", r.tie, ""));
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_SELECT, 1, 1100);
+    ui_seq_view_readout(&ui_u, &r);
+    TT_CHECK(seq_str_is("the notes", r.notes, "TIE"));
+    TT_CHECK(seq_str_is("the name", r.name, ""));
+    TT_CHECK_EQ(r.sounds, 0u);
+    TT_CHECK(seq_str_is("the tie", r.tie, "TIE > 2"));
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_SELECT, 11, 1200);
+    ui_seq_view_readout(&ui_u, &r);
+    TT_CHECK(seq_str_is("the number", r.num, "13"));
+    TT_CHECK(seq_str_is("the tie", r.tie, "TIE > 13"));
+}
+
+/* The readout's last line while a step takes notes: PLAY (a tapped step) or REC, then ITS NOTES, dim,
+ * until one is played, and from then the notes played so far, lit */
+TT_TEST(seq_view_readout_last_line_while_a_step_takes_notes)
+{
+    ui_seq_readout r;
+    ui_setup();
+    ui_tap(UI_BTN_SEQ, 1000);
+    ui_key(&ui_u, 0, 1, 1300);                                /* step 1 tapped: armed */
+    ui_key(&ui_u, 0, 0, 1350);
+    ui_seq_view_readout(&ui_u, &r);
+    TT_CHECK_EQ(r.last, (uint32_t)UI_SEQ_LAST_ENTRY);
+    TT_CHECK(seq_str_is("the word", r.word, "PLAY"));
+    TT_CHECK(seq_str_is("the last line", r.text, "ITS NOTES"));
+    TT_CHECK_EQ(r.live, 0u);
+    ui_chord_note(&ui_u, 57, 90, 1);
+    ui_chord_note(&ui_u, 61, 90, 1);
+    ui_seq_view_readout(&ui_u, &r);
+    TT_CHECK_EQ(r.last, (uint32_t)UI_SEQ_LAST_ENTRY);
+    TT_CHECK(seq_str_is("the word", r.word, "PLAY"));
+    TT_CHECK(seq_str_is("the last line", r.text, "A3 C#4"));
+    TT_CHECK_EQ(r.live, 1u);
+    ui_setup();
+    ui_tap(UI_BTN_SEQ, 1000);
+    ui_tap(UI_BTN_REC, 1100);
+    ui_seq_view_readout(&ui_u, &r);
+    TT_CHECK_EQ(r.last, (uint32_t)UI_SEQ_LAST_ENTRY);
+    TT_CHECK(seq_str_is("the word", r.word, "REC"));
+    TT_CHECK(seq_str_is("the last line", r.text, "ITS NOTES"));
+    TT_CHECK_EQ(r.live, 0u);
+}
+
+/* The readout's last line with S2's BEND the knob last turned: BEND and what it gives ("+52 % = +1.0
+ * st"), lit on a note step and dim on a rest (which keeps its bend but has no note for it). Another knob
+ * has no such line (the hint again), and a step taking notes comes first */
+TT_TEST(seq_view_readout_last_line_details_the_bend)
+{
+    ui_seq_readout r;
+    (void)s2_setup(3);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB2, 1, 1300);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB2, 1, 1310);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB2, 5, 1320);      /* fast: 10 % a click, to 52 */
+    ui_seq_view_readout(&ui_u, &r);
+    TT_CHECK_EQ(r.last, (uint32_t)UI_SEQ_LAST_DETAIL);
+    TT_CHECK(seq_str_is("the word", r.word, "BEND"));
+    TT_CHECK(seq_str_is("the last line", r.text, "+52 % = +1.0 st"));
+    TT_CHECK_EQ(r.live, 1u);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_SELECT, 1, 1400);     /* on to step 5, a rest: BEND still the focus */
+    ui_seq_view_readout(&ui_u, &r);
+    TT_CHECK_EQ(r.last, (uint32_t)UI_SEQ_LAST_DETAIL);
+    TT_CHECK(seq_str_is("the word", r.word, "BEND"));
+    TT_CHECK(seq_str_is("the last line", r.text, "0 % = 0.0 st"));
+    TT_CHECK_EQ(r.live, 0u);
+    ui_key(&ui_u, 0, 1, 1500);                                /* a step tapped: it takes notes, that first */
+    ui_key(&ui_u, 0, 0, 1550);
+    ui_seq_view_readout(&ui_u, &r);
+    TT_CHECK_EQ(r.last, (uint32_t)UI_SEQ_LAST_ENTRY);
+    (void)s2_setup(3);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB1, 1, 1300);      /* VEL: no line of its own */
+    ui_seq_view_readout(&ui_u, &r);
+    TT_CHECK_EQ(r.last, (uint32_t)UI_SEQ_LAST_HINT);
+    TT_CHECK(seq_str_is("the word", r.word, ""));
+    TT_CHECK(seq_str_is("the last line", r.text, "TAP STEP, THEN PLAY"));
+    TT_CHECK_EQ(r.live, 0u);
+}
+
+/* A knob cell: the knob's label, its value and unit (ui_seq_column), whether it is the knob last turned,
+ * and nothing on a knob the page doesn't use */
+TT_TEST(seq_view_cell_says_the_knob)
+{
+    ui_seq_cell c;
+    ui_setup();
+    ui_tap(UI_BTN_SEQ, 1000);
+    ui_seq_view_cell(&ui_u, 0, &c);
+    TT_CHECK(seq_str_is("the label", c.label, "TEMPO"));
+    TT_CHECK_EQ(c.clocked, 0u);
+    TT_CHECK(seq_str_is("the value", c.num, "120"));
+    TT_CHECK(seq_str_is("the unit", c.unit, "BPM"));
+    TT_CHECK_EQ(c.focus, 0u);
+    TT_CHECK_EQ(c.live, 1u);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB4, 1, 1100);      /* GATE 51 %: the focus */
+    ui_seq_view_cell(&ui_u, 3, &c);
+    TT_CHECK(seq_str_is("the label", c.label, "GATE"));
+    TT_CHECK(seq_str_is("the value", c.num, "51"));
+    TT_CHECK(seq_str_is("the unit", c.unit, "%"));
+    TT_CHECK_EQ(c.focus, 1u);
+    ui_seq_view_cell(&ui_u, 0, &c);
+    TT_CHECK_EQ(c.focus, 0u);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_ALGORITHM, 2, 1200);  /* S3: two knobs, then nothing */
+    ui_seq_view_cell(&ui_u, 1, &c);
+    TT_CHECK(seq_str_is("the label", c.label, "KEYTR"));
+    TT_CHECK(seq_str_is("the value", c.num, "OFF"));
+    TT_CHECK(seq_str_is("the unit", c.unit, ""));
+    ui_seq_view_cell(&ui_u, 2, &c);
+    TT_CHECK(c.label == 0);
+    TT_CHECK_EQ(c.focus, 0u);
+}
+
+/* TEMPO's cell under the MIDI clock (#38): the clock has the knob, so the cell is the clock's, labeled
+ * MIDI CLK (MIDI where that doesn't fit) over the clock's tempo, or -- with no clock coming. Only TEMPO:
+ * the other pages' first knob keeps its name */
+TT_TEST(seq_view_cell_tempo_under_the_clock_is_the_clocks)
+{
+    ui_seq_cell c;
+    seq *s;
+    ui_setup();
+    s = play_seq(&ui_p);
+    ui_tap(UI_BTN_SEQ, 1000);
+    ui_seq_view_cell(&ui_u, 0, &c);
+    TT_CHECK_EQ(c.clocked, 0u);
+    TT_CHECK(c.narrow == 0);
+    seq_set_clock_source(s, SEQ_CLK_MIDI);                    /* G13 MIDI, no clock yet */
+    ui_seq_view_cell(&ui_u, 0, &c);
+    TT_CHECK_EQ(c.clocked, 1u);
+    TT_CHECK(seq_str_is("the label", c.label, "MIDI CLK"));
+    TT_CHECK(seq_str_is("the narrow label", c.narrow, "MIDI"));
+    TT_CHECK(seq_str_is("the value", c.num, "--"));
+    TT_CHECK(seq_str_is("the unit", c.unit, "MIDI CLOCK"));
+    seq_clock_at(140.0, 0, 96);
+    ui_seq_view_cell(&ui_u, 0, &c);
+    TT_CHECK_EQ(c.clocked, 1u);
+    TT_CHECK(seq_str_is("the label", c.label, "MIDI CLK"));
+    TT_CHECK(seq_str_is("the value", c.num, "140"));
+    TT_CHECK(seq_str_is("the unit", c.unit, "MIDI CLOCK"));
+    ui_seq_view_cell(&ui_u, 1, &c);                           /* LENGTH: its own */
+    TT_CHECK_EQ(c.clocked, 0u);
+    TT_CHECK(seq_str_is("the label", c.label, "LENGTH"));
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_ALGORITHM, 1, 1100);  /* S2: VEL is no tempo */
+    ui_seq_view_cell(&ui_u, 0, &c);
+    TT_CHECK_EQ(c.clocked, 0u);
+    TT_CHECK(c.narrow == 0);
+    TT_CHECK(seq_str_is("the label", c.label, "VEL"));
+}
+
+/* S2's cells on a rest or a tie show values that can't change now, so they aren't live (dimmed); on a
+ * note step they are, and so are the other pages' whatever the cursor step is */
+TT_TEST(seq_view_cell_dims_what_cant_change)
+{
+    ui_seq_cell c;
+    uint32_t k;
+    (void)s2_setup(3);
+    for (k = 0; k < 4u; k++) {
+        ui_seq_view_cell(&ui_u, k, &c);
+        TT_CHECK_EQ(c.live, 1u);
+    }
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_SELECT, 1, 1300);     /* step 5: a rest */
+    for (k = 0; k < 4u; k++) {
+        ui_seq_view_cell(&ui_u, k, &c);
+        TT_CHECK_EQ(c.live, 0u);
+    }
+    ui_seq_view_cell(&ui_u, 0, &c);
+    TT_CHECK(seq_str_is("the label", c.label, "VEL"));
+    TT_CHECK(seq_str_is("the value", c.num, "--"));
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_ALGORITHM, 1, 1400);  /* S3, still on the rest */
+    ui_seq_view_cell(&ui_u, 0, &c);
+    TT_CHECK_EQ(c.live, 1u);
+}
+
+/* A roll column (visual.md's piano roll): the roll's fitted range (3 px a semitone until it is fitted),
+ * whether the step is inside the pattern's length, its notes, and the cursor's 1 px frame on its step */
+TT_TEST(seq_view_column_says_the_step)
+{
+    static const uint8_t CE[2] = {60, 64};
+    ui_seq_roll_col c;
+    seq *s;
+    ui_setup();
+    s = play_seq(&ui_p);
+    ui_tap(UI_BTN_SEQ, 1000);
+    seq_set_step(s, 0, CE, 2, 100);
+    seq_set_length(s, 8);
+    ui_seq_view_column(&ui_u, 0, &c);                         /* (not fitted yet) */
+    TT_CHECK_EQ(c.pps, 3u);
+    TT_CHECK(ui_seq_roll_fit(&ui_u));                         /* 60..64: an octave's 24 rows around them */
+    ui_seq_view_column(&ui_u, 0, &c);
+    TT_CHECK_EQ(c.pps, 3u);
+    TT_CHECK_EQ(c.lo, 50u);
+    TT_CHECK_EQ(c.in, 1u);
+    TT_CHECK_EQ(c.n, 2u);
+    TT_CHECK_EQ(c.note[0], 60u);
+    TT_CHECK_EQ(c.note[1], 64u);
+    TT_CHECK_EQ(c.held, 0u);
+    TT_CHECK_EQ(c.joined, 0u);
+    TT_CHECK_EQ(c.playing, 0u);
+    TT_CHECK_EQ(c.entry_n, 0u);
+    TT_CHECK_EQ(c.cursor, 1u);
+    ui_seq_view_column(&ui_u, 1, &c);                         /* a rest, no cursor */
+    TT_CHECK_EQ(c.in, 1u);
+    TT_CHECK_EQ(c.n, 0u);
+    TT_CHECK_EQ(c.cursor, 0u);
+    ui_seq_view_column(&ui_u, 7, &c);
+    TT_CHECK_EQ(c.in, 1u);
+    ui_seq_view_column(&ui_u, 8, &c);                         /* past the length */
+    TT_CHECK_EQ(c.in, 0u);
+    TT_CHECK_EQ(c.n, 0u);
+}
+
+/* Ties in the roll: a tie's column holds the notes of the step that played them, back through the ties
+ * before it and around the pattern's length; a tie with no notes behind it (after a rest, or ties all the
+ * way) holds none. A column whose next step ties on is joined to it (its notes run through the gap), but
+ * not the last step to the first */
+TT_TEST(seq_view_column_holds_a_ties_notes)
+{
+    static const uint8_t C[1] = {60}, G[1] = {67};
+    ui_seq_roll_col c;
+    seq *s;
+    ui_setup();
+    s = play_seq(&ui_p);
+    ui_tap(UI_BTN_SEQ, 1000);
+    seq_set_length(s, 6);
+    seq_set_step(s, 0, C, 1, 100);                            /* C4, tie, tie, rest, tie, G4 */
+    seq_toggle_tie(s, 1);
+    seq_toggle_tie(s, 2);
+    seq_toggle_tie(s, 4);
+    seq_set_step(s, 5, G, 1, 100);
+    ui_seq_view_column(&ui_u, 0, &c);
+    TT_CHECK_EQ(c.n, 1u);
+    TT_CHECK_EQ(c.held, 0u);
+    TT_CHECK_EQ(c.joined, 1u);
+    ui_seq_view_column(&ui_u, 1, &c);
+    TT_CHECK_EQ(c.n, 1u);
+    TT_CHECK_EQ(c.note[0], 60u);
+    TT_CHECK_EQ(c.held, 1u);
+    TT_CHECK_EQ(c.joined, 1u);
+    ui_seq_view_column(&ui_u, 2, &c);
+    TT_CHECK_EQ(c.n, 1u);
+    TT_CHECK_EQ(c.note[0], 60u);
+    TT_CHECK_EQ(c.held, 1u);
+    TT_CHECK_EQ(c.joined, 0u);
+    ui_seq_view_column(&ui_u, 4, &c);                         /* a tie after a rest: nothing to hold */
+    TT_CHECK_EQ(c.n, 0u);
+    TT_CHECK_EQ(c.held, 0u);
+    ui_seq_view_column(&ui_u, 5, &c);                         /* the last step: never joined */
+    TT_CHECK_EQ(c.n, 1u);
+    TT_CHECK_EQ(c.note[0], 67u);
+    TT_CHECK_EQ(c.joined, 0u);
+    seq_clear_step(s, 0);
+    seq_toggle_tie(s, 0);                                     /* step 1 a tie: it holds step 6's G4, around */
+    ui_seq_view_column(&ui_u, 0, &c);
+    TT_CHECK_EQ(c.n, 1u);
+    TT_CHECK_EQ(c.note[0], 67u);
+    TT_CHECK_EQ(c.held, 1u);
+    TT_CHECK_EQ(c.joined, 1u);
+    ui_seq_view_column(&ui_u, 5, &c);
+    TT_CHECK_EQ(c.joined, 0u);
+    seq_set_length(s, 3);                                     /* tie, tie, tie: nothing held anywhere */
+    ui_seq_view_column(&ui_u, 1, &c);
+    TT_CHECK_EQ(c.n, 0u);
+    TT_CHECK_EQ(c.held, 0u);
+}
+
+/* The playhead in the roll: the column of the step playing, while PLAY is on (a STOP shows at once) */
+TT_TEST(seq_view_column_marks_the_playhead)
+{
+    ui_seq_roll_col c;
+    ui_setup();
+    ui_tap(UI_BTN_SEQ, 1000);
+    ui_tap(UI_BTN_PLAY, 1100);
+    seq_render_to(2);
+    ui_seq_view_column(&ui_u, 2, &c);
+    TT_CHECK_EQ(c.playing, 1u);
+    ui_seq_view_column(&ui_u, 1, &c);
+    TT_CHECK_EQ(c.playing, 0u);
+    ui_tap(UI_BTN_PLAY, 1200);                                /* STOP asked; the interrupt hasn't run */
+    ui_seq_view_column(&ui_u, 2, &c);
+    TT_CHECK_EQ(c.playing, 0u);
+}
+
+/* A step taking notes (tapped, or REC's cursor step): its column also shows the notes played so far, all
+ * of them (the step will keep the first PLAY_VOICES), and its cursor frame is 2 px and blinks: 0 while
+ * the blink is dark. No other column shows them */
+TT_TEST(seq_view_column_shows_a_step_taking_notes)
+{
+    ui_seq_roll_col c;
+    uint32_t k;
+    ui_setup();
+    ui_tap(UI_BTN_SEQ, 1000);
+    ui_key(&ui_u, 2, 1, 1300);                                /* step 2 tapped: armed */
+    ui_key(&ui_u, 2, 0, 1350);
+    ui_seq_view_column(&ui_u, 1, &c);
+    TT_CHECK_EQ(c.cursor, 2u);
+    TT_CHECK_EQ(c.entry_n, 0u);
+    for (k = 0; k < 5u; k++)
+        ui_chord_note(&ui_u, 57u + k, 90, 1);
+    ui_seq_view_column(&ui_u, 1, &c);
+    TT_CHECK_EQ(c.entry_n, 5u);
+    TT_CHECK_EQ(c.entry[0], 57u);
+    TT_CHECK_EQ(c.entry[4], 61u);
+    TT_CHECK_EQ(c.n, 0u);                                     /* (the step itself is still a rest) */
+    ui_seq_view_column(&ui_u, 0, &c);
+    TT_CHECK_EQ(c.entry_n, 0u);
+    TT_CHECK_EQ(c.cursor, 0u);
+    (void)ui_take(&ui_u, 1375);                               /* the blink's dark half */
+    ui_seq_view_column(&ui_u, 1, &c);
+    TT_CHECK_EQ(c.cursor, 0u);
+    (void)ui_take(&ui_u, 1500);
+    ui_seq_view_column(&ui_u, 1, &c);
+    TT_CHECK_EQ(c.cursor, 2u);
+    ui_setup();
+    ui_tap(UI_BTN_SEQ, 1000);
+    ui_tap(UI_BTN_REC, 1100);                                 /* REC: the cursor step takes notes */
+    (void)ui_take(&ui_u, 1500);
+    ui_seq_view_column(&ui_u, 0, &c);
+    TT_CHECK_EQ(c.cursor, 2u);
+    ui_chord_note(&ui_u, 60, 90, 1);
+    ui_seq_view_column(&ui_u, 0, &c);
+    TT_CHECK_EQ(c.entry_n, 1u);
+    TT_CHECK_EQ(c.entry[0], 60u);
+}
+
 static void run_ui_seq_tests(void)
 {
     TT_RUN(seq_s3_key_transpose_turns_on_and_off);
@@ -2226,4 +2799,22 @@ static void run_ui_seq_tests(void)
     TT_RUN(seq_presets_loads_patterns_when_stopped);
     TT_RUN(seq_presets_queues_the_next_pattern_while_playing);
     TT_RUN(seq_stops_when_the_picker_opens);
+    TT_RUN(seq_view_header_says_the_transport);
+    TT_RUN(seq_view_header_counts_the_step_playing);
+    TT_RUN(seq_view_header_names_the_clock_and_rec);
+    TT_RUN(seq_view_footer_says_the_pattern_and_the_clock);
+    TT_RUN(seq_view_footer_alerts_and_the_clock_states);
+    TT_RUN(seq_view_footer_waiting_beats_a_queued_pattern);
+    TT_RUN(seq_view_footer_gives_way_to_a_banner_and_rec_has_its_legend);
+    TT_RUN(seq_view_readout_says_the_cursor_step);
+    TT_RUN(seq_view_readout_names_a_tie);
+    TT_RUN(seq_view_readout_last_line_while_a_step_takes_notes);
+    TT_RUN(seq_view_readout_last_line_details_the_bend);
+    TT_RUN(seq_view_cell_says_the_knob);
+    TT_RUN(seq_view_cell_tempo_under_the_clock_is_the_clocks);
+    TT_RUN(seq_view_cell_dims_what_cant_change);
+    TT_RUN(seq_view_column_says_the_step);
+    TT_RUN(seq_view_column_holds_a_ties_notes);
+    TT_RUN(seq_view_column_marks_the_playhead);
+    TT_RUN(seq_view_column_shows_a_step_taking_notes);
 }
