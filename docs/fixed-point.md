@@ -656,8 +656,9 @@ settings, that makes `fm_engine` about 8.8 KiB (9040 bytes on a 32-bit build; at
 a base plus 4 bytes a param, in `engine/fm1_8p.h`), so
 static storage is recommended over a task stack. Nothing is allocated and
 the render path adds no stack arrays. The line holds 23 ms at 44.1 kHz; the
-deepest mode needs 9.0 ms, so above about 113 kHz a mode's center and sweep
-are scaled down together to fit (rate and shape are kept). At very low rates
+deepest mode (slow) needs 3.53 ms, so a mode's center and sweep would be
+scaled down together to fit (rate and shape kept) only above about 289 kHz,
+past the engine's 192 kHz maximum. At very low rates
 the center is raised so the nearest tap stays at least one sample back.
 Turning the chorus on from off starts from a silent line, so no stale audio
 plays. Switching between two "on" modes while sound is playing jumps the tap

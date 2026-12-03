@@ -24,7 +24,24 @@
 #define WET_HZ 4075u
 
 #define MASK (FM_CHORUS_DELAY_LEN - 1)
-#define LINE_MAX ((1 << 19) - 1) /* +2.0 in line units, less one */
+
+/*
+ * The line's format (#433): a sample is Q8.24 >> LINE_SHIFT, clamped at
+ * +-2.0 (+-2^25 in Q8.24) when written, and a tap's delay fraction is
+ * FRAC_BITS long. A tap's interpolation stays in int32 while these hold:
+ * two samples differ by less than 2^(26 - LINE_SHIFT), and that times a
+ * fraction below 2^FRAC_BITS must stay below 2^31. With 6 and 11 the
+ * worst product is (2^20 - 1) x 2047 = 2,146,433,025.
+ */
+#define LINE_SHIFT 6
+#define FRAC_BITS 11
+#define CHORUS_LINE_MAX ((1 << (25 - LINE_SHIFT)) - 1) /* +2.0 in line units, less one */
+
+typedef char fm_require_chorus_tap_product_within_int32[
+    ((26 - LINE_SHIFT + FRAC_BITS) <= 31) ? 1 : -1];
+/* the tap drops FRAC_BITS - LINE_SHIFT bits, and the write rounds on bit LINE_SHIFT - 1 */
+typedef char fm_require_chorus_tap_shift_and_fraction_in_range[
+    (LINE_SHIFT >= 1 && FRAC_BITS > LINE_SHIFT && FRAC_BITS <= 16) ? 1 : -1];
 
 typedef struct {
     uint32_t rate_mhz;  /* LFO rate, millihertz */
@@ -131,20 +148,22 @@ FM_HOT static int32_t triangle(uint32_t phase)
 
 /*
  * Delay-line value `delay` (Q16.16, >= 1.0) samples back, as Q8.24. The
- * delay's fraction is cut to 11 bits so the interpolation stays in 32 bits:
- * the line's samples are within +-2^19 (#433), so two of them differ by
- * less than 2^20.
+ * delay's fraction is cut to FRAC_BITS (11) so the interpolation stays in
+ * 32 bits: the line's samples are within +-2^19 (#433), so two of them
+ * differ by less than 2^20 (the checks beside LINE_SHIFT).
  */
 FM_HOT static int32_t tap(const fm_chorus *c, int32_t delay)
 {
     uint32_t whole = (uint32_t)delay >> 16;
-    int32_t frac = (int32_t)(((uint32_t)delay & 0xFFFFu) >> 5); /* Q0.11 */
+    int32_t frac = (int32_t)(((uint32_t)delay & 0xFFFFu) >> (16 - FRAC_BITS)); /* Q0.11 */
     int32_t s0 = c->line[(c->pos - whole) & MASK];
     int32_t s1 = c->line[(c->pos - whole - 1u) & MASK];
-    /* |s0 * 2^11| <= 2^30 and |(s1 - s0) * frac| < 2^31 */
-    int32_t v = s0 * 2048 + (s1 - s0) * frac;
+    /* |s0 * 2^11| <= 2^30 and |(s1 - s0) * frac| < 2^31. The sum is
+     * s0 x (2048 - frac) + s1 x frac, a weighted mean of s0 and s1 times
+     * 2048, so it stays within 2^30 too */
+    int32_t v = s0 * (1 << FRAC_BITS) + (s1 - s0) * frac;
     /* line units are 2^6 in Q8.24 and v has 11 more bits: drop 5, rounded */
-    return (v + 16) >> 5;
+    return (v + (1 << (FRAC_BITS - LINE_SHIFT - 1))) >> (FRAC_BITS - LINE_SHIFT);
 }
 
 /*
@@ -161,9 +180,9 @@ FM_HOT static void process_on(fm_chorus *c, int32_t in, int32_t *left,
 {
     int32_t q, sweep, dry, l, r;
     /* Q8.24 -> line units (1.0 = 2^18), rounded, saturating at +-2.0 */
-    q = (in >> 6) + ((in >> 5) & 1);
-    if (q > LINE_MAX) q = LINE_MAX;
-    if (q < -LINE_MAX - 1) q = -LINE_MAX - 1;
+    q = (in >> LINE_SHIFT) + ((in >> (LINE_SHIFT - 1)) & 1);
+    if (q > CHORUS_LINE_MAX) q = CHORUS_LINE_MAX;
+    if (q < -CHORUS_LINE_MAX - 1) q = -CHORUS_LINE_MAX - 1;
     c->pos = (uint16_t)((c->pos + 1u) & MASK);
     c->line[c->pos] = q;
 
