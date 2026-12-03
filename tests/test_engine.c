@@ -627,9 +627,9 @@ TT_TEST(amp_decay_follows_the_key_below_c2)
              d < (int32_t)((int64_t)(peak - sus) * 376 / 1000));
 }
 
-/* Every envelope time, both envelopes, has one range: 0 to 32 s, as long as
- * the patch table's int16 holds (PG-8X's ATTACK 127 takes 34 s to its peak,
- * docs/patches.md). */
+/* Every envelope time, both envelopes, runs from 0: decay and release to 32 s
+ * (PG-8X's 127 is 25.6 s), attack to 40 s (PG-8X's ATTACK 127 takes 38.84 s
+ * to its peak; carried as an unsigned 16-bit ms, #437). */
 TT_TEST(envelope_times_share_one_32_second_range)
 {
     static const uint16_t ids[] = {
@@ -639,7 +639,8 @@ TT_TEST(envelope_times_share_one_32_second_range)
     size_t i;
     for (i = 0; i < sizeof ids / sizeof ids[0]; i++) {
         TT_CHECK_EQ(fm_param_info_get(ids[i])->min, 0);
-        TT_CHECK_EQ(fm_param_info_get(ids[i])->max, 32000);
+        TT_CHECK_EQ(fm_param_info_get(ids[i])->max,
+                    ids[i] == FM_PARAM_AMP_ATTACK_MS || ids[i] == FM_PARAM_FILTER_ENV_ATTACK_MS ? 40000 : 32000);
     }
 }
 

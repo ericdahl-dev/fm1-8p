@@ -4,16 +4,16 @@
  * its min, 1/8 .. 7/8 of the way, max and default, as "focus row | knob column". */
 #define UFW_GOLDEN_N 59u
 static const ufw_row UFW_GOLDEN[UFW_GOLDEN_N] = {
-    {0, "amp_attack_ms", 32005u, 0xC4FE2AF3u, {
+    {0, "amp_attack_ms", 40005u, 0x90C47D82u, {
         "0 ms | 0 ms",             /* amp_attack_ms 0 */
-        "4.00 s | 4.00 s",         /* amp_attack_ms 4000 */
-        "8.00 s | 8.00 s",         /* amp_attack_ms 8000 */
-        "12.0 s | 12.0 s",         /* amp_attack_ms 12000 */
-        "16.0 s | 16.0 s",         /* amp_attack_ms 16000 */
+        "5.00 s | 5.00 s",         /* amp_attack_ms 5000 */
+        "10.0 s | 10.0 s",         /* amp_attack_ms 10000 */
+        "15.0 s | 15.0 s",         /* amp_attack_ms 15000 */
         "20.0 s | 20.0 s",         /* amp_attack_ms 20000 */
-        "24.0 s | 24.0 s",         /* amp_attack_ms 24000 */
-        "28.0 s | 28.0 s",         /* amp_attack_ms 28000 */
-        "32.0 s | 32.0 s",         /* amp_attack_ms 32000 */
+        "25.0 s | 25.0 s",         /* amp_attack_ms 25000 */
+        "30.0 s | 30.0 s",         /* amp_attack_ms 30000 */
+        "35.0 s | 35.0 s",         /* amp_attack_ms 35000 */
+        "40.0 s | 40.0 s",         /* amp_attack_ms 40000 */
         "5 ms | 5 ms",             /* amp_attack_ms 5, the default */
     }},
     {1, "amp_decay_ms", 32005u, 0xC4FE2AF3u, {
@@ -340,16 +340,16 @@ static const ufw_row UFW_GOLDEN[UFW_GOLDEN_N] = {
         "130 % | 130 %",           /* filter_key_track_permille 1300 */
         "0 % | 0 %",               /* filter_key_track_permille 0, the default */
     }},
-    {28, "filter_env_attack_ms", 32005u, 0xC4FE2AF3u, {
+    {28, "filter_env_attack_ms", 40005u, 0x90C47D82u, {
         "0 ms | 0 ms",             /* filter_env_attack_ms 0 */
-        "4.00 s | 4.00 s",         /* filter_env_attack_ms 4000 */
-        "8.00 s | 8.00 s",         /* filter_env_attack_ms 8000 */
-        "12.0 s | 12.0 s",         /* filter_env_attack_ms 12000 */
-        "16.0 s | 16.0 s",         /* filter_env_attack_ms 16000 */
+        "5.00 s | 5.00 s",         /* filter_env_attack_ms 5000 */
+        "10.0 s | 10.0 s",         /* filter_env_attack_ms 10000 */
+        "15.0 s | 15.0 s",         /* filter_env_attack_ms 15000 */
         "20.0 s | 20.0 s",         /* filter_env_attack_ms 20000 */
-        "24.0 s | 24.0 s",         /* filter_env_attack_ms 24000 */
-        "28.0 s | 28.0 s",         /* filter_env_attack_ms 28000 */
-        "32.0 s | 32.0 s",         /* filter_env_attack_ms 32000 */
+        "25.0 s | 25.0 s",         /* filter_env_attack_ms 25000 */
+        "30.0 s | 30.0 s",         /* filter_env_attack_ms 30000 */
+        "35.0 s | 35.0 s",         /* filter_env_attack_ms 35000 */
+        "40.0 s | 40.0 s",         /* filter_env_attack_ms 40000 */
         "5 ms | 5 ms",             /* filter_env_attack_ms 5, the default */
     }},
     {29, "filter_env_decay_ms", 32005u, 0xC4FE2AF3u, {

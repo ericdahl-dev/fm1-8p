@@ -590,6 +590,8 @@ int32_t ui_time_at(uint32_t i) { return UI_TIMES[i < UI_TIME_COUNT ? i : UI_TIME
 static int32_t table_step(const uint16_t *t, int32_t n, int32_t v, int32_t clicks)
 {
     int32_t i = 0;
+    if (clicks > 0 && v > t[n - 1])             /* past the table's end (an attack to 38.84 s, #437): up keeps it */
+        return v;
     while (i < n - 1 && t[i + 1] <= v)          /* the last entry at or below v */
         i++;
     if (clicks < 0 && t[i] < v)                 /* between entries: that one is already a click down */

@@ -1371,6 +1371,10 @@ TT_TEST(ui_time_table_steps_about_7_percent)
     TT_CHECK_EQ(ui_time_step(12, 4), ui_time_at(13));
     TT_CHECK_EQ(ui_time_step(32000, 1), 32000);
     TT_CHECK_EQ(ui_time_step(0, -1), 0);
+    /* an attack past the table's end (PG-8X's ATTACK 127, 38.84 s, from a patch or SysEx: #437) is not cut back
+     * by a turn up; a turn down takes it to the table's end */
+    TT_CHECK_EQ(ui_time_step(38846, 1), 38846);
+    TT_CHECK_EQ(ui_time_step(38846, -1), 32000);
 }
 
 /* Times read as interaction.md has them: 0 ms .. 999 ms, 1.00 s .. 9.99 s, 10.0 s .. 32.0 s; sustain
@@ -1390,6 +1394,7 @@ TT_TEST(ui_envelope_values_read_as_the_map)
     TT_CHECK(ui_shows(FM_PARAM_AMP_RELEASE_MS, 1250, "1.25 s"));
     TT_CHECK(ui_shows(FM_PARAM_FILTER_ENV_ATTACK_MS, 12500, "12.5 s"));
     TT_CHECK(ui_shows(FM_PARAM_AMP_DECAY_MS, 32000, "32.0 s"));
+    TT_CHECK(ui_shows(FM_PARAM_FILTER_ENV_ATTACK_MS, 38840, "38.8 s"));   /* PG-8X's ATTACK 127 (#437) */
     TT_CHECK(ui_shows(FM_PARAM_AMP_SUSTAIN, 700, "70"));
     TT_CHECK(ui_shows(FM_PARAM_FILTER_ENV_SUSTAIN, 0, "0"));
     TT_CHECK(ui_shows(FM_PARAM_AMP_KEY_FOLLOW, 0, "OFF"));
@@ -2614,6 +2619,7 @@ TT_TEST(ui_cc_send_sends_knob_turns)
               fm_param_info_get(FM_PARAM_FILTER_CUTOFF_CENTS)->min) / 127 + 1);
     TT_CHECK(!ui_cc_out(&ui_u, ui_out_ms += 20u, &cc, &v));   /* the CC that came in: not back out */
     enc = ui_goto(FM_PARAM_FILTER_ENV_ATTACK_MS);             /* a time: its table entry */
+    play_set_param(&ui_p, FM_PARAM_FILTER_ENV_ATTACK_MS, 1000);   /* (inside the table: SOUNDTRACK's 38.84 s is past it, #437) */
     ui_event(&ui_u, UI_EV_ENC | enc, 7, 500);
     at = play_get_param(&ui_p, FM_PARAM_FILTER_ENV_ATTACK_MS);
     TT_CHECK(ui_cc_out(&ui_u, ui_out_ms += 20u, &cc, &v));
