@@ -9,6 +9,7 @@
 #include "seq.h"
 #include "pattern_store.h"
 #include "pattern_now.h"
+#include "patch_now.h"
 
 #define PLAY_FS 44100u
 #define PLAY_BLOCK 256u                 /* frames per fm1-dock render call */
@@ -67,10 +68,7 @@ typedef struct {
 /* Sets up the engine on PLAY_VOICES voices with the default patch, SOUNDTRACK
  * (PATCHES[PATCH_SOUNDTRACK]); 0: ready. */
 int play_init(play *p);
-/* Programs, as PRESETS goes through them: the user slots 0..95 (A11..A88, B11..B48), then P1.. (the
- * factory patches) from PLAY_PROG_P. */
-#define PLAY_PROG_P STORE_USER_SLOTS
-#define PLAY_PROGS (PLAY_PROG_P + PATCH_COUNT)
+/* Programs (PLAY_PROG_P, PLAY_PROGS): patch_now.h. */
 /* MIDI program change n's program, and back (interaction.md): PC 0..63 bank A, 64..95 the P group, as
  * before bank B, and 96..127 bank B. A PC past them: PLAY_PROGS; a program past them: 128. */
 uint32_t play_pc_prog(uint32_t pc);
