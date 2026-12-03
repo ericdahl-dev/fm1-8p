@@ -60,6 +60,7 @@
 #include "test_ui_format.c"
 #include "test_source_lp.c"
 #include "test_vcf_top.c"
+#include "test_res_top.c"
 #include "test_jx8p.c"
 #include "test_syx_import.c"
 #include "test_slot_bank.c"
@@ -112,6 +113,7 @@ int main(void)
     run_ui_format_tests();
     run_source_lp_tests();
     run_vcf_top_tests();
+    run_res_top_tests();
     run_jx8p_tests();
     run_syx_import_tests();
     run_slot_bank_tests();
