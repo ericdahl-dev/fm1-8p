@@ -158,7 +158,9 @@ Each patch is its name (12 characters and the end) and one `uint16_t` per field,
 110 bytes, 3520 bytes for the 32.
 <!-- end generated -->
 A value is stored with a bias of 32768 (`patch_value()` takes
-it off): stored as plain `int16_t`, a value of -64..-49 next to another can make a 32-bit word
+it off; the two attack times are unsigned 16-bit ms, to 65535, stored + bias modulo 2^16 and read back
+unsigned, #437, and the generator asserts no stored word is 0xFFCx, which leaves out 32704..32719 ms):
+stored as plain `int16_t`, a value of -64..-49 next to another can make a 32-bit word
 in 0xFFC00000..0xFFCFFFFF, which fm1-dock rejects as a ROM address (`make check-float-free`
 catches it on the desktop).
 
@@ -178,7 +180,7 @@ Version 1:
 | 1 | version, 1 |
 | 2..13 | the name, 12 bytes, `\0`-padded |
 | 14 | the entry count |
-| 15.. | 3 bytes per param: its tag, then the value as `int16_t`, low byte first |
+| 15.. | 3 bytes per param: its tag, then the value as `int16_t` (the two attack times as `uint16_t`, #437: older firmware reads an attack over 32767 ms as negative, clamped to 0, an instant attack), low byte first |
 
 - **Tags** name params for good: the table in `patch_store.c` is append only, and
   `store_tags_keep_their_params` holds every tag to its engine name. Each engine param has exactly

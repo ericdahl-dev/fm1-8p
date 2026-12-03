@@ -2570,6 +2570,26 @@ TT_TEST(ui_cc_redraws_the_sections_picture_and_followers)
     TT_CHECK(ui_take(&ui_u, 1200) & UI_D_FOOT);
 }
 
+/* An attack past the time table's end (SOUNDTRACK's ENV-1 ATTACK 127, PG-8X's 38.84 s, #437) is above every
+ * value a CC reaches: with PICKUP, the CC's top (127, the table's 32 s) takes it over, or no CC ever could. */
+TT_TEST(ui_cc_pickup_takes_an_attack_past_the_table)
+{
+    uint32_t i;
+    ui_setup();
+    ui_u.set.cc_map = UI_CC_MAP_JX;
+    for (i = 0; i < PATCH_COUNT && strcmp(PATCHES[i].name, "SOUNDTRACK") != 0; i++) {}
+    TT_CHECK(i < PATCH_COUNT);
+    play_load_patch(&ui_p, i);
+    TT_CHECK(play_get_param(&ui_p, FM_PARAM_FILTER_ENV_ATTACK_MS) > 32000);
+    ui_u.set.ext_cc = 1;                                      /* G24 PICKUP */
+    ui_cc(&ui_u, 81, 100, 100);                               /* below it: ignored */
+    TT_CHECK(play_get_param(&ui_p, FM_PARAM_FILTER_ENV_ATTACK_MS) > 32000);
+    ui_cc(&ui_u, 81, 127, 200);                               /* the CC's top: taken over */
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_ENV_ATTACK_MS), ui_time_at(ui_time_count() - 1u));
+    ui_cc(&ui_u, 81, 100, 300);                               /* then it follows */
+    TT_CHECK(play_get_param(&ui_p, FM_PARAM_FILTER_ENV_ATTACK_MS) < 32000);
+}
+
 /* A PICKUP banner never hides a banner that asks something: PRESETS' discard warning (a second turn
  * discards, so it must stay on screen) and SAVE's screens. The CC is still ignored. */
 TT_TEST(ui_cc_pickup_banner_leaves_the_warnings_up)
@@ -2999,6 +3019,7 @@ static void run_ui_tests(void)
     TT_RUN(ui_cc_redraws_its_column_and_keeps_the_focus);
     TT_RUN(ui_cc_choices_take_bands_and_times_their_table);
     TT_RUN(ui_cc_pickup_waits_for_the_value);
+    TT_RUN(ui_cc_pickup_takes_an_attack_past_the_table);
     TT_RUN(ui_cc_during_compare_reaches_the_edit_buffer);
     TT_RUN(ui_cc_leaves_the_engines_ccs_to_it);
     TT_RUN(ui_glo_cc_settings_are_live);

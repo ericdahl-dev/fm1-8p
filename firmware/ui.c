@@ -1038,6 +1038,8 @@ static int cc_pick(ui *u, const ui_slot *s, uint32_t i, uint32_t v)
         a = u->cc_last[i] < a ? u->cc_last[i] : a, b = u->cc_last[i] > b ? u->cc_last[i] : b;
     a = a ? a - 1u : 0u;
     b = b < 127u ? b + 1u : 127u;
+    if (b == 127u && cur > cc_value(s, 127u))    /* past what a CC reaches (an attack over 32 s, #437): its top */
+        cur = cc_value(s, 127u);
     if (cc_value(s, a) <= cur && cur <= cc_value(s, b)) {
         u->cc_picked[i / 32u] |= 1u << (i % 32u);
         return 1;

@@ -235,7 +235,7 @@ TT_TEST(store_tags_keep_their_params)
 
 /* Every param has exactly one tag (a new param needs one, or it is never saved), and every range fits
  * the record's 16 bits, so a value saves exactly: int16, or for the attack times unsigned (#437). */
-TT_TEST(store_every_param_has_one_tag_and_fits_int16)
+TT_TEST(store_every_param_has_one_tag_and_fits_16_bits)
 {
     uint32_t id, t, hits;
     int ok = 1;
@@ -519,7 +519,7 @@ static void run_patch_store_tests(void)
     TT_RUN(store_empty_or_damaged_slot_reads_empty);
     TT_RUN(store_value_out_of_range_loads_clamped);
     TT_RUN(store_tags_keep_their_params);
-    TT_RUN(store_every_param_has_one_tag_and_fits_int16);
+    TT_RUN(store_every_param_has_one_tag_and_fits_16_bits);
     TT_RUN(store_slot_survives_a_power_cycle);
     TT_RUN(store_slots_start_empty);
     TT_RUN(store_failed_write_leaves_the_slot_as_it_was);
