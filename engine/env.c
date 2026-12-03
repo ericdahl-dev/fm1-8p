@@ -46,7 +46,7 @@ static int32_t start_segment(fm_env *e, int32_t d, uint32_t tau)
     if (n > SEG_MAX) n = SEG_MAX;
     if (n == 0) n = 1;
     /* x = floor(n * 2^30 / tau), Q30 <= 1: n * 2^24 < 2^31, then the
-     * remainder (< tau < 2^25 for any tau the settings allow) times 2^6 */
+     * remainder (< tau < 2^26 for any tau the settings allow, so r << 6 fits 32 bits) */
     q24 = (n << 24) / tau;
     r = (n << 24) - q24 * tau;
     x = (q24 << 6) + (r << 6) / tau;
@@ -84,9 +84,11 @@ static uint32_t scaled(const fm_env *e, uint32_t t)
 #define RAMP_SAMPLES 2u
 
 /*
- * The attack charges like PG-8X's, an RC toward 1.6 x the peak, and stops on
- * the peak, which takes tau x ln(1.6 / 0.6) = 0.98 tau: so tau is the attack
- * time x 1.0195 (66817 / 65536). Starts the next segment toward that target,
+ * The attack charges like PG-8X's, an RC toward 1.28 x the peak (measured
+ * 2026-12-02: its t90 / t50 is 2.448..2.459 from attack byte 64 up, and a
+ * retake of a releasing voice runs the same curve on from its level), and
+ * stops on the peak, which takes tau x ln(1.28 / 0.28) = 1.52 tau: so tau is
+ * the attack time x 0.65797 (43121 / 65536). Starts the next segment toward that target,
  * cut short where it would reach the peak, and moves its remainder. Returns 0
  * when this call lands instead (on the peak, or a retrigger already above it,
  * or no attack time).
@@ -94,11 +96,12 @@ static uint32_t scaled(const fm_env *e, uint32_t t)
 static int attack_segment(fm_env *e)
 {
     int32_t d = e->peak - e->level, rem;
-    uint32_t t = scaled(e, e->set->attack_samples), k;
+    uint32_t t = scaled(e, e->set->attack_samples), k, tau;
     if (t < e->set->attack_min) t = e->set->attack_min; /* after key follow */
     if (d <= 0 || t == 0) return 0;
-    rem = start_segment(e, d + e->peak / 5 * 3,
-                        (uint32_t)(((uint64_t)t * 66817u) >> 16));
+    tau = (uint32_t)(((uint64_t)t * 43121u) >> 16);
+    if (tau == 0) tau = 1; /* a 1-sample attack: start_segment divides by tau */
+    rem = start_segment(e, d + e->peak / 25 * 7, tau);
     if (e->ramp) { /* easing in: a short segment at a fraction of the curve's slope, off it; the
                     * fraction start_segment carried (frac) is from the full span, not played,
                     * a sub-LSB difference */

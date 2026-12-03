@@ -62,8 +62,8 @@ TT_TEST(amp_envelope_follows_adsr_settings)
 
     full = amp_at(buf, RATE, 101);
     TT_CHECK(full > 5000); /* -12 dB mix gain */
-    /* attack: an RC charge toward 1.6 x full, on full at 100 ms (62 % half way) */
-    TT_CHECK_NEAR(amp_at(buf, RATE, 50) / full, 0.620, 0.04);
+    /* attack: an RC charge toward 1.28 x full (PG-8X's), on full at 100 ms (68 % half way) */
+    TT_CHECK_NEAR(amp_at(buf, RATE, 50) / full, 0.681, 0.04);
     TT_CHECK(amp_at(buf, RATE, 85) / full < 0.95);
     /* decay: exponential toward 50 %, tau 200 ms: 50 % + 50 % x e^(-t / tau) */
     TT_CHECK_NEAR(amp_at(buf, RATE, 203) / full, 0.803, 0.03);
@@ -261,7 +261,7 @@ TT_TEST(extreme_settings_stay_bounded_and_release)
 }
 
 /* JX-8P attacks run to about 25 s (PG-8X 2.0.13's ATTACK 127, docs/patches.md):
- * a 20 s attack is at 62 % at 10 s (the RC charge: 1.6 x (1 - e^(-0.49))),
+ * a 20 s attack is at 68 % at 10 s (the RC charge: 1.28 x (1 - e^(-0.76))),
  * not clamped short. Reads the amp
  * envelope's level, so the wave's phase does not matter. */
 TT_TEST(amp_attack_runs_to_25_seconds)
@@ -274,8 +274,75 @@ TT_TEST(amp_attack_runs_to_25_seconds)
     peak = eng.voices[0].amp_env.peak;
     fm_engine_render(&eng, buf, r * 10);
     TT_CHECK_EQ(eng.voices[0].amp_env.stage, FM_ENV_ATTACK);
-    TT_CHECK(eng.voices[0].amp_env.level > peak / 100 * 61 &&
-             eng.voices[0].amp_env.level < peak / 100 * 63);
+    TT_CHECK(eng.voices[0].amp_env.level > peak / 100 * 67 &&
+             eng.voices[0].amp_env.level < peak / 100 * 69);
+}
+
+/*
+ * PG-8X 2.0.13's attack shape (measured 2026-12-02, ENV1 to DCO pitch, attack bytes 16..127, cold and from a retake
+ * of a releasing voice): an RC charge toward 1.28 x the peak (t90 / t50 2.448..2.459 from byte 64 up), stopped on the
+ * peak at the attack time. So from 0 the envelope is at half its peak at 0.326 of the attack time and at 0.9 at 0.799
+ * (PG-8X at byte 80: 0.6865 and 1.683 s of a 2.106 s peak), and from a level L0 a retake runs the same curve on from
+ * there (PG-8X at byte 80 from 0.697: to half the way left in 0.4223 s, to 0.9 of it in 0.8786; the curve gives
+ * 0.4172 and 0.8744). Reads the amp envelope's level, a sample at a time, at 8 kHz.
+ */
+#define PG_ATTACK_K 1.28
+static double attack_tau_s(double t_s) { return t_s / log(PG_ATTACK_K / (PG_ATTACK_K - 1.0)); }
+
+/* seconds from now until the voice's amp envelope reaches `share` of the way from `from` to its peak */
+static double attack_time_to(uint32_t rate, double from, double share)
+{
+    int32_t peak = eng.voices[0].amp_env.peak;
+    double target = (from + share * (1.0 - from)) * peak;
+    uint32_t n = 0;
+    while ((double)eng.voices[0].amp_env.level < target && n < rate * 40u) {
+        fm_engine_render(&eng, buf, 1);
+        n++;
+    }
+    return (double)n / rate;
+}
+
+TT_TEST(attack_from_zero_runs_pg8x_curve)
+{
+    const uint32_t r = 8000;
+    const double t = 2.0, tau = attack_tau_s(t);
+    double t50, t90;
+    TT_CHECK_EQ(fm_engine_init(&eng, r, 1), FM_OK);
+    fm_engine_set_param(&eng, FM_PARAM_AMP_ATTACK_MS, 2000);
+    fm_engine_set_param(&eng, FM_PARAM_AMP_SUSTAIN, 1000);
+    fm_engine_note_on(&eng, 60, 127);
+    t50 = attack_time_to(r, 0.0, 0.5);
+    t90 = t50 + attack_time_to(r, 0.0, 0.9);
+    printf("    attack 2 s from 0: half at %.4f s (curve %.4f), 0.9 at %.4f s (curve %.4f)\n", t50,
+           tau * log(PG_ATTACK_K / (PG_ATTACK_K - 0.5)), t90, tau * log(PG_ATTACK_K / (PG_ATTACK_K - 0.9)));
+    TT_CHECK_NEAR(t50 / t, 0.3260, 0.3260 * 0.015);   /* PG-8X: 0.6865 / 2.106 */
+    TT_CHECK_NEAR(t90 / t, 0.7991, 0.7991 * 0.015);   /* PG-8X: 1.683 / 2.106 */
+}
+
+TT_TEST(attack_retake_runs_pg8x_curve_from_its_level)
+{
+    const uint32_t r = 8000;
+    const double t = 2.0, tau = attack_tau_s(t);
+    double l0, t50, t90, want50, want90;
+    TT_CHECK_EQ(fm_engine_init(&eng, r, 1), FM_OK);
+    fm_engine_set_param(&eng, FM_PARAM_AMP_ATTACK_MS, 2000);
+    fm_engine_set_param(&eng, FM_PARAM_AMP_SUSTAIN, 1000);
+    fm_engine_set_param(&eng, FM_PARAM_AMP_RELEASE_MS, 30000);
+    fm_engine_note_on(&eng, 60, 127);
+    (void)attack_time_to(r, 0.0, 0.70);            /* about where PG-8X's retake started (0.697) */
+    fm_engine_note_off(&eng, 60);
+    fm_engine_render(&eng, buf, r / 4);           /* released 0.25 s, then the same key again */
+    fm_engine_note_on(&eng, 60, 127);
+    l0 = (double)eng.voices[0].amp_env.level / eng.voices[0].amp_env.peak;
+    t50 = attack_time_to(r, l0, 0.5);
+    t90 = t50 + attack_time_to(r, l0, 0.9);
+    want50 = tau * log((PG_ATTACK_K - l0) / (PG_ATTACK_K - l0 - 0.5 * (1.0 - l0)));
+    want90 = tau * log((PG_ATTACK_K - l0) / (PG_ATTACK_K - l0 - 0.9 * (1.0 - l0)));
+    printf("    retake from %.3f: half the way at %.4f s (curve %.4f), 0.9 at %.4f s (curve %.4f)\n", l0, t50,
+           want50, t90, want90);
+    TT_CHECK(l0 > 0.66 && l0 < 0.71);
+    TT_CHECK_NEAR(t50, want50, want50 * 0.02);
+    TT_CHECK_NEAR(t90, want90, want90 * 0.02);
 }
 
 /* Samples from note on until the voice's amp envelope first reaches its peak (0 if the engine won't start). */
@@ -802,6 +869,8 @@ static void run_engine_tests(void)
     TT_RUN(high_saw_note_has_low_aliasing);
     TT_RUN(amp_envelope_follows_adsr_settings);
     TT_RUN(amp_attack_runs_to_25_seconds);
+    TT_RUN(attack_from_zero_runs_pg8x_curve);
+    TT_RUN(attack_retake_runs_pg8x_curve_from_its_level);
     TT_RUN(amp_attack_is_at_least_pg8x_fastest);
     TT_RUN(amp_attack_floor_holds_on_high_keys);
     TT_RUN(gate_mode_opens_at_pg8x_fastest_attack);
