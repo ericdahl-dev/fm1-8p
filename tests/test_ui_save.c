@@ -18,6 +18,26 @@ static void save_tap(uint32_t button, uint32_t ms)
     ui_event(&ui_u, UI_EV_BTN_UP | button, 0, ms + 50u);
 }
 
+/* SAVE's destination row as the screen shows it (ui_save_view_dest): whether it says "+ EDITS" */
+static int save_shows_edits(void)
+{
+    ui_save_dest d;
+    ui_save_view_dest(&ui_u, &d);
+    return strcmp(d.edits, "+ EDITS") == 0;
+}
+
+/* and whether it reads `to` for the slot and `there` for what the slot holds */
+static int save_dest_reads(const char *to, const char *there)
+{
+    ui_save_dest d;
+    ui_save_view_dest(&ui_u, &d);
+    if (strcmp(d.to, to) != 0 || strcmp(d.there, there) != 0) {
+        printf("    SAVE reads TO \"%s\" and \"%s\", not \"%s\" and \"%s\"\n", d.to, d.there, to, there);
+        return 0;
+    }
+    return 1;
+}
+
 /* A SAVE tap in EDIT opens SAVE: the destination starts at the current slot, and for a P patch (never a
  * destination) at the first empty user slot; the name is the patch's. */
 TT_TEST(save_tap_opens_save_at_the_first_empty_slot)
@@ -564,7 +584,8 @@ TT_TEST(save_in_seq_view_writes_the_pattern)
 TT_TEST(save_keeps_a_steps_bend_mod_and_move)
 {
     static seq_pattern out;
-    char name[STORE_NAME_LEN + 1u], n[UI_VALUE_LEN], un[UI_VALUE_LEN];
+    char name[STORE_NAME_LEN + 1u];
+    ui_seq_cell c;
     save_seq_setup();
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_ALGORITHM, 1, 200);   /* S2, the cursor on step 1 */
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB2, -5, 300);      /* bend -50 % */
@@ -579,12 +600,12 @@ TT_TEST(save_keeps_a_steps_bend_mod_and_move)
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, 1, 3000);    /* 12, empty: the step is a rest, centered */
     TT_CHECK_EQ(seq_get_step(play_seq(&ui_p), 0)->bend, 0);
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, -1, 3100);   /* back to 11 */
-    ui_seq_column(&ui_u, 1, n, un);
-    TT_CHECK(strcmp(n, "-50") == 0);
-    ui_seq_column(&ui_u, 2, n, un);
-    TT_CHECK(strcmp(n, "40") == 0);
-    ui_seq_column(&ui_u, 3, n, un);
-    TT_CHECK(strcmp(n, "GLIDE") == 0);
+    ui_seq_view_cell(&ui_u, 1, &c);                          /* S2's cells, as SEQ view shows them */
+    TT_CHECK(strcmp(c.num, "-50") == 0);
+    ui_seq_view_cell(&ui_u, 2, &c);
+    TT_CHECK(strcmp(c.num, "40") == 0);
+    ui_seq_view_cell(&ui_u, 3, &c);
+    TT_CHECK(strcmp(c.num, "GLIDE") == 0);
 }
 
 /* PRESETS and ALGORITHM pick among the pattern slots: ALGORITHM finds the next empty pattern slot,
@@ -1047,7 +1068,7 @@ TT_TEST(save_open_through_a_takeover_writes_the_pattern_it_opened_on)
     for (k = 0; k < 40000u && seq_next_queued(play_seq(&ui_p)); k++)
         save_render(1);                                     /* B takes over, SAVE open */
     TT_CHECK(!seq_next_queued(play_seq(&ui_p)));
-    TT_CHECK(ui_save_edited(&ui_u));                        /* "+ EDITS": A's, as SAVE opened on it */
+    TT_CHECK(save_shows_edits());                        /* "+ EDITS": A's, as SAVE opened on it */
     save_tap(UI_BTN_SAVE, 1200);                            /* the confirm: waits, playing */
     seq_stop(play_seq(&ui_p));
     for (k = 0; k < 4000u && !play_silent(&ui_p); k++)
@@ -1074,13 +1095,13 @@ TT_TEST(save_delete_now_of_the_open_patterns_slot_shows_its_edits)
     TT_CHECK(!pattern_edited(play_patterns(&ui_p)));
     TT_CHECK(play_silent(&ui_p));
     save_tap(UI_BTN_SAVE, 3000);
-    TT_CHECK(!ui_save_edited(&ui_u));
+    TT_CHECK(!save_shows_edits());
     ui_event(&ui_u, UI_EV_BTN_DOWN | UI_BTN_SEL, 0, 3100);
     ui_event(&ui_u, UI_EV_BTN_UP | UI_BTN_SEL, 0, 4700);   /* DELETE 11? */
     save_tap(UI_BTN_SEL, 5000);                             /* silent: now */
     TT_CHECK_EQ(ui_u.state, UI_SAVE);
     TT_CHECK(!pat_slot_used(&save_plib, 0));
-    TT_CHECK(ui_save_edited(&ui_u));                        /* "+ EDITS": its notes, against EMPTY */
+    TT_CHECK(save_shows_edits());                        /* "+ EDITS": its notes, against EMPTY */
 }
 
 /* #324, Codex P3 (round 2): SAVE opens on A, unedited, with B queued; a stop makes B take over while SAVE is
@@ -1097,7 +1118,7 @@ TT_TEST(save_delete_now_after_a_takeover_shows_the_snapshots_edits)
     save_render(4);
     pattern_queue(play_patterns(&ui_p), 1);                /* 12, empty: rests */
     save_tap(UI_BTN_SAVE, 1000);                            /* SAVE opens on A */
-    TT_CHECK(!ui_save_edited(&ui_u));
+    TT_CHECK(!save_shows_edits());
     seq_stop(play_seq(&ui_p));                              /* the stop loads B: it takes over, SAVE open */
     for (k = 0; k < 4000u && !play_silent(&ui_p); k++)
         save_render(1);
@@ -1108,7 +1129,7 @@ TT_TEST(save_delete_now_after_a_takeover_shows_the_snapshots_edits)
     TT_CHECK_EQ(ui_u.state, UI_SAVE);
     TT_CHECK(!pat_slot_used(&save_plib, 0));
     TT_CHECK_EQ(pattern_running(play_patterns(&ui_p), 0), 1u);
-    TT_CHECK(ui_save_edited(&ui_u));                        /* A's C4 against EMPTY */
+    TT_CHECK(save_shows_edits());                        /* A's C4 against EMPTY */
 }
 
 /* #303: a delete whose flash write fails says DELETE FAILED and leaves the slot as it was */
@@ -1129,7 +1150,6 @@ TT_TEST(save_failed_delete_says_so)
  * from 11 back to 88, ALGORITHM's empty slot wraps there too, and the prompt names it 88, not A88 */
 TT_TEST(save_pattern_destination_wraps_at_88)
 {
-    char n[8];
     save_seq_setup();
     save_tap(UI_BTN_SAVE, 1000);
     TT_CHECK(ui_u.save_pattern);
@@ -1140,16 +1160,13 @@ TT_TEST(save_pattern_destination_wraps_at_88)
     TT_CHECK_EQ(ui_u.save_dest, 0u);            /* 11 */
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_ALGORITHM, -1, 1300);
     TT_CHECK_EQ(ui_u.save_dest, 63u);
-    ui_save_dest_name(&ui_u, n);                /* what SAVE's TO shows */
-    TT_CHECK(strcmp(n, "88") == 0);
+    TT_CHECK(save_dest_reads("88", "EMPTY"));   /* what SAVE's TO shows */
     save_setup();
     save_tap(UI_BTN_SAVE, 1000);                /* a patch's SAVE: the bank's letter */
     TT_CHECK(!ui_u.save_pattern);
-    ui_save_dest_name(&ui_u, n);
-    TT_CHECK(strcmp(n, "A11") == 0);
+    TT_CHECK(save_dest_reads("A11", "EMPTY"));
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, -1, 1100);
-    ui_save_dest_name(&ui_u, n);
-    TT_CHECK(strcmp(n, "B48") == 0);
+    TT_CHECK(save_dest_reads("B48", "EMPTY"));
 }
 
 /* ---- what SAVE does the same for a patch and a pattern, and what only one of them does ---- */
@@ -1180,7 +1197,7 @@ TT_TEST(save_delete_now_of_another_patterns_slot_leaves_its_edits_off)
     TT_CHECK(!pat_slot_used(&save_plib, 1));
     TT_CHECK(strcmp(ui_banner(&ui_u), "DELETED PATTERN 12") == 0);
     TT_CHECK(pat_slot_used(&save_plib, 0));
-    TT_CHECK(!ui_save_edited(&ui_u));
+    TT_CHECK(!save_shows_edits());
 }
 
 /* #324: ... and a pattern of rests only, its own slot deleted, shows no "+ EDITS" either: it plays as the
@@ -1199,7 +1216,7 @@ TT_TEST(save_delete_now_of_a_resting_patterns_slot_shows_no_edits)
     save_tap(UI_BTN_SEL, 5000);                             /* silent: now */
     TT_CHECK(!pat_slot_used(&save_plib, 0));
     TT_CHECK(strcmp(ui_banner(&ui_u), "DELETED PATTERN 11") == 0);
-    TT_CHECK(!ui_save_edited(&ui_u));
+    TT_CHECK(!save_shows_edits());
 }
 
 /* A pattern's write that fails says SAVE FAILED and its delete DELETE FAILED, the words a patch's has: no
@@ -1224,7 +1241,7 @@ TT_TEST(save_in_seq_view_failed_write_and_delete_say_so)
     save_tap(UI_BTN_SEL, 7000);
     TT_CHECK(strcmp(ui_banner(&ui_u), "DELETE FAILED") == 0);
     TT_CHECK(pat_slot_used(&save_plib, 0));
-    TT_CHECK(!ui_save_edited(&ui_u));
+    TT_CHECK(!save_shows_edits());
     store_flash.fail = 0;
 }
 
@@ -1312,7 +1329,6 @@ TT_TEST(save_tap_after_a_delete_writes)
  * the next one, a SEL hold asks nothing, and the write says SAVE FAILED */
 TT_TEST(save_in_seq_view_without_pattern_slots_says_save_failed)
 {
-    char name[STORE_NAME_LEN + 1u];
     (void)play_init(&ui_p);                                 /* no play_attach_patterns: plib is NULL */
     ui_init(&ui_u, &ui_p);
     save_tap(UI_BTN_SEQ, 100);
@@ -1320,9 +1336,7 @@ TT_TEST(save_in_seq_view_without_pattern_slots_says_save_failed)
     save_tap(UI_BTN_SAVE, 1000);
     TT_CHECK_EQ(ui_u.state, UI_SAVE);
     TT_CHECK(ui_u.save_pattern);
-    name[0] = 'X';
-    TT_CHECK_EQ(ui_save_slot_used(&ui_u, 0, name), 0);
-    TT_CHECK(name[0] == 0);
+    TT_CHECK(save_dest_reads("11", "EMPTY"));
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_ALGORITHM, 1, 1100);
     TT_CHECK_EQ(ui_u.save_dest, 1u);
     save_hold_sel(1200);
@@ -1357,13 +1371,13 @@ TT_TEST(save_shows_the_patchs_edits)
     save_setup();
     save_tap(UI_BTN_SAVE, 1000);
     TT_CHECK_EQ(ui_u.state, UI_SAVE);
-    TT_CHECK(!ui_save_edited(&ui_u));
+    TT_CHECK(!save_shows_edits());
     save_tap(UI_BTN_HOME, 1100);
     enc = ui_goto(FM_PARAM_FILTER_RESONANCE);
     ui_event(&ui_u, UI_EV_ENC | enc, 5, 1200);
     save_tap(UI_BTN_SAVE, 2000);
     TT_CHECK_EQ(ui_u.state, UI_SAVE);
-    TT_CHECK(ui_save_edited(&ui_u));
+    TT_CHECK(save_shows_edits());
 }
 
 /* A MIDI program change is taken while SAVE is open (fm1_8p.c hands it to ui_program_change in any
@@ -1451,7 +1465,7 @@ TT_TEST(save_open_is_one_look_through_a_takeover)
         dest = ui_u.save_dest;
         TT_CHECK(dest == (save_gap_took ? 1u : 0u));        /* B's slot once it runs, else A's */
         TT_CHECK(strcmp(ui_u.save_name, dest ? "B           " : "A           ") == 0);
-        TT_CHECK_EQ(ui_save_edited(&ui_u), dest ? 0u : 1u);
+        TT_CHECK_EQ(save_shows_edits(), dest ? 0 : 1);
         save_tap(UI_BTN_SAVE, 1200);                        /* the confirm: waits, playing */
         TT_CHECK(ui_u.save_step != UI_SAVE_CONFIRM);
         seq_stop(play_seq(&ui_p));
@@ -1468,8 +1482,212 @@ TT_TEST(save_open_is_one_look_through_a_takeover)
     }
 }
 
+/* ---- What SAVE shows, a band at a time (ui_save_view_*): the text and the choices the screen paints ---- */
+
+static int save_str_is(const char *what, const char *got, const char *want)
+{
+    if (strcmp(got, want) != 0) {
+        printf("    %s reads \"%s\", not \"%s\"\n", what, got, want);
+        return 0;
+    }
+    return 1;
+}
+
+/* The header: SAVE on the chip, then what it saves: PATCH from PLAY or EDIT, PATTERN from SEQ view */
+TT_TEST(save_view_header_says_what_it_saves)
+{
+    ui_save_header h;
+    save_setup();
+    save_tap(UI_BTN_SAVE, 1000);
+    ui_save_view_header(&ui_u, &h);
+    TT_CHECK(save_str_is("the chip", h.chip, "SAVE"));
+    TT_CHECK(save_str_is("what", h.what, "PATCH"));
+    save_seq_setup();
+    save_tap(UI_BTN_SAVE, 1000);
+    ui_save_view_header(&ui_u, &h);
+    TT_CHECK(save_str_is("the chip", h.chip, "SAVE"));
+    TT_CHECK(save_str_is("what", h.what, "PATTERN"));
+}
+
+/* The destination row: TO, then the slot as SAVE names it: a patch's with its bank's letter (A11, and B48
+ * a click back from it), a pattern's the number alone (88) */
+TT_TEST(save_view_dest_names_the_slot)
+{
+    ui_save_dest d;
+    save_setup();
+    save_tap(UI_BTN_SAVE, 1000);
+    ui_save_view_dest(&ui_u, &d);
+    TT_CHECK(save_str_is("the label", d.label, "TO"));
+    TT_CHECK(save_str_is("the slot", d.to, "A11"));
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, -1, 1100);
+    ui_save_view_dest(&ui_u, &d);
+    TT_CHECK(save_str_is("the slot", d.to, "B48"));
+    save_seq_setup();
+    save_tap(UI_BTN_SAVE, 1000);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, -1, 1100);
+    ui_save_view_dest(&ui_u, &d);
+    TT_CHECK(save_str_is("the label", d.label, "TO"));
+    TT_CHECK(save_str_is("the slot", d.to, "88"));
+}
+
+/* The slot's text has room for any number ui could hold (a patch's P and ten digits), as the screen's own
+ * buffer had: a destination no key reaches still ends inside it, and what is there reads on its own */
+TT_TEST(save_view_dest_has_room_for_any_slot_number)
+{
+    ui_save_dest d;
+    save_setup();
+    save_tap(UI_BTN_SAVE, 1000);
+    ui_u.save_dest = 0xFFFFFFFFu;               /* (program 4294967295: P4294967200, 96 slots before P1) */
+    ui_save_view_dest(&ui_u, &d);
+    TT_CHECK(save_str_is("the slot", d.to, "P4294967200"));
+    TT_CHECK(save_str_is("what is there", d.there, "EMPTY"));
+}
+
+/* "+ EDITS" beside the slot when what SAVE writes is edited (a rename saves the edits too): a patch's
+ * edit buffer once a param has moved, a pattern once a step is written; nothing there otherwise */
+TT_TEST(save_view_dest_says_plus_edits)
+{
+    ui_save_dest d;
+    save_setup();
+    save_tap(UI_BTN_SAVE, 1000);
+    ui_save_view_dest(&ui_u, &d);
+    TT_CHECK(save_str_is("the edits", d.edits, ""));
+    save_tap(UI_BTN_HOME, 1100);
+    ui_event(&ui_u, UI_EV_ENC | ui_goto(FM_PARAM_FILTER_RESONANCE), 5, 1200);
+    save_tap(UI_BTN_SAVE, 2000);
+    ui_save_view_dest(&ui_u, &d);
+    TT_CHECK(save_str_is("the edits", d.edits, "+ EDITS"));
+    save_seq_setup();                           /* step 1 written: the pattern is edited */
+    save_tap(UI_BTN_SAVE, 1000);
+    ui_save_view_dest(&ui_u, &d);
+    TT_CHECK(save_str_is("the edits", d.edits, "+ EDITS"));
+    save_tap(UI_BTN_SAVE, 2000);                /* written: SEQ view again, the pattern as its slot's */
+    save_tap(UI_BTN_SAVE, 3000);
+    TT_CHECK_EQ(ui_u.state, UI_SAVE);
+    ui_save_view_dest(&ui_u, &d);
+    TT_CHECK(save_str_is("the edits", d.edits, ""));
+}
+
+/* At the right of the destination row, what the slot holds now: EMPTY for an empty slot, the name of the
+ * patch (in SEQ view's SAVE, the pattern) there, and nothing at all for one saved with no name */
+TT_TEST(save_view_dest_says_what_is_there)
+{
+    static store_patch other;
+    static seq_pattern there;
+    ui_save_dest d;
+    save_setup();
+    store_from_factory(9, &other);
+    memset(other.name, 0, sizeof other.name);
+    memcpy(other.name, "OTHER", 5);
+    TT_CHECK_EQ(store_slot_write(&store_lib_a, &store_fake_io, 1, &other), 0);
+    memset(other.name, 0, sizeof other.name);
+    TT_CHECK_EQ(store_slot_write(&store_lib_a, &store_fake_io, 2, &other), 0);
+    save_tap(UI_BTN_SAVE, 1000);
+    ui_save_view_dest(&ui_u, &d);
+    TT_CHECK(save_str_is("there (11)", d.there, "EMPTY"));
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, 1, 1100);
+    ui_save_view_dest(&ui_u, &d);
+    TT_CHECK(save_str_is("there (12)", d.there, "OTHER"));
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, 1, 1200);
+    ui_save_view_dest(&ui_u, &d);
+    TT_CHECK(save_str_is("there (13)", d.there, ""));
+    save_seq_setup();
+    seq_pattern_empty(&there);
+    there.length = 4;
+    TT_CHECK_EQ(pat_slot_write(&save_plib, &store_fake_io, 1, &there, "GROOVE"), 0);
+    TT_CHECK_EQ(store_slot_write(&store_lib_a, &store_fake_io, 0, &other), 0);   /* (a patch in 11) */
+    save_tap(UI_BTN_SAVE, 1000);
+    ui_save_view_dest(&ui_u, &d);
+    TT_CHECK(save_str_is("there (pattern 11)", d.there, "EMPTY"));
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, 1, 1100);
+    ui_save_view_dest(&ui_u, &d);
+    TT_CHECK(save_str_is("there (pattern 12)", d.there, "GROOVE"));
+}
+
+/* The name band: the name as its 12 cells, a space where a place is empty, and the cursor's cell, which
+ * KNOB2 moves and KNOB1 changes */
+TT_TEST(save_view_name_says_the_cells_and_the_cursor)
+{
+    ui_save_name n;
+    save_setup();
+    save_tap(UI_BTN_SAVE, 1000);
+    ui_save_view_name(&ui_u, &n);
+    TT_CHECK(save_str_is("the cells", n.cell, "SOUNDTRACK  "));
+    TT_CHECK_EQ(n.cursor, 0u);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB2, 4, 1100);      /* the cursor on the D */
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB1, 1, 1200);      /* D to E */
+    ui_save_view_name(&ui_u, &n);
+    TT_CHECK(save_str_is("the cells", n.cell, "SOUNETRACK  "));
+    TT_CHECK_EQ(n.cursor, 4u);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB2, 20, 1300);     /* clamped at the last cell */
+    ui_save_view_name(&ui_u, &n);
+    TT_CHECK_EQ(n.cursor, 11u);
+}
+
+/* The last band while the name is edited: the controls, four lines of help */
+TT_TEST(save_view_lines_say_the_controls)
+{
+    ui_save_lines l;
+    save_setup();
+    save_tap(UI_BTN_SAVE, 1000);
+    ui_save_view_lines(&ui_u, &l);
+    TT_CHECK_EQ(l.asking, 0u);
+    TT_CHECK(save_str_is("line 1", l.line[0], "PRESETS SLOT  ALGO EMPTY"));
+    TT_CHECK(save_str_is("line 2", l.line[1], "K1 LETTER  K2 CURSOR"));
+    TT_CHECK(save_str_is("line 3", l.line[2], "K3 INSERT/DELETE"));
+    TT_CHECK(save_str_is("line 4", l.line[3], "SAVE WRITES  HOME CANCELS"));
+}
+
+/* A SAVE tap onto another patch asks first: the question, then what does it and the two ways out. PRESETS
+ * to another slot takes the question away again */
+TT_TEST(save_view_lines_ask_before_a_replace)
+{
+    ui_save_lines l;
+    save_on_other();                            /* on 12, which holds OTHER */
+    save_tap(UI_BTN_SAVE, 1200);
+    ui_save_view_lines(&ui_u, &l);
+    TT_CHECK_EQ(l.asking, 1u);
+    TT_CHECK(save_str_is("the question", l.line[0], "REPLACE A12 OTHER?"));
+    TT_CHECK(save_str_is("what does it", l.line[1], "SAVE AGAIN TO REPLACE"));
+    TT_CHECK(save_str_is("line 3", l.line[2], "HOME CANCELS"));
+    TT_CHECK(save_str_is("line 4", l.line[3], "PRESETS: OTHER SLOT"));
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, 1, 1300);
+    ui_save_view_lines(&ui_u, &l);
+    TT_CHECK_EQ(l.asking, 0u);
+    TT_CHECK(save_str_is("line 1", l.line[0], "PRESETS SLOT  ALGO EMPTY"));
+}
+
+/* SEL held on a slot that holds a patch asks before the delete (#303): its own question and SEL AGAIN,
+ * the same ways out; HOME takes the question away and SAVE stays */
+TT_TEST(save_view_lines_ask_before_a_delete)
+{
+    ui_save_lines l;
+    save_on_other();
+    save_ask_delete(1200);
+    ui_save_view_lines(&ui_u, &l);
+    TT_CHECK_EQ(l.asking, 1u);
+    TT_CHECK(save_str_is("the question", l.line[0], "DELETE A12 OTHER?"));
+    TT_CHECK(save_str_is("what does it", l.line[1], "SEL AGAIN TO DELETE"));
+    TT_CHECK(save_str_is("line 3", l.line[2], "HOME CANCELS"));
+    TT_CHECK(save_str_is("line 4", l.line[3], "PRESETS: OTHER SLOT"));
+    save_tap(UI_BTN_HOME, 3000);
+    TT_CHECK_EQ(ui_u.state, UI_SAVE);
+    ui_save_view_lines(&ui_u, &l);
+    TT_CHECK_EQ(l.asking, 0u);
+    TT_CHECK(save_str_is("line 4", l.line[3], "SAVE WRITES  HOME CANCELS"));
+}
+
 static void run_ui_save_tests(void)
 {
+    TT_RUN(save_view_lines_ask_before_a_replace);
+    TT_RUN(save_view_lines_ask_before_a_delete);
+    TT_RUN(save_view_lines_say_the_controls);
+    TT_RUN(save_view_name_says_the_cells_and_the_cursor);
+    TT_RUN(save_view_dest_says_what_is_there);
+    TT_RUN(save_view_dest_says_plus_edits);
+    TT_RUN(save_view_dest_names_the_slot);
+    TT_RUN(save_view_dest_has_room_for_any_slot_number);
+    TT_RUN(save_view_header_says_what_it_saves);
     TT_RUN(save_of_a_patch_follows_a_program_change_while_open);
     TT_RUN(save_open_is_one_look_through_a_takeover);
     TT_RUN(save_delete_now_of_another_patterns_slot_leaves_its_edits_off);
