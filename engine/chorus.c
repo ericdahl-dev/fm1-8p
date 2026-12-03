@@ -28,17 +28,15 @@
 /*
  * The line's format (#433): a sample is Q8.24 >> LINE_SHIFT, clamped at
  * +-2.0 (+-2^25 in Q8.24) when written, and a tap's delay fraction is
- * FRAC_BITS long. A tap's interpolation stays in int32 while these hold:
- * two samples differ by less than 2^(26 - LINE_SHIFT), and that times a
- * fraction below 2^FRAC_BITS must stay below 2^31. With 6 and 11 the
- * worst product is (2^20 - 1) x 2047 = 2,146,433,025.
+ * FRAC_BITS long (15, as before #433: the delay's Q16.16 less its lowest
+ * bit). A tap interpolates in 64 bits: two samples differ by less than
+ * 2^(26 - LINE_SHIFT), and that times a fraction below 2^FRAC_BITS is up
+ * to 2^35 here, past int32.
  */
 #define LINE_SHIFT 6
-#define FRAC_BITS 11
+#define FRAC_BITS 15
 #define CHORUS_LINE_MAX ((1 << (25 - LINE_SHIFT)) - 1) /* +2.0 in line units, less one */
 
-typedef char fm_require_chorus_tap_product_within_int32[
-    ((26 - LINE_SHIFT + FRAC_BITS) <= 31) ? 1 : -1];
 /* the tap drops FRAC_BITS - LINE_SHIFT bits, and the write rounds on bit LINE_SHIFT - 1 */
 typedef char fm_require_chorus_tap_shift_and_fraction_in_range[
     (LINE_SHIFT >= 1 && FRAC_BITS > LINE_SHIFT && FRAC_BITS <= 16) ? 1 : -1];
@@ -147,23 +145,23 @@ FM_HOT static int32_t triangle(uint32_t phase)
 }
 
 /*
- * Delay-line value `delay` (Q16.16, >= 1.0) samples back, as Q8.24. The
- * delay's fraction is cut to FRAC_BITS (11) so the interpolation stays in
- * 32 bits: the line's samples are within +-2^19 (#433), so two of them
- * differ by less than 2^20 (the checks beside LINE_SHIFT).
+ * Delay-line value `delay` (Q16.16, >= 1.0) samples back, as Q8.24: the
+ * two line samples either side, linearly interpolated on the delay's
+ * FRAC_BITS (15) of fraction. The products are 64-bit: the line's samples
+ * are within +-2^19 (#433), so (s1 - s0) * frac reaches 2^35.
  */
 FM_HOT static int32_t tap(const fm_chorus *c, int32_t delay)
 {
     uint32_t whole = (uint32_t)delay >> 16;
-    int32_t frac = (int32_t)(((uint32_t)delay & 0xFFFFu) >> (16 - FRAC_BITS)); /* Q0.11 */
+    int32_t frac = (int32_t)(((uint32_t)delay & 0xFFFFu) >> (16 - FRAC_BITS)); /* Q0.15 */
     int32_t s0 = c->line[(c->pos - whole) & MASK];
     int32_t s1 = c->line[(c->pos - whole - 1u) & MASK];
-    /* |s0 * 2^11| <= 2^30 and |(s1 - s0) * frac| < 2^31. The sum is
-     * s0 x (2048 - frac) + s1 x frac, a weighted mean of s0 and s1 times
-     * 2048, so it stays within 2^30 too */
-    int32_t v = s0 * (1 << FRAC_BITS) + (s1 - s0) * frac;
-    /* line units are 2^6 in Q8.24 and v has 11 more bits: drop 5, rounded */
-    return (v + (1 << (FRAC_BITS - LINE_SHIFT - 1))) >> (FRAC_BITS - LINE_SHIFT);
+    /* s0 x (32768 - frac) + s1 x frac: a weighted mean of s0 and s1 times
+     * 32768, its weights summing to exactly 1.0, so within +-2^34 */
+    int64_t v = (int64_t)s0 * (1 << FRAC_BITS) + (int64_t)(s1 - s0) * frac;
+    /* line units are 2^6 in Q8.24 and v has 15 more bits: drop 9, rounded.
+     * The mean is within the line's +-2^19, so the result is within +-2^25 */
+    return (int32_t)((v + (1 << (FRAC_BITS - LINE_SHIFT - 1))) >> (FRAC_BITS - LINE_SHIFT));
 }
 
 /*

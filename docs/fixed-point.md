@@ -592,9 +592,13 @@ How it works, per sample:
   arbitrary anyway; starting where PG-8X does lines our renders up with
   its, so the scorecard's short sections compare like with like. Delays are
   Q16.16 samples; each tap reads two neighbors and interpolates linearly
-  (Q0.11 fraction, 32-bit math: two samples can differ by 2^20 line units,
-  which leaves a 32-bit product 11 bits of fraction; Q0.15 with the int16
-  line before #433).
+  (Q0.15 fraction, as before #433; the products are 64-bit, because two
+  samples can differ by 2^20 line units and that times the fraction reaches
+  2^35. The two weights sum to exactly 1.0. A 32-bit product would leave
+  the fraction 11 bits, and a tap error that grows with the level:
+  `chorus_taps_follow_the_swept_delay_on_a_loud_bright_input` holds a loud
+  5 kHz sine's taps more than 90 dB under the wet against a double-precision
+  model; they read 96.1 to 96.7 dB, and 74.4 to 74.5 with 11 bits).
 - Each output is the dry input plus its tap's wet path: the tap times 1.21,
   through two 1-poles at 4075 Hz (`y += k (x - y)`, k = 1 - e^-w worked out
   from its series in `fm_chorus_set_mode`, rounded steps). That is PG-8X
@@ -635,7 +639,8 @@ How it works, per sample:
   holds a 65 Hz sine at +4.5 dB or more through I and II (now +5.9 in
   both, with the wet path's 1.21; PG-8X +5.9).
 - Cost, per sample with the chorus on: one 64-bit multiply (the sweep), two
-  32-bit multiplies (the interpolations), six 32x32->64 multiplies for the
+  32x32->64 multiplies (the interpolations; 32-bit before #433, when the
+  line was int16), six 32x32->64 multiplies for the
   wet path (two gains, four 1-pole steps: about 2 points of a block on the
   FM-1, measured on fm1-emu's padded rows, #312), a few shifts, adds and
   masks, and four reads and one write of the delay line. The engine runs it over each

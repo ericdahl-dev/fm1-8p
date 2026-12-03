@@ -142,7 +142,7 @@ TT_TEST(chorus_on_makes_left_and_right_differ_for_a_mono_voice)
  * `delay` samples ago (times the wet path's 1.21, and late by its 1-poles'
  * lag, both undone here), and linear interpolation of a ramp is exact:
  * delay = now - position of the tapped value on the ramp. Only rounding
- * remains (the line's 2^-18 step and the Q0.11 fraction), well under
+ * remains (the line's 2^-18 step and the Q0.15 fraction), well under
  * 0.01 sample; without interpolation the error would be up to 0.5 sample.
  *
  * With `ideal` (rate Hz, center ms, sweep ms) it also reports the largest
@@ -530,7 +530,7 @@ TT_TEST(all_sound_off_silences_the_chorus_tail)
  * signs: the processing is linear, so an unbiased chorus gives exactly
  * opposite outputs and the mean of their sum is its DC offset, which must
  * stay under one Q8.24 LSB (1/512 of an output LSB) in every mode.
- * Rounding halves up leaves about +0.65 LSB. A floored line write alone
+ * Rounding halves up leaves about +0.61 LSB. A floored line write alone
  * (in >> 6) gives about -38 LSB: half a line unit (32) times the wet's
  * 1.21, which the dry plus wet mix passes at full size; floored taps would
  * add under 1 LSB more.
@@ -1006,10 +1006,11 @@ static double ch_tap_error_db(uint8_t mode)
 }
 
 /*
- * The bound (#433's review): with the delay's 11-bit fraction the taps read 74.4 to 74.5 dB under the wet; a
- * 10-bit fraction reads 67.3 to 68.5 and must fail. Raise the bound if the taps get a finer fraction.
+ * The bound (#433's review): with the delay's 15-bit fraction and 64-bit products the taps read 96.1 to 96.7 dB
+ * under the wet. A fraction cut to 11 bits, which is what fits a 32-bit product with this line, reads 74.4 to 74.5
+ * and must fail; cut to 10 bits it reads 67.3 to 68.5.
  */
-#define CH_TAP_ERROR_DB 72.0
+#define CH_TAP_ERROR_DB 90.0
 
 TT_TEST(chorus_taps_follow_the_swept_delay_on_a_loud_bright_input)
 {
