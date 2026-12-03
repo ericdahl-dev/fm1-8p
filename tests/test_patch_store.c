@@ -45,6 +45,34 @@ TT_TEST(store_slot_from_before_the_spike_keeps_its_waves)
     TT_CHECK_EQ(out.v[FM_PARAM_OSC1_WAVE], FM_WAVE_SPIKE);
 }
 
+/* A user patch saved before ENV KEY took PG-8X's per mille a position (#436) holds 260, 520 or 780: it
+ * loads as the position's new value (276, 549, 808), on both envelopes. Any other key follow, and any
+ * other param at those numbers, loads as saved. */
+TT_TEST(store_old_key_follow_loads_as_its_position)
+{
+    static const int32_t OLD[3] = {260, 520, 780}, NEW[3] = {276, 549, 808};
+    static store_patch in, out;
+    uint32_t i;
+    store_from_factory(0, &in);
+    for (i = 0; i < 3u; i++) {
+        in.v[FM_PARAM_AMP_KEY_FOLLOW] = OLD[i];
+        in.v[FM_PARAM_FILTER_ENV_KEY_FOLLOW] = OLD[2u - i];
+        in.v[FM_PARAM_AMP_DECAY_MS] = OLD[i];
+        TT_CHECK_EQ(store_decode(store_rec, store_encode(&in, store_rec), &out), 0);
+        TT_CHECK_EQ(out.v[FM_PARAM_AMP_KEY_FOLLOW], NEW[i]);
+        TT_CHECK_EQ(out.v[FM_PARAM_FILTER_ENV_KEY_FOLLOW], NEW[2u - i]);
+        TT_CHECK_EQ(out.v[FM_PARAM_AMP_DECAY_MS], OLD[i]);
+    }
+    in.v[FM_PARAM_AMP_KEY_FOLLOW] = 300;
+    in.v[FM_PARAM_FILTER_ENV_KEY_FOLLOW] = 0;
+    TT_CHECK_EQ(store_decode(store_rec, store_encode(&in, store_rec), &out), 0);
+    TT_CHECK_EQ(out.v[FM_PARAM_AMP_KEY_FOLLOW], 300);
+    TT_CHECK_EQ(out.v[FM_PARAM_FILTER_ENV_KEY_FOLLOW], 0);
+    in.v[FM_PARAM_AMP_KEY_FOLLOW] = 549;
+    TT_CHECK_EQ(store_decode(store_rec, store_encode(&in, store_rec), &out), 0);
+    TT_CHECK_EQ(out.v[FM_PARAM_AMP_KEY_FOLLOW], 549);
+}
+
 /* A record from older firmware has fewer tags: the params added since load at their engine default,
  * and the rest as saved. (The record's last 4 entries cut off, as if those params were newer.) */
 TT_TEST(store_record_from_older_firmware_loads_new_params_at_their_default)
@@ -441,6 +469,7 @@ static void run_patch_store_tests(void)
     TT_RUN(store_slot_clear_empties_it_for_good);
     TT_RUN(store_failed_clear_leaves_the_slot_as_it_was);
     TT_RUN(store_slot_from_before_the_spike_keeps_its_waves);
+    TT_RUN(store_old_key_follow_loads_as_its_position);
     TT_RUN(store_record_round_trips_every_factory_patch);
     TT_RUN(store_record_from_older_firmware_loads_new_params_at_their_default);
     TT_RUN(store_record_from_newer_firmware_skips_unknown_params);

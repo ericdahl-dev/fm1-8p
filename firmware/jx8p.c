@@ -17,7 +17,6 @@ enum {
     LFO_WF = 44, LFO_DELAY = 45, LFO_RATE = 46, ENV1 = 47, ENV2 = 52, VCA_MODE = 58
 };
 #define NAME_LEN 10u                    /* an APR's name bytes */
-#define KEY_FOLLOW_PERMILLE 260         /* per ENV KEY position */
 
 /* a data byte: 7 bits, so a table index is never past 127 */
 static uint32_t b7(const uint8_t *d, uint32_t i) { return d[i] & 0x7Fu; }
@@ -127,13 +126,13 @@ void jx8p_tone(const uint8_t d[JX8P_APR_DATA], patch *t)
     set(t, PATCH_FILTER_CUTOFF_CENTS, cutoff_cents(b7(d, VCF_FREQ), b7(d, VCF_KEY)));
     set(t, PATCH_FILTER_RESONANCE_PERMILLE, JX8P_AT(JX8P_RESONANCE, b7(d, VCF_RES)));
     set(t, PATCH_FILTER_KEY_TRACK_PERMILLE, JX8P_AT(JX8P_KEY_TRACK, b7(d, VCF_KEY)));
-    set(t, PATCH_AMP_KEY_FOLLOW_PERMILLE, KEY_FOLLOW_PERMILLE * (int32_t)sw(d, ENV2 + 4));
+    set(t, PATCH_AMP_KEY_FOLLOW_PERMILLE, JX8P_AT(JX8P_KEY_FOLLOW, b7(d, ENV2 + 4)));
     set(t, PATCH_AMP_ATTACK_MS, JX8P_AT(JX8P_ATTACK_MS, b7(d, ENV2)));
     set(t, PATCH_AMP_DECAY_MS, JX8P_AT(JX8P_DECAY_MS, b7(d, ENV2 + 1)));
     set(t, PATCH_AMP_SUSTAIN_PERMILLE, JX8P_AT(JX8P_PERMILLE, b7(d, ENV2 + 2)));
     set(t, PATCH_AMP_RELEASE_MS, JX8P_AT(JX8P_RELEASE_MS, b7(d, ENV2 + 3)));
     set(t, PATCH_AMP_GATE, b7(d, VCA_MODE) < 64u);
-    set(t, PATCH_FILTER_ENV_KEY_FOLLOW_PERMILLE, KEY_FOLLOW_PERMILLE * (int32_t)sw(d, ENV1 + 4));
+    set(t, PATCH_FILTER_ENV_KEY_FOLLOW_PERMILLE, JX8P_AT(JX8P_KEY_FOLLOW, b7(d, ENV1 + 4)));
     set(t, PATCH_FILTER_ENV_ATTACK_MS, JX8P_AT(JX8P_ATTACK_MS, b7(d, ENV1)));
     set(t, PATCH_FILTER_ENV_DECAY_MS, JX8P_AT(JX8P_DECAY_MS, b7(d, ENV1 + 1)));
     set(t, PATCH_FILTER_ENV_SUSTAIN_PERMILLE, JX8P_AT(JX8P_PERMILLE, b7(d, ENV1 + 2)));
