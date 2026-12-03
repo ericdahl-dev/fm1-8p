@@ -70,7 +70,7 @@ typedef enum {
     PATCH_LFO_CUTOFF_CENTS,
     /* VCF DYNAMICS: 0 off .. 3 */
     PATCH_FILTER_ENV_DYNA,
-    /* ENV-2 KEY: 260 per mille a position (#60) */
+    /* ENV-2 KEY: PG-8X's per mille a position (#60; tools/jx8p.py KEY_FOLLOW_PERMILLE) */
     PATCH_AMP_KEY_FOLLOW_PERMILLE,
     /* the filter envelope's (ENV-1 KEY, or ENV-2's) */
     PATCH_FILTER_ENV_KEY_FOLLOW_PERMILLE,

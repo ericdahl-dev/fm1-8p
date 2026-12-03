@@ -343,9 +343,9 @@ void ui_slot_bar(const ui_slot *sl, int32_t value, int32_t w, int32_t *a, int32_
     *b = value <= 0 || max <= 0 ? 0 : value >= max ? w : (2 * w * value + max) / (2 * max);
 }
 
-/* A choice's value as one of its own entries: an ENV KEY value between them (a patch saved before the
- * stops took PG-8X's per mille, 260, 520 and 780; or MIDI) is the entry of the position it shows as,
- * (v + 130) / 260; any other value is left as it is. */
+/* A choice's value as one of its own entries: an ENV KEY value between them (an old record from before
+ * the stops took PG-8X's per mille, 260, 520 and 780, or any value off the stops) is the entry of the
+ * position it shows as, (v + 130) / 260; any other value is left as it is. */
 static int32_t choice_value(const ui_slot *sl, int32_t value)
 {
     uint32_t i;
@@ -1076,6 +1076,7 @@ uint32_t ui_cc_scale(const ui *u, const ui_slot *s)
     int32_t v = ui_slot_value(u, s), lo, hi;
     uint32_t i, n;
     if (s->order) {
+        v = choice_value(s, v);                 /* (an ENV KEY off the stops: its position's) */
         int32_t at[16];
         n = cc_stops(s, at);
         for (i = 0; i + 1u < n && at[i] != v; i++)

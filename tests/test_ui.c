@@ -873,14 +873,14 @@ TT_TEST(ui_key_follow_stops_are_the_converters)
     }
 }
 
-/* A key follow saved before the stops moved (260, 520, 780 per mille a position; MIDI or an old record)
- * sits at the position it shows as: a click steps to its neighbor, not to the last stop, and the meter
- * lights that position. */
+/* A key follow saved before the stops moved (260, 520, 780 per mille a position: an old record, or any
+ * value off the stops) sits at the position it shows as: a click steps to its neighbor, not to the last
+ * stop, the meter lights that position, and a CC sent for it is that position's. */
 TT_TEST(ui_old_key_follow_steps_to_its_neighbor)
 {
     static const int32_t OLD[3] = {260, 520, 780};
     const ui_slot *k;
-    uint32_t enc, i, n;
+    uint32_t enc, i, n, cc;
     ui_setup();
     enc = ui_goto(FM_PARAM_AMP_KEY_FOLLOW);
     k = ui_page_slot(&ui_u, enc - UI_ENC_KNOB1);
@@ -892,6 +892,10 @@ TT_TEST(ui_old_key_follow_steps_to_its_neighbor)
         play_set_param(&ui_p, FM_PARAM_AMP_KEY_FOLLOW, OLD[i]);
         ui_event(&ui_u, UI_EV_ENC | enc, 1, 0);
         TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_AMP_KEY_FOLLOW), k->order[i < 2u ? i + 2u : 3u]);
+        play_set_param(&ui_p, FM_PARAM_AMP_KEY_FOLLOW, OLD[i]);   /* and a CC sent for it is its position's */
+        cc = ui_cc_scale(&ui_u, k);
+        play_set_param(&ui_p, FM_PARAM_AMP_KEY_FOLLOW, k->order[i + 1u]);
+        TT_CHECK_EQ(cc, ui_cc_scale(&ui_u, k));
     }
 }
 
@@ -1370,7 +1374,7 @@ TT_TEST(ui_time_table_steps_about_7_percent)
 }
 
 /* Times read as interaction.md has them: 0 ms .. 999 ms, 1.00 s .. 9.99 s, 10.0 s .. 32.0 s; sustain
- * 0..100; ENV KEY OFF, 1, 2, 3 (260 per mille a position). */
+ * 0..100; ENV KEY OFF, 1, 2, 3 (PG-8X's per mille a position; positions read as (v + 130) / 260). */
 /* PORTA (#62) is a time with OFF at 0 (P6: the time table with OFF) */
 TT_TEST(ui_porta_reads_off_at_zero)
 {
