@@ -42,9 +42,10 @@ static uint32_t ch_hash(const int16_t *s, size_t count)
  * int16 floor, so within 1-2 LSB of the old one negated). Retaken with the
  * source lowpass on the voices' sum (#299: every sample a 0.695 / 0.305
  * blend of itself and the one before at this rate, 44.1 kHz, so every sample
- * of the phrase moves).
+ * of the phrase moves). Retaken with the attack charging toward 1.28 x the
+ * peak, PG-8X's (measured 2026-12-02; the phrase's notes attack on it).
  */
-#define CH_GOLDEN_HASH 0xE6FF6719u
+#define CH_GOLDEN_HASH 0x152F0FF5u
 
 /*
  * set_mode: set chorus_mode to `mode` before the phrase. was_on: first

@@ -3,6 +3,7 @@
 #include "../firmware/ui_settings.h"
 #include "../firmware/ui_seq.h"
 #include "../firmware/skyline.h"
+#include "../firmware/jx8p_tables.h"
 
 static play ui_p;
 static ui ui_u;
@@ -856,6 +857,48 @@ TT_TEST(ui_choice_meter_lights_its_position)
     TT_CHECK_EQ(ui_choice_pos(hpf, 3, &n), 3u);
 }
 
+/* ENV KEY's stops are the converter's positions (PG-8X's per mille, #436): a key follow set on the panel
+ * is the one a JX-8P tone with that switch converts to. */
+TT_TEST(ui_key_follow_stops_are_the_converters)
+{
+    static const uint16_t IDS[2] = {FM_PARAM_AMP_KEY_FOLLOW, FM_PARAM_FILTER_ENV_KEY_FOLLOW};
+    const ui_slot *k;
+    uint32_t i, j;
+    for (j = 0; j < 2u; j++) {
+        ui_setup();
+        k = ui_page_slot(&ui_u, ui_goto(IDS[j]) - UI_ENC_KNOB1);
+        TT_CHECK_EQ(k->n_order, 4u);
+        for (i = 0; i < 4u; i++)
+            TT_CHECK_EQ(k->order[i], JX8P_AT(JX8P_KEY_FOLLOW, 32u * i));
+    }
+}
+
+/* A key follow saved before the stops moved (260, 520, 780 per mille a position: an old record, or any
+ * value off the stops) sits at the position it shows as: a click steps to its neighbor, not to the last
+ * stop, the meter lights that position, and a CC sent for it is that position's. */
+TT_TEST(ui_old_key_follow_steps_to_its_neighbor)
+{
+    static const int32_t OLD[3] = {260, 520, 780};
+    const ui_slot *k;
+    uint32_t enc, i, n, cc;
+    ui_setup();
+    enc = ui_goto(FM_PARAM_AMP_KEY_FOLLOW);
+    k = ui_page_slot(&ui_u, enc - UI_ENC_KNOB1);
+    for (i = 0; i < 3u; i++) {
+        TT_CHECK_EQ(ui_choice_pos(k, OLD[i], &n), i + 1u);
+        play_set_param(&ui_p, FM_PARAM_AMP_KEY_FOLLOW, OLD[i]);
+        ui_event(&ui_u, UI_EV_ENC | enc, -1, 0);
+        TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_AMP_KEY_FOLLOW), k->order[i]);
+        play_set_param(&ui_p, FM_PARAM_AMP_KEY_FOLLOW, OLD[i]);
+        ui_event(&ui_u, UI_EV_ENC | enc, 1, 0);
+        TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_AMP_KEY_FOLLOW), k->order[i < 2u ? i + 2u : 3u]);
+        play_set_param(&ui_p, FM_PARAM_AMP_KEY_FOLLOW, OLD[i]);   /* and a CC sent for it is its position's */
+        cc = ui_cc_scale(&ui_u, k);
+        play_set_param(&ui_p, FM_PARAM_AMP_KEY_FOLLOW, k->order[i + 1u]);
+        TT_CHECK_EQ(cc, ui_cc_scale(&ui_u, k));
+    }
+}
+
 /* Under turns every frame, each frame's bands are all drawn before the next frame's start, so the
  * columns aren't starved by the focus row and curve a turn marks again (#47, slice 1b): CUTOFF turns
  * every 33 ms, draw() comes every 10 ms, and the turned column still draws. */
@@ -1328,10 +1371,14 @@ TT_TEST(ui_time_table_steps_about_7_percent)
     TT_CHECK_EQ(ui_time_step(12, 4), ui_time_at(13));
     TT_CHECK_EQ(ui_time_step(32000, 1), 32000);
     TT_CHECK_EQ(ui_time_step(0, -1), 0);
+    /* an attack past the table's end (PG-8X's ATTACK 127, 38.84 s, from a patch or SysEx: #437) is not cut back
+     * by a turn up; a turn down takes it to the table's end */
+    TT_CHECK_EQ(ui_time_step(38846, 1), 38846);
+    TT_CHECK_EQ(ui_time_step(38846, -1), 32000);
 }
 
 /* Times read as interaction.md has them: 0 ms .. 999 ms, 1.00 s .. 9.99 s, 10.0 s .. 32.0 s; sustain
- * 0..100; ENV KEY OFF, 1, 2, 3 (260 per mille a position). */
+ * 0..100; ENV KEY OFF, 1, 2, 3 (PG-8X's per mille a position; positions read as (v + 130) / 260). */
 /* PORTA (#62) is a time with OFF at 0 (P6: the time table with OFF) */
 TT_TEST(ui_porta_reads_off_at_zero)
 {
@@ -1347,6 +1394,7 @@ TT_TEST(ui_envelope_values_read_as_the_map)
     TT_CHECK(ui_shows(FM_PARAM_AMP_RELEASE_MS, 1250, "1.25 s"));
     TT_CHECK(ui_shows(FM_PARAM_FILTER_ENV_ATTACK_MS, 12500, "12.5 s"));
     TT_CHECK(ui_shows(FM_PARAM_AMP_DECAY_MS, 32000, "32.0 s"));
+    TT_CHECK(ui_shows(FM_PARAM_FILTER_ENV_ATTACK_MS, 38840, "38.8 s"));   /* PG-8X's ATTACK 127 (#437) */
     TT_CHECK(ui_shows(FM_PARAM_AMP_SUSTAIN, 700, "70"));
     TT_CHECK(ui_shows(FM_PARAM_FILTER_ENV_SUSTAIN, 0, "0"));
     TT_CHECK(ui_shows(FM_PARAM_AMP_KEY_FOLLOW, 0, "OFF"));
@@ -2522,6 +2570,26 @@ TT_TEST(ui_cc_redraws_the_sections_picture_and_followers)
     TT_CHECK(ui_take(&ui_u, 1200) & UI_D_FOOT);
 }
 
+/* An attack past the time table's end (SOUNDTRACK's ENV-1 ATTACK 127, PG-8X's 38.84 s, #437) is above every
+ * value a CC reaches: with PICKUP, the CC's top (127, the table's 32 s) takes it over, or no CC ever could. */
+TT_TEST(ui_cc_pickup_takes_an_attack_past_the_table)
+{
+    uint32_t i;
+    ui_setup();
+    ui_u.set.cc_map = UI_CC_MAP_JX;
+    for (i = 0; i < PATCH_COUNT && strcmp(PATCHES[i].name, "SOUNDTRACK") != 0; i++) {}
+    TT_CHECK(i < PATCH_COUNT);
+    play_load_patch(&ui_p, i);
+    TT_CHECK(play_get_param(&ui_p, FM_PARAM_FILTER_ENV_ATTACK_MS) > 32000);
+    ui_u.set.ext_cc = 1;                                      /* G24 PICKUP */
+    ui_cc(&ui_u, 81, 100, 100);                               /* below it: ignored */
+    TT_CHECK(play_get_param(&ui_p, FM_PARAM_FILTER_ENV_ATTACK_MS) > 32000);
+    ui_cc(&ui_u, 81, 127, 200);                               /* the CC's top: taken over */
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_ENV_ATTACK_MS), ui_time_at(ui_time_count() - 1u));
+    ui_cc(&ui_u, 81, 100, 300);                               /* then it follows */
+    TT_CHECK(play_get_param(&ui_p, FM_PARAM_FILTER_ENV_ATTACK_MS) < 32000);
+}
+
 /* A PICKUP banner never hides a banner that asks something: PRESETS' discard warning (a second turn
  * discards, so it must stay on screen) and SAVE's screens. The CC is still ignored. */
 TT_TEST(ui_cc_pickup_banner_leaves_the_warnings_up)
@@ -2571,6 +2639,7 @@ TT_TEST(ui_cc_send_sends_knob_turns)
               fm_param_info_get(FM_PARAM_FILTER_CUTOFF_CENTS)->min) / 127 + 1);
     TT_CHECK(!ui_cc_out(&ui_u, ui_out_ms += 20u, &cc, &v));   /* the CC that came in: not back out */
     enc = ui_goto(FM_PARAM_FILTER_ENV_ATTACK_MS);             /* a time: its table entry */
+    play_set_param(&ui_p, FM_PARAM_FILTER_ENV_ATTACK_MS, 1000);   /* (inside the table: SOUNDTRACK's 38.84 s is past it, #437) */
     ui_event(&ui_u, UI_EV_ENC | enc, 7, 500);
     at = play_get_param(&ui_p, FM_PARAM_FILTER_ENV_ATTACK_MS);
     TT_CHECK(ui_cc_out(&ui_u, ui_out_ms += 20u, &cc, &v));
@@ -2950,6 +3019,7 @@ static void run_ui_tests(void)
     TT_RUN(ui_cc_redraws_its_column_and_keeps_the_focus);
     TT_RUN(ui_cc_choices_take_bands_and_times_their_table);
     TT_RUN(ui_cc_pickup_waits_for_the_value);
+    TT_RUN(ui_cc_pickup_takes_an_attack_past_the_table);
     TT_RUN(ui_cc_during_compare_reaches_the_edit_buffer);
     TT_RUN(ui_cc_leaves_the_engines_ccs_to_it);
     TT_RUN(ui_glo_cc_settings_are_live);
@@ -3016,6 +3086,8 @@ static void run_ui_tests(void)
     TT_RUN(ui_sel_opens_dco1);
     TT_RUN(ui_steady_turns_still_reach_the_columns);
     TT_RUN(ui_choice_meter_lights_its_position);
+    TT_RUN(ui_key_follow_stops_are_the_converters);
+    TT_RUN(ui_old_key_follow_steps_to_its_neighbor);
     TT_RUN(ui_hpf_off_the_panel_snaps_the_way_it_turns);
     TT_RUN(ui_hpf_reads_as_its_positions);
     TT_RUN(ui_meter_bar_spans_the_value);

@@ -25,7 +25,7 @@ def P(*a):
 
 
 PARAMS = [
-    P(0, 'AMP_ATTACK_MS', 'amp_attack_ms', '0', '32000', '5', 0,
+    P(0, 'AMP_ATTACK_MS', 'amp_attack_ms', '0', '40000', '5', 0,
       ''),
     P(1, 'AMP_DECAY_MS', 'amp_decay_ms', '0', '32000', '300', 1,
       ''),
@@ -81,7 +81,7 @@ PARAMS = [
       'per mille; 1000 self-oscillates'),
     P(27, 'FILTER_KEY_TRACK', 'filter_key_track_permille', '0', '1300', '0', 27,
       'per mille of linear cents an octave (#253): 1000 adds 1200 linear cents an octave from note 60, before the cutoff curve'),
-    P(28, 'FILTER_ENV_ATTACK_MS', 'filter_env_attack_ms', '0', '32000', '5', 28,
+    P(28, 'FILTER_ENV_ATTACK_MS', 'filter_env_attack_ms', '0', '40000', '5', 28,
       ''),
     P(29, 'FILTER_ENV_DECAY_MS', 'filter_env_decay_ms', '0', '32000', '300', 29,
       ''),
@@ -205,7 +205,7 @@ PATCH_FIELDS = [
     F('OSC_MIX_ENV_DYNA', 'OSC_MIX_ENV_DYNA', (31,), 'MIX DYNAMICS: 0 off .. 3'),
     F('LFO_CUTOFF_CENTS', 'LFO_CUTOFF_CENTS', (36,), 'VCF LFO: the LFO to the cutoff, cents each way at full (#172)'),
     F('FILTER_ENV_DYNA', 'FILTER_ENV_DYNA', (39,), 'VCF DYNAMICS: 0 off .. 3'),
-    F('AMP_KEY_FOLLOW_PERMILLE', 'AMP_KEY_FOLLOW', (56,), 'ENV-2 KEY: 260 per mille a position (#60)'),
+    F('AMP_KEY_FOLLOW_PERMILLE', 'AMP_KEY_FOLLOW', (56,), "ENV-2 KEY: PG-8X's per mille a position (#60; tools/jx8p.py KEY_FOLLOW_PERMILLE)"),
     F('FILTER_ENV_KEY_FOLLOW_PERMILLE', 'FILTER_ENV_KEY_FOLLOW', (51,), "the filter envelope's (ENV-1 KEY, or ENV-2's)"),
     F('SETTING_GLIDE', 'SETTING_GLIDE', (), "1: levels, filter and LFO depths glide as PG-8X's (#146)"),
 ]
@@ -230,7 +230,7 @@ DISPLAY_KINDS = (
     'PLAIN',            # value; below 0 is 0
     'NEG_NAME',         # below 0: names[0]; else the value
     'OFF_OR_N',         # 0 or below: names[0]; else the value
-    'KEY_POS',          # the JX's key follow positions, 260 per mille each: names[0] for none, 1..3
+    'KEY_POS',          # the JX's key follow positions, read as (v + 130) / 260: names[0] for none, 1..3
     'MS_S',             # milliseconds: 999 ms, then 1.25 s, 12.5 s; with a name, that name at 0
     'RATE',             # hundredths of a hertz as Hz to three digits; below 1 is 1
     'NAMES',            # names[value - min], held to the ends; the unit always

@@ -1,6 +1,7 @@
 /* The SysEx import (firmware/syx_import.c): a file of JX-8P tones from the computer into the user
  * slots, frame by frame as fm1-dock hands them over. Synthetic tones only: the factory dump's. */
 #include "../firmware/syx_import.h"
+#include "../firmware/jx8p_tables.h"
 
 static syx_import syx_im;
 static uint8_t syx_file[SYX_FILE_MAX + 64u];
@@ -99,6 +100,30 @@ TT_TEST(syx_a_dump_fills_the_slots_from_arg_and_writes_the_bank_once)
     TT_CHECK(strcmp(syx_flash_name(1), PATCHES[1].name) == 0);
     TT_CHECK_EQ(syx_tick(&syx_im, &ui_p), SYX_TICK_NONE);
     TT_CHECK_EQ(store_flash.saves, 1u);
+}
+
+/* ENV ATTACK 127 on both envelopes (PG-8X's 38.84 s, past int16's 32767 ms: carried as an unsigned 16-bit ms,
+ * #437) comes in as the converter's attack time, in RAM and through flash: a slot read back from a library loaded
+ * fresh holds it, not a wrapped negative clamped to 0. */
+TT_TEST(syx_attack_127_imports_and_round_trips_past_int16)
+{
+    static store_patch out;
+    const int32_t want = JX8P_AT_U(JX8P_ATTACK_MS, 127);
+    uint32_t n;
+    syx_setup();
+    n = syx_apr(syx_file, 0, 0x0F);
+    syx_file[7 + 47] = 127;                                   /* ENV-1 ATTACK */
+    syx_file[7 + 52] = 127;                                   /* ENV-2 ATTACK */
+    TT_CHECK(want > 32767);
+    TT_CHECK_EQ(syx_send(syx_file, n, 11, 256), SYX_OK);
+    TT_CHECK_EQ(store_slot_read(ui_p.lib, 0, &out), 0);
+    TT_CHECK_EQ(out.v[FM_PARAM_FILTER_ENV_ATTACK_MS], want);
+    TT_CHECK_EQ(out.v[FM_PARAM_AMP_ATTACK_MS], want);
+    TT_CHECK_EQ(syx_tick(&syx_im, &ui_p), SYX_TICK_WRITTEN);
+    store_lib_load(&store_lib_b, &store_fake_io);
+    TT_CHECK_EQ(store_slot_read(&store_lib_b, 0, &out), 0);
+    TT_CHECK_EQ(out.v[FM_PARAM_FILTER_ENV_ATTACK_MS], want);
+    TT_CHECK_EQ(out.v[FM_PARAM_AMP_ATTACK_MS], want);
 }
 
 /* n factory tones (t, t+1, ... wrapping at 32) as single APR messages from f: the length */
@@ -639,6 +664,7 @@ static void run_syx_import_tests(void)
     TT_RUN(syx_notes_say_what_went_where_and_why_not);
     TT_RUN(syx_the_ui_shows_the_note_and_is_busy_in_save);
     TT_RUN(syx_a_dump_fills_the_slots_from_arg_and_writes_the_bank_once);
+    TT_RUN(syx_attack_127_imports_and_round_trips_past_int16);
     TT_RUN(syx_arg_is_a_panel_slot_and_none_is_refused);
     TT_RUN(syx_tones_past_88_are_left_out);
     TT_RUN(syx_tones_across_both_banks_write_each_once);
