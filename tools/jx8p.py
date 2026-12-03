@@ -458,22 +458,37 @@ def release_ms(v):
     return _LOW_RELEASE_MS[v >> 1] if v < 16 else _tau_ms(v)
 
 
-# Below 16 PG-8X's attack shortens to a few ms by 8 and under 2 ms below it (time to the peak in ms
-# for bytes 8..15, the same probe, 2026-11-11)
-_LOW_ATTACK_MS = {8: 3, 9: 4, 10: 6, 11: 8, 12: 11, 13: 14, 14: 18, 15: 23}
+# PG-8X 2.0.13's attack at the short end (2026-12-02, ENV1 to DCO pitch on C8, 1.5 ms frames): bytes 12..28 leave
+# the 1.28 curve (t90 / t50 2.48..2.74), so their time to the peak is each one's own RC fit, in ms; the bytes between
+# take the geometric mean's steps (a straight line in log time, as the curve above is), 29..31 toward the law at 32.
+# Below 12: its steps as measured 2026-11-11 (8..11), and 1 ms under 8
+_ATTACK_PEAK_MS_LOW = {12: 12.11, 16: 32.26, 20: 53.33, 24: 74.11, 28: 95.29}
+_LOW_ATTACK_MS = {8: 3, 9: 4, 10: 6, 11: 8}
+
+
+def _attack_law_ms(v):
+    return 14.6986 * (2.6985 ** (v / 16) + 0.2402)
 
 
 def attack_ms(v):
-    """ENV ATTACK, 0..127, as the engine's attack time in ms, the time to the peak of its RC charge
-    toward 1.6 x the peak: 14.1821 x (2.6607^(v / 16) - 0.4954), fitted to PG-8X 2.0.13 (within 4 %
-    from 40 up, 11 % at 16..32; x2.66 per 16 steps, as its decay and release), at most 32 s, the
-    range's end (the patch table's int16; PG-8X's 127 is 34 s). Below 8 it is 1 ms (PG-8X under
-    2 ms: a ramp, not a click, as GATE), 8..15 PG-8X's steps."""
+    """ENV ATTACK, 0..127, as the engine's attack time in ms: the time to the peak of its RC charge toward 1.28 x
+    the peak (engine/env.c), as PG-8X 2.0.13's, measured 2026-12-02 in the linear domain (ENV1 to DCO pitch, a fixed
+    note-on, from 0 and from a retake of a releasing voice). From 32 up 14.6986 x (2.6985^(v / 16) + 0.2402) ms:
+    PG-8X's t50 and t90 within 1.5 % from 56 up, 5 % at 32..48 (PG-8X's own curve at 48 is 1.26 x). At most 32 s, the range's end (the patch table's
+    int16): PG-8X's 124 is 32.26 s and its 127 38.84 s, so 124 plays 0.8 % short and 127 18 % (raising the range:
+    #437). 12..28 are PG-8X's own times to the peak (_ATTACK_PEAK_MS_LOW), log-interpolated between; 8..11 its
+    earlier-measured steps, and below 8 1 ms (PG-8X under 2 ms: a ramp, not a click, as GATE)."""
     if v < 8:
         return 1
-    if v < 16:
+    if v < 12:
         return _LOW_ATTACK_MS[v]
-    return min(32000, rnd(14.1821 * (2.6607 ** (v / 16) - 0.4954)))
+    if v < 32:
+        lo = v - (v - 12) % 4
+        hi = lo + 4
+        a = _ATTACK_PEAK_MS_LOW[lo]
+        b = _ATTACK_PEAK_MS_LOW[hi] if hi in _ATTACK_PEAK_MS_LOW else _attack_law_ms(32)
+        return rnd(a * (b / a) ** ((v - lo) / 4))
+    return min(32000, rnd(_attack_law_ms(v)))
 
 
 def key_follow_permille(v):

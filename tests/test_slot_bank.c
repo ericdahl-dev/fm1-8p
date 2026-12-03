@@ -4,8 +4,9 @@
 /* the four banks as c2d4941 (before the shared slot bank) wrote them, with #410's two new params in every
  * patch record (tags 57 and 58: 6 bytes more a record, and 59 in its tag count; c2d4941's own: 1035683248),
  * and the factory patches' decay and release times refit to PG-8X's tau (before it: 1467602659), and their
- * ENV KEY at PG-8X's per mille a position (before it: 2979469342) */
-#define SB_FLASH_FNV 4031809358u
+ * ENV KEY at PG-8X's per mille a position (before it: 2979469342), and their attack times at PG-8X's
+ * (before it: 4031809358) */
+#define SB_FLASH_FNV 2213264204u
 
 /* FNV-1a over n bytes, from h */
 static uint32_t sb_fnv(uint32_t h, const uint8_t *p, uint32_t n)
