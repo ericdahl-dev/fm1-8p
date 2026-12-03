@@ -4,7 +4,7 @@
  * Copyright (C) 2026 fm1-8p contributors. GPL-3.0-or-later.
  *
  * Level is Q1.30: 0 = silent, FM_ENV_FULL = 1.0.
- *   attack  - an RC charge toward 1.6 x the peak, stopped on the peak at
+ *   attack  - an RC charge toward 1.28 x the peak, stopped on the peak at
  *             the attack time, as PG-8X (a retrigger starts from the
  *             current level, so no click)
  *   decay   - exponential toward sustain, the decay time its time constant

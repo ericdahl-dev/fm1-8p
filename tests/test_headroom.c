@@ -94,11 +94,13 @@ TT_TEST(headroom_soundtrack_velocity_127_chords_pinned)
      * brackets: main b11c3cf (#299 alone, #388), then 8f9b933 before it. The third chord's knee band is re-centered
      * on #151's figure and tight enough that #299's 0.951 does not pass: that move is #151's. The decay and
      * release refit (PG-8X's tau, 3..6 % longer) holds SOUNDTRACK's filter and amp envelopes near their tops
-     * longer (ENV1's decay 1616 to 1683 ms, ENV2's 7986 to 8410): its knee band is re-centered on that figure. */
+     * longer (ENV1's decay 1616 to 1683 ms, ENV2's 7986 to 8410): its knee band is re-centered on that figure.
+     * PG-8X's attack shape (an RC toward 1.28 x the peak) and its attack times (the amp's 80 1884 to 2107 ms)
+     * move all three knees again (0.219, 0.474 and 1.149 %, peaks -1.39, -0.89 and -0.89 dBFS): re-centered. */
     static const hr_pin c[] = {
-        { "C3 E3 G3 C4", { 48, 52, 55, 60 }, 4, 34, 127, 0, 0, -2.05, -0.95, 0.18, 0.21 },  /* peak -1.51 dBFS, knee 0.194 % (-1.51, 0.195; -1.51, 0.195) */
-        { "C2 C3 G5 G6", { 36, 48, 79, 91 }, 4, 34, 127, 0, 0, -1.5, -0.4, 0.37, 0.43 },    /* peak -0.96 dBFS, knee 0.394 % (-0.96, 0.397; -0.96, 0.398) */
-        { "C1 C2 C7 C8", { 24, 36, 96, 108 }, 4, 34, 127, 0, 0, -1.45, -0.35, 0.985, 1.035 }, /* peak -0.90 dBFS, knee 1.009 % (before the decay refit: -0.92, 0.930; -0.90, 0.951; -0.89, 0.969) */
+        { "C3 E3 G3 C4", { 48, 52, 55, 60 }, 4, 34, 127, 0, 0, -2.05, -0.95, 0.205, 0.235 },  /* peak -1.51 dBFS, knee 0.194 % (-1.51, 0.195; -1.51, 0.195) */
+        { "C2 C3 G5 G6", { 36, 48, 79, 91 }, 4, 34, 127, 0, 0, -1.5, -0.4, 0.445, 0.505 },    /* peak -0.96 dBFS, knee 0.394 % (-0.96, 0.397; -0.96, 0.398) */
+        { "C1 C2 C7 C8", { 24, 36, 96, 108 }, 4, 34, 127, 0, 0, -1.45, -0.35, 1.12, 1.18 }, /* peak -0.90 dBFS, knee 1.009 % (before the decay refit: -0.92, 0.930; -0.90, 0.951; -0.89, 0.969) */
     };
     TT_CHECK(hr_check_all(c, sizeof c / sizeof c[0]));
 }
