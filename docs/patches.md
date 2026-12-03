@@ -189,7 +189,7 @@ Version 1:
 - **Damaged:** a wrong version, a length that disagrees with the count, or a record longer than the
   bytes read is an empty slot.
 <!-- generated: tools/jx8p.py from tools/params.py (make generate) -->
-- **Room:** 59 params take 192 bytes; a slot has room for 77.
+- **Room:** 62 params take 201 bytes; a slot has room for 77.
 <!-- end generated -->
 
 ### Settings (`firmware/settings_store.c`, GLO)

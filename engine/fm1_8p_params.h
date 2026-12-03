@@ -128,6 +128,12 @@ typedef enum {
     /* the mod wheel (CC1) at full adds this to the VCF LFO's depth (#172; 0: the JX-8P has no
      * wheel) */
     FM_PARAM_WHEEL_CUTOFF_CENTS,
+    /* the reverb's wet level after the chorus (#197), percent; 0 off (the engine skips it) */
+    FM_PARAM_REVERB_MIX,
+    /* its decay to -60 dB */
+    FM_PARAM_REVERB_TIME_MS,
+    /* its damping: 100 none, lower darker (a lowpass in the tank, 1 kHz at 0 to 16 kHz) */
+    FM_PARAM_REVERB_TONE,
     FM_PARAM_COUNT
 } fm_param_id;
 

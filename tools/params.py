@@ -144,6 +144,12 @@ PARAMS = [
       'the VCF LFO (#172): the LFO at full moves the cutoff this many cents each way'),
     P(58, 'WHEEL_CUTOFF_CENTS', 'wheel_cutoff_cents', '0', '5600', '0', 58,
       'the mod wheel (CC1) at full adds this to the VCF LFO\'s depth (#172; 0: the JX-8P has no wheel)'),
+    P(59, 'REVERB_MIX', 'reverb_mix_pct', '0', '100', '0', 59,
+      'the reverb\'s wet level after the chorus (#197), percent; 0 off (the engine skips it)'),
+    P(60, 'REVERB_TIME_MS', 'reverb_time_ms', '300', '10000', '2500', 60,
+      'its decay to -60 dB'),
+    P(61, 'REVERB_TONE', 'reverb_tone_pct', '0', '100', '60', 61,
+      'its damping: 100 none, lower darker (a lowpass in the tank, 1 kHz at 0 to 16 kHz)'),
 ]
 
 
@@ -310,6 +316,9 @@ DISPLAY = {
     'PORTAMENTO_MS': D('MS_S', '', ('OFF',)),
     'LFO_CUTOFF_CENTS': D('PLAIN', 'ct'),
     'WHEEL_CUTOFF_CENTS': D('PLAIN', 'ct'),
+    'REVERB_MIX': D('PLAIN', '%'),
+    'REVERB_TIME_MS': D('MS_S'),
+    'REVERB_TONE': D('PLAIN', '%'),
 }
 
 

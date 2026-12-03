@@ -71,6 +71,9 @@ static const fm_param_info table[FM_PARAM_COUNT] = {
     { FM_PARAM_PORTAMENTO_MS, "portamento_ms", 0, 10000, 0 },
     { FM_PARAM_LFO_CUTOFF_CENTS, "lfo_cutoff_cents", 0, 5600, 0 },
     { FM_PARAM_WHEEL_CUTOFF_CENTS, "wheel_cutoff_cents", 0, 5600, 0 },
+    { FM_PARAM_REVERB_MIX, "reverb_mix_pct", 0, 100, 0 },
+    { FM_PARAM_REVERB_TIME_MS, "reverb_time_ms", 300, 10000, 2500 },
+    { FM_PARAM_REVERB_TONE, "reverb_tone_pct", 0, 100, 60 },
 };
 
 const fm_param_info *fm_param_info_get(uint16_t id)

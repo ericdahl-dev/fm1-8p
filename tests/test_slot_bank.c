@@ -1,9 +1,10 @@
 /* The user slots' flash banks (firmware/slot_bank.c), through the two stores on them: patches in banks
  * 1 and 2, patterns in 3 and 4 (patch_store.h, pattern_store.h). */
 
-/* the four banks as c2d4941 (before the shared slot bank) wrote them, with #410's two new params in every
- * patch record (tags 57 and 58: 6 bytes more a record, and 59 in its tag count; c2d4941's own: 1035683248) */
-#define SB_FLASH_FNV 1467602659u
+/* the four banks as c2d4941 (before the shared slot bank) wrote them, with #410's two new params and the
+ * reverb's three (#197) in every patch record (tags 57 and 58, then 59 to 61: 15 bytes more a record, and
+ * 62 in its tag count; c2d4941's own: 1035683248, with #410's alone: 1467602659) */
+#define SB_FLASH_FNV 2077498110u
 
 /* FNV-1a over n bytes, from h */
 static uint32_t sb_fnv(uint32_t h, const uint8_t *p, uint32_t n)
