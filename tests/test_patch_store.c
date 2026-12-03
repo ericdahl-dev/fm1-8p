@@ -328,7 +328,7 @@ TT_TEST(store_presets_ring_skips_empty_slots)
     store_flash_blank();
     store_lib_load(&store_lib_a, &store_fake_io);
     (void)play_init(&ui_p);
-    ui_p.lib = &store_lib_a;
+    ui_p.now.lib = &store_lib_a;
     ui_init(&ui_u, &ui_p);
     TT_CHECK_EQ(play_prog_step(&ui_p, PLAY_PROG_P + PATCH_COUNT - 1u, 1), PLAY_PROG_P);    /* P32 -> P1 */
     TT_CHECK_EQ(play_prog_step(&ui_p, PLAY_PROG_P, -1), PLAY_PROG_P + PATCH_COUNT - 1u);    /* P1 -> P32 */
@@ -352,7 +352,7 @@ TT_TEST(store_presets_loads_a_user_slot)
     store_flash_blank();
     store_lib_load(&store_lib_a, &store_fake_io);
     (void)play_init(&ui_p);
-    ui_p.lib = &store_lib_a;
+    ui_p.now.lib = &store_lib_a;
     ui_init(&ui_u, &ui_p);
     store_from_factory(4, &in);
     memcpy(in.name, "MY PAD", 7);

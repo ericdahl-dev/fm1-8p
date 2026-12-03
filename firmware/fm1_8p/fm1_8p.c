@@ -274,7 +274,7 @@ static void draw(uint32_t full)
         seq_set_clock_out(play_seq(&P), U.set.clock_out);      /* (G14, #286) */
         set_loaded = 1;
     }
-    if (P.lib_attached || (P.plib_attached && P.io)) {   /* the first draws: the boot screen, and between */
+    if (play_store_pending(&P)) {               /* the first draws: the boot screen, and between */
         static uint32_t full_held;              /* its parts a flash bank each (#50) */
         full_held |= full;
         if (full_held || !ui_draw_idle()) {     /* a part to draw (a full one first) */
@@ -367,7 +367,7 @@ static void release(void)
     seq_clock_out_stop(play_seq(&P));           /* (#286: before seq_stop, so one stop, not two) */
     seq_stop(play_seq(&P));
     clock_out();
-    if (P.lib && P.io)
+    if (patch_now_ready(play_program(&P)))
         syx_flush(&IMP, &P);                    /* (an import that waits: written now, the notes cut) */
 }
 
