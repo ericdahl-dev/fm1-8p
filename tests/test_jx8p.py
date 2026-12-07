@@ -190,7 +190,8 @@ class MapTest(unittest.TestCase):
     # 32..40 within 5 %
     PG8X_ATTACK_T50_T90_S = {56: (0.1542, 0.3804), 64: (0.2539, 0.6243),
                              72: (0.4175, 1.025), 80: (0.6865, 1.683), 88: (1.127, 2.765), 96: (1.853, 4.54),
-                             104: (3.046, 7.457), 112: (5.003, 12.25), 120: (8.218, 20.12), 124: (10.53, 25.79)}
+                             104: (3.046, 7.457), 112: (5.003, 12.25), 120: (8.218, 20.12), 124: (10.53, 25.79),
+                             127: (12.69, 31.06)}
     PG8X_ATTACK_T50_T90_SHORT_S = {32: (0.03523, 0.08558), 36: (0.0452, 0.1105), 40: (0.05559, 0.1406),
                                    48: (0.09354, 0.232)}
     # 12..28 leave the 1.28 curve (t90 / t50 2.48..2.74): their time to the peak, each from its own RC fit (ms)
@@ -212,10 +213,13 @@ class MapTest(unittest.TestCase):
                 self.assertLess(abs(self.attack_t(v, 0.9) / t90 - 1), tol, (v, self.attack_t(v, 0.9), t90))
         for v, ms in self.PG8X_ATTACK_PEAK_MS_LOW.items():
             self.assertLess(abs(jx8p.attack_ms(v) / ms - 1), 0.15, (v, jx8p.attack_ms(v), ms))
-        self.assertEqual(jx8p.attack_ms(127), 32000)              # the range's end (PG-8X: 38.84 s, #437)
+        # the whole range is PG-8X's, to its 127 (38.84 s: past int16's 32767 ms, so the attack is carried as an
+        # unsigned 16-bit ms, #437)
+        self.assertLess(abs(jx8p.attack_ms(124) / 32260 - 1), 0.015, jx8p.attack_ms(124))
+        self.assertLess(abs(jx8p.attack_ms(127) / 38840 - 1), 0.015, jx8p.attack_ms(127))
         times = [jx8p.attack_ms(v) for v in range(128)]
         self.assertEqual(times, sorted(times))
-        self.assertLessEqual(times[127], 32000)
+        self.assertLessEqual(times[127], 65535)
 
     # A retake of a releasing voice runs the same curve on from its level: PG-8X at byte 80 from 0.697 reached half
     # the way left in 0.4223 s and 0.9 of it in 0.8786 s
@@ -325,7 +329,7 @@ class MapTest(unittest.TestCase):
         self.assertEqual(e["FILTER_ENV_SOURCE"], 0)
         self.assertEqual(e["FILTER_ENV_AMOUNT_CENTS"], jx8p.filter_env_cents(60))
         self.assertEqual((e["FILTER_ENV_ATTACK_MS"], e["FILTER_ENV_DECAY_MS"],
-                          e["FILTER_ENV_SUSTAIN_PERMILLE"]), (32000, 1683, 425))   # attack_ms(127), the range's end; decay: tau
+                          e["FILTER_ENV_SUSTAIN_PERMILLE"]), (38846, 1683, 425))   # attack_ms(127), PG-8X's 38.84 s (#437); decay: tau
         e = patch("VOICES")                     # ENV-1 inverted, depth 5
         self.assertEqual(e["FILTER_ENV_SOURCE"], 0)
         self.assertEqual(e["FILTER_ENV_AMOUNT_CENTS"], -jx8p.filter_env_cents(5))
@@ -590,7 +594,10 @@ class RangeTest(unittest.TestCase):
             self.assertEqual(sorted(e), sorted(names), t.name)
             for f in jx8p.FIELDS:
                 self.assertTrue(f.lo <= e[f.name] <= f.hi, (t.name, f.name, e[f.name]))
-                self.assertTrue(-32768 <= e[f.name] <= 32767)    # int16_t in the table
+                if f.name in jx8p.ATTACK_FIELDS:    # unsigned 16-bit ms in the table (#437)
+                    self.assertTrue(0 <= e[f.name] <= 65535)
+                else:
+                    self.assertTrue(-32768 <= e[f.name] <= 32767)    # int16_t in the table
 
 
 class TableTest(unittest.TestCase):

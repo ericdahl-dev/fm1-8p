@@ -152,6 +152,8 @@ int store_decode(const uint8_t *rec, uint32_t n, store_patch *p)
         int32_t v = (int16_t)(uint16_t)(e[1] | (uint32_t)e[2] << 8);
         const fm_param_info *in;
         if (e[0] >= TAGS) continue;             /* newer firmware's param */
+        if (TAG_PARAM[e[0]] == FM_PARAM_AMP_ATTACK_MS || TAG_PARAM[e[0]] == FM_PARAM_FILTER_ENV_ATTACK_MS)
+            v = (int32_t)(uint16_t)v;           /* the attack times are unsigned 16-bit ms (#437): to 65535 */
         in = fm_param_info_get(TAG_PARAM[e[0]]);
         v = key_follow_now(TAG_PARAM[e[0]], v);
         p->v[TAG_PARAM[e[0]]] = v < in->min ? in->min : v > in->max ? in->max : v;

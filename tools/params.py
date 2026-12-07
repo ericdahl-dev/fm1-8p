@@ -25,7 +25,7 @@ def P(*a):
 
 
 PARAMS = [
-    P(0, 'AMP_ATTACK_MS', 'amp_attack_ms', '0', '32000', '5', 0,
+    P(0, 'AMP_ATTACK_MS', 'amp_attack_ms', '0', '40000', '5', 0,
       ''),
     P(1, 'AMP_DECAY_MS', 'amp_decay_ms', '0', '32000', '300', 1,
       ''),
@@ -81,7 +81,7 @@ PARAMS = [
       'per mille; 1000 self-oscillates'),
     P(27, 'FILTER_KEY_TRACK', 'filter_key_track_permille', '0', '1300', '0', 27,
       'per mille of linear cents an octave (#253): 1000 adds 1200 linear cents an octave from note 60, before the cutoff curve'),
-    P(28, 'FILTER_ENV_ATTACK_MS', 'filter_env_attack_ms', '0', '32000', '5', 28,
+    P(28, 'FILTER_ENV_ATTACK_MS', 'filter_env_attack_ms', '0', '40000', '5', 28,
       ''),
     P(29, 'FILTER_ENV_DECAY_MS', 'filter_env_decay_ms', '0', '32000', '300', 29,
       ''),

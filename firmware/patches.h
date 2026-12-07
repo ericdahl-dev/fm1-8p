@@ -25,9 +25,12 @@ typedef struct {
 
 extern const patch PATCHES[PATCH_COUNT];
 
-/* Field f of patch t, in engine units. */
+/* Field f of patch t, in engine units. The attack times are unsigned 16-bit ms (to 65535; PG-8X's ATTACK 127 is
+ * 38840, past int16's 32767, #437): stored + PATCH_BIAS the same, modulo 2^16, and read back unsigned. */
 static inline int32_t patch_value(const patch *t, patch_field f)
 {
+    if (f == PATCH_AMP_ATTACK_MS || f == PATCH_FILTER_ENV_ATTACK_MS)
+        return (int32_t)(uint16_t)(t->v[f] - PATCH_BIAS);
     return (int32_t)t->v[f] - PATCH_BIAS;
 }
 

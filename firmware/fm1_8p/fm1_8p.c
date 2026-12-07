@@ -27,7 +27,7 @@
 #include "syx_import.h"
 
 static const hb_host_t *H;
-static play P;                                  /* static: the engine's 5 KiB must not sit on a stack */
+static play P;                                  /* static: the engine's 8.8 KiB must not sit on a stack */
 static ui U;
 static uint8_t out_st[PLAY_KEYS];               /* each held key's note-off status: its note-on's channel */
 

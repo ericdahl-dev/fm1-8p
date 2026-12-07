@@ -4,6 +4,9 @@
 
 static uint8_t store_rec[STORE_SLOT_BYTES];
 
+/* the params the store carries as unsigned 16-bit (the attack times, #437) */
+#define STORE_ATTACK(id) ((id) == FM_PARAM_AMP_ATTACK_MS || (id) == FM_PARAM_FILTER_ENV_ATTACK_MS)
+
 /* A factory patch as a store_patch: its name and every engine value. */
 static void store_from_factory(uint32_t n, store_patch *p)
 {
@@ -71,6 +74,36 @@ TT_TEST(store_old_key_follow_loads_as_its_position)
     in.v[FM_PARAM_AMP_KEY_FOLLOW] = 549;
     TT_CHECK_EQ(store_decode(store_rec, store_encode(&in, store_rec), &out), 0);
     TT_CHECK_EQ(out.v[FM_PARAM_AMP_KEY_FOLLOW], 549);
+}
+
+/* The attack times are unsigned 16-bit ms (#437): PG-8X's ATTACK 127 is 38.84 s, past int16's 32767. One saved
+ * at 38840 ms comes back at 38840 on both envelopes, and one saved before (32000, the old range's end, and an
+ * everyday 2107) loads as it was. */
+TT_TEST(store_attack_past_int16_round_trips)
+{
+    static const int32_t T[3] = {38840, 32000, 2107};
+    static store_patch in, out;
+    uint32_t i;
+    store_from_factory(0, &in);
+    for (i = 0; i < 3u; i++) {
+        in.v[FM_PARAM_AMP_ATTACK_MS] = T[i];
+        in.v[FM_PARAM_FILTER_ENV_ATTACK_MS] = T[2u - i];
+        TT_CHECK_EQ(store_decode(store_rec, store_encode(&in, store_rec), &out), 0);
+        TT_CHECK_EQ(out.v[FM_PARAM_AMP_ATTACK_MS], T[i]);
+        TT_CHECK_EQ(out.v[FM_PARAM_FILTER_ENV_ATTACK_MS], T[2u - i]);
+    }
+}
+
+/* The patch table carries them the same way: SOUNDTRACK's filter envelope attack (ENV-1 ATTACK 127) is
+ * PG-8X's 38.84 s, read back through patch_value and patch_values. */
+TT_TEST(patch_table_attack_past_int16_reads_back)
+{
+    static int32_t v[FM_PARAM_COUNT];
+    const patch *st = &PATCHES[16];
+    TT_CHECK(strcmp(st->name, "SOUNDTRACK") == 0);
+    TT_CHECK(patch_value(st, PATCH_FILTER_ENV_ATTACK_MS) > 38000 && patch_value(st, PATCH_FILTER_ENV_ATTACK_MS) < 39500);
+    patch_values(st, v);
+    TT_CHECK_EQ(v[FM_PARAM_FILTER_ENV_ATTACK_MS], patch_value(st, PATCH_FILTER_ENV_ATTACK_MS));
 }
 
 /* A record from older firmware has fewer tags: the params added since load at their engine default,
@@ -145,7 +178,9 @@ TT_TEST(store_empty_or_damaged_slot_reads_empty)
 }
 
 /* A value outside its param's range (a later firmware narrowed it) loads clamped into the range,
- * as the engine would take it: each entry set to 32767, then to -32768. */
+ * as the engine would take it: each entry set to 32767, then to -32768. The attack times are unsigned
+ * 16-bit (#437): those two words read 32767 and 32768 ms there, inside their 0..40000, and 65535
+ * loads clamped to 40000. */
 TT_TEST(store_value_out_of_range_loads_clamped)
 {
     static store_patch in, out;
@@ -155,12 +190,18 @@ TT_TEST(store_value_out_of_range_loads_clamped)
     used = store_encode(&in, store_rec);
     for (e = 15; e < used; e += 3) { store_rec[e + 1u] = 0xFF; store_rec[e + 2u] = 0x7F; }
     TT_CHECK_EQ(store_decode(store_rec, used, &out), 0);
-    for (id = 0; id < FM_PARAM_COUNT; id++) hi &= out.v[id] == fm_param_info_get((uint16_t)id)->max;
+    for (id = 0; id < FM_PARAM_COUNT; id++)
+        hi &= out.v[id] == (STORE_ATTACK(id) ? 32767 : fm_param_info_get((uint16_t)id)->max);
     for (e = 15; e < used; e += 3) { store_rec[e + 1u] = 0x00; store_rec[e + 2u] = 0x80; }
     TT_CHECK_EQ(store_decode(store_rec, used, &out), 0);
-    for (id = 0; id < FM_PARAM_COUNT; id++) lo &= out.v[id] == fm_param_info_get((uint16_t)id)->min;
+    for (id = 0; id < FM_PARAM_COUNT; id++)
+        lo &= out.v[id] == (STORE_ATTACK(id) ? 32768 : fm_param_info_get((uint16_t)id)->min);
     TT_CHECK(hi);
     TT_CHECK(lo);
+    for (e = 15; e < used; e += 3) { store_rec[e + 1u] = 0xFF; store_rec[e + 2u] = 0xFF; }
+    TT_CHECK_EQ(store_decode(store_rec, used, &out), 0);
+    TT_CHECK_EQ(out.v[FM_PARAM_AMP_ATTACK_MS], 40000);
+    TT_CHECK_EQ(out.v[FM_PARAM_FILTER_ENV_ATTACK_MS], 40000);
 }
 
 /* The tags never move: a record saved today must load into the same params on every later firmware.
@@ -193,15 +234,15 @@ TT_TEST(store_tags_keep_their_params)
 }
 
 /* Every param has exactly one tag (a new param needs one, or it is never saved), and every range fits
- * the record's int16, so a value saves exactly. */
-TT_TEST(store_every_param_has_one_tag_and_fits_int16)
+ * the record's 16 bits, so a value saves exactly: int16, or for the attack times unsigned (#437). */
+TT_TEST(store_every_param_has_one_tag_and_fits_16_bits)
 {
     uint32_t id, t, hits;
     int ok = 1;
     for (id = 0; id < FM_PARAM_COUNT; id++) {
         const fm_param_info *in = fm_param_info_get((uint16_t)id);
         for (hits = 0, t = 0; t < 256u; t++) hits += store_tag_param(t) == id;
-        ok &= hits == 1 && in->min >= -32768 && in->max <= 32767;
+        ok &= hits == 1 && (STORE_ATTACK(id) ? in->min >= 0 && in->max <= 65535 : in->min >= -32768 && in->max <= 32767);
     }
     TT_CHECK(ok);
 }
@@ -470,13 +511,15 @@ static void run_patch_store_tests(void)
     TT_RUN(store_failed_clear_leaves_the_slot_as_it_was);
     TT_RUN(store_slot_from_before_the_spike_keeps_its_waves);
     TT_RUN(store_old_key_follow_loads_as_its_position);
+    TT_RUN(store_attack_past_int16_round_trips);
+    TT_RUN(patch_table_attack_past_int16_reads_back);
     TT_RUN(store_record_round_trips_every_factory_patch);
     TT_RUN(store_record_from_older_firmware_loads_new_params_at_their_default);
     TT_RUN(store_record_from_newer_firmware_skips_unknown_params);
     TT_RUN(store_empty_or_damaged_slot_reads_empty);
     TT_RUN(store_value_out_of_range_loads_clamped);
     TT_RUN(store_tags_keep_their_params);
-    TT_RUN(store_every_param_has_one_tag_and_fits_int16);
+    TT_RUN(store_every_param_has_one_tag_and_fits_16_bits);
     TT_RUN(store_slot_survives_a_power_cycle);
     TT_RUN(store_slots_start_empty);
     TT_RUN(store_failed_write_leaves_the_slot_as_it_was);
