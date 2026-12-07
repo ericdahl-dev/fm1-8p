@@ -590,6 +590,8 @@ int32_t ui_time_at(uint32_t i) { return UI_TIMES[i < UI_TIME_COUNT ? i : UI_TIME
 static int32_t table_step(const uint16_t *t, int32_t n, int32_t v, int32_t clicks)
 {
     int32_t i = 0;
+    if (clicks > 0 && v > t[n - 1])             /* past the table's end (an attack to 38.84 s, #437): up keeps it */
+        return v;
     while (i < n - 1 && t[i + 1] <= v)          /* the last entry at or below v */
         i++;
     if (clicks < 0 && t[i] < v)                 /* between entries: that one is already a click down */
@@ -1036,6 +1038,8 @@ static int cc_pick(ui *u, const ui_slot *s, uint32_t i, uint32_t v)
         a = u->cc_last[i] < a ? u->cc_last[i] : a, b = u->cc_last[i] > b ? u->cc_last[i] : b;
     a = a ? a - 1u : 0u;
     b = b < 127u ? b + 1u : 127u;
+    if (b == 127u && cur > cc_value(s, 127u))    /* past what a CC reaches (an attack over 32 s, #437): its top */
+        cur = cc_value(s, 127u);
     if (cc_value(s, a) <= cur && cur <= cc_value(s, b)) {
         u->cc_picked[i / 32u] |= 1u << (i % 32u);
         return 1;

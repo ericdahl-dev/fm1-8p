@@ -627,10 +627,10 @@ TT_TEST(amp_decay_follows_the_key_below_c2)
              d < (int32_t)((int64_t)(peak - sus) * 376 / 1000));
 }
 
-/* Every envelope time, both envelopes, has one range: 0 to 32 s, as long as
- * the patch table's int16 holds (PG-8X's ATTACK 127 takes 34 s to its peak,
- * docs/patches.md). */
-TT_TEST(envelope_times_share_one_32_second_range)
+/* Every envelope time, both envelopes, runs from 0: decay and release to 32 s
+ * (PG-8X's 127 is 25.6 s), attack to 40 s (PG-8X's ATTACK 127 takes 38.84 s
+ * to its peak; carried as an unsigned 16-bit ms, #437). */
+TT_TEST(envelope_times_ranges)
 {
     static const uint16_t ids[] = {
         FM_PARAM_AMP_ATTACK_MS, FM_PARAM_AMP_DECAY_MS, FM_PARAM_AMP_RELEASE_MS,
@@ -639,7 +639,11 @@ TT_TEST(envelope_times_share_one_32_second_range)
     size_t i;
     for (i = 0; i < sizeof ids / sizeof ids[0]; i++) {
         TT_CHECK_EQ(fm_param_info_get(ids[i])->min, 0);
-        TT_CHECK_EQ(fm_param_info_get(ids[i])->max, 32000);
+        TT_CHECK_EQ(fm_param_info_get(ids[i])->max,
+                    ids[i] == FM_PARAM_AMP_ATTACK_MS || ids[i] == FM_PARAM_FILTER_ENV_ATTACK_MS ? 40000 : 32000);
+        /* the longest at 192 kHz with the most key follow (x 8, note 0 at 1000 per mille) stays under
+         * start_segment's 2^26 samples of tau (env.c): the attack's tau is 0.658 of its time */
+        TT_CHECK((uint64_t)fm_param_info_get(ids[i])->max * 192u * 8u < (1u << 26));
     }
 }
 
@@ -887,7 +891,7 @@ static void run_engine_tests(void)
     TT_RUN(gate_mode_runs_envelope_2_for_the_cutoff);
     TT_RUN(gate_mode_runs_envelope_2_for_the_mix);
     TT_RUN(amp_decay_heads_exponentially_to_sustain_without_undershoot);
-    TT_RUN(envelope_times_share_one_32_second_range);
+    TT_RUN(envelope_times_ranges);
     TT_RUN(set_param_clamps_to_range_and_rejects_unknown_ids);
     TT_RUN(init_rejects_bad_arguments);
     TT_RUN(mix_gain_is_one_constant_at_init_and_at_full_vca_level);
