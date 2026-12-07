@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Patch identity (#445), main loop only: the program playing, its name and whether its user slot still
  * holds what plays, and the user slots (patch_store.h) with their flash. As pattern_now is for the
- * patterns. Every write to a user slot comes here, so "the slot playing was deleted or overwritten" is
- * known in one place. The values themselves (stored, the edit buffer, compare) stay in play for now;
+ * patterns. Every write to a user slot goes through here, so a delete, an import or a bank read back
+ * over the slot playing marks what plays no longer saved in one place; a save of what plays sets the
+ * program (patch_now_set). The values themselves (stored, the edit buffer, compare) stay in play for now;
  * play asks this module which program plays and tells it when another one loads. Plain C, no host code. */
 #ifndef FM1_8P_PATCH_NOW_H
 #define FM1_8P_PATCH_NOW_H

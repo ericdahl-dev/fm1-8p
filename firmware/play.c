@@ -178,11 +178,11 @@ int play_init(play *p)
     p->plib = p->plib_attached = 0;
     p->store_bank = p->store_read = 0;
     pattern_init(&p->pat, &p->seq);
+    patch_now_init(&p->now, PLAY_PROG_P + PATCH_SOUNDTRACK, PATCHES[PATCH_SOUNDTRACK].name);   /* no slots */
     if (fm_engine_init(&p->engine, PLAY_FS, PLAY_VOICES) != FM_OK ||
         fm_engine_set_output_shift(&p->engine, FM_OUT_SHIFT_DEVICE) != FM_OK)   /* the module's gain (#342) */
         return -1;
     p->patch = &PATCHES[PATCH_SOUNDTRACK];
-    patch_now_init(&p->now, PLAY_PROG_P + PATCH_SOUNDTRACK, p->patch->name);
     patch_values(p->patch, p->stored);
     for (i = 0; i < FM_PARAM_COUNT; i++) {
         if (fm_engine_set_param(&p->engine, (uint16_t)i, p->stored[i]) != FM_OK)

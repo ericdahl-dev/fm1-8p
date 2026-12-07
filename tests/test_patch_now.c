@@ -167,6 +167,33 @@ TT_TEST(patch_now_steps_over_the_programs_that_hold_a_patch_and_wraps)
     TT_CHECK_EQ(patch_now_step(&pnw, PLAY_PROGS - 1u, 1), PLAY_PROG_P);
 }
 
+TT_TEST(patch_now_writes_no_slot_before_its_banks_are_read)
+{
+    store_patch s;
+    pnw_setup();
+    TT_CHECK_EQ(patch_now_slot_read(&pnw, 5, &s), 0);
+    patch_now_init(&pnw, 5, "SIX");                    /* slot 5 playing, slots attached, not read yet */
+    patch_now_attach(&pnw, &pnw_lib, &store_fake_io);
+    TT_CHECK_EQ(patch_now_slot_write(&pnw, 6, &s), -1);
+    patch_now_slot_put(&pnw, 5, &s);                   /* nothing to put it in: nothing changes */
+    TT_CHECK(!patch_now_gone(&pnw));
+    TT_CHECK_EQ(patch_now_bank_reload(&pnw, 0), -1);
+    while (patch_now_read_tick(&pnw))
+        ;
+    TT_CHECK(!patch_now_slot_used(&pnw, 6));           /* flash as it was */
+    TT_CHECK_EQ(patch_now_slot_write(&pnw, STORE_USER_SLOTS, &s), -1);   /* past the last slot */
+    TT_CHECK_EQ(patch_now_slot_write(&pnw, 6, &s), 0);
+    TT_CHECK(patch_now_slot_used(&pnw, 6));
+}
+
+TT_TEST(patch_now_without_its_flash_has_no_bank_in_it)
+{
+    pnw_setup();                                       /* bank 0 is in flash */
+    TT_CHECK(patch_now_bank_in_flash(&pnw, 0));
+    patch_now_init(&pnw, PLAY_PROG_P, "P ONE");        /* nothing attached: no flash to ask */
+    TT_CHECK(!patch_now_bank_in_flash(&pnw, 0));
+}
+
 static void run_patch_now_tests(void)
 {
     TT_RUN(patch_now_reads_its_banks_one_a_call_then_its_slots_are_ready);
@@ -178,4 +205,6 @@ static void run_patch_now_tests(void)
     TT_RUN(patch_now_a_bank_read_back_from_flash_leaves_its_playing_slot_no_longer_saved);
     TT_RUN(patch_now_saves_a_bank_and_writes_a_slot_to_flash);
     TT_RUN(patch_now_steps_over_the_programs_that_hold_a_patch_and_wraps);
+    TT_RUN(patch_now_writes_no_slot_before_its_banks_are_read);
+    TT_RUN(patch_now_without_its_flash_has_no_bank_in_it);
 }
