@@ -116,7 +116,7 @@ TT_TEST(syx_attack_127_imports_and_round_trips_past_int16)
     syx_file[7 + 52] = 127;                                   /* ENV-2 ATTACK */
     TT_CHECK(want > 32767);
     TT_CHECK_EQ(syx_send(syx_file, n, 11, 256), SYX_OK);
-    TT_CHECK_EQ(store_slot_read(ui_p.lib, 0, &out), 0);
+    TT_CHECK_EQ(patch_now_slot_read(play_program(&ui_p), 0, &out), 0);
     TT_CHECK_EQ(out.v[FM_PARAM_FILTER_ENV_ATTACK_MS], want);
     TT_CHECK_EQ(out.v[FM_PARAM_AMP_ATTACK_MS], want);
     TT_CHECK_EQ(syx_tick(&syx_im, &ui_p), SYX_TICK_WRITTEN);
