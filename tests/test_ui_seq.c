@@ -776,26 +776,6 @@ TT_TEST(seq_roll_stop_clears_the_playhead)
     TT_CHECK(ui_seq_roll_take(&ui_u) & (1u << 2));
 }
 
-/* A queued pattern taking over at the pass's end redraws the whole roll and the readout */
-TT_TEST(seq_roll_redraws_whole_when_the_next_pattern_takes_over)
-{
-    uint32_t d;
-    ui_setup();
-    ui_tap(UI_BTN_SEQ, 1000);
-    ui_tap(UI_BTN_PLAY, 1100);
-    seq_render_to(0);
-    ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, 1, 1200);    /* NEXT PATTERN 12 */
-    seq_render_to(15);
-    (void)ui_take(&ui_u, 1300);
-    (void)ui_seq_roll_take(&ui_u);
-    seq_render_to(0);                                         /* the pass ends: 12 plays */
-    (void)pattern_takeover(play_patterns(&ui_p));                                 /* (the module's main loop) */
-    TT_CHECK_EQ(pattern_running(play_patterns(&ui_p), 0), 1u);
-    d = ui_take(&ui_u, 1400);
-    TT_CHECK(d & UI_D_FOCUS);
-    TT_CHECK_EQ(ui_seq_roll_take(&ui_u), 0xFFFFu);
-}
-
 /* #324, Codex P3: a knob turned right after a takeover, before any other main-loop call, changes the
  * pattern that now runs from its own value: B's SWING one up, not A's */
 TT_TEST(seq_turn_right_after_a_takeover_starts_from_the_new_pattern)
@@ -2708,7 +2688,6 @@ static void run_ui_seq_tests(void)
     TT_RUN(seq_roll_redraws_whole_on_a_pattern_load);
     TT_RUN(seq_roll_redraws_whole_on_length_tie_and_rest);
     TT_RUN(seq_roll_stop_clears_the_playhead);
-    TT_RUN(seq_roll_redraws_whole_when_the_next_pattern_takes_over);
     TT_RUN(seq_turn_right_after_a_takeover_starts_from_the_new_pattern);
     TT_RUN(seq_turn_with_a_takeover_before_its_write_changes_the_new_pattern);
     TT_RUN(seq_lfo_move_right_after_a_takeover_toggles_the_new_pattern);

@@ -39,7 +39,9 @@ void inst_host_led(uint32_t button, uint32_t v) { rec_put(REC_LED, button, v, 0)
 void inst_host_key_led(uint32_t k, uint32_t v) { rec_put(REC_KEY_LED, k, v, 0); }
 void inst_host_key_base(int32_t note) { rec_put(REC_KEY_BASE, (uint32_t)note, 0, 0); }
 void inst_host_sense(uint32_t curve) { rec_put(REC_SENSE, curve, 0, 0); }
-void inst_host_paint(uint32_t full) { rec_put(REC_PAINT, full, 0, 0); }
+static inst inst_i;
+/* a paint: the full flag and the theme the screen is in as it paints */
+void inst_host_paint(uint32_t full) { rec_put(REC_PAINT, full, ui_theme_shown(&inst_i.u), 0); }
 uint32_t inst_host_paint_idle(void) { return rec_idle; }
 void inst_host_log(const char *s, uint32_t v)
 {
@@ -72,8 +74,7 @@ static uint32_t rec_midi_is(uint32_t i, uint32_t st, uint32_t d1, uint32_t d2)
     return r && r->a == st && r->b == d1 && r->c == d2;
 }
 
-/* the instrument under test: static, as the host keeps it (the engine's 8.8 KiB) */
-static inst inst_i;
+/* (inst_i, above: the instrument under test, static as the host keeps it: the engine's 8.8 KiB) */
 
 /* a fresh instrument without banks or settings, past the boot */
 static void inst_setup(void)
@@ -441,6 +442,122 @@ TT_TEST(save_of_a_patch_follows_a_program_change_while_open)
     TT_CHECK(strcmp(out.name, "SOUNDTRACK") == 0);            /* under the name SAVE had */
 }
 
+/* ---------------------------------------------------------------- the main loop's pass */
+/* The first pass loads GLO's settings from the host's record, before it paints (the screen comes up in
+ * its theme), and sets seq's clock source and clock out from them; later passes don't load it again */
+TT_TEST(inst_first_pass_loads_settings_once)
+{
+    static const uint8_t pairs[] = {3, 1, 4, 1, 12, UI_THEME_NIGHT};   /* G13 INT, G14 ON, NIGHT */
+    static const uint8_t day[] = {12, UI_THEME_MEMBRANE};
+    seq *s;
+    const rec_out *r;
+    set_host_record(pairs, 3);
+    rec_reset();
+    TT_CHECK_EQ(inst_init(&inst_i, 0, &set_fake_io), 0);
+    s = play_seq(inst_play(&inst_i));
+    TT_CHECK_EQ(ui_theme_shown(&inst_i.u), (uint32_t)UI_THEME_MEMBRANE);
+    inst_pass(&inst_i, 0);
+    r = rec_nth(REC_PAINT, 0);
+    TT_CHECK(r && r->b == UI_THEME_NIGHT);
+    TT_CHECK_EQ(s->clk_src, (uint8_t)SEQ_CLK_INT);
+    TT_CHECK_EQ(s->out_want, 1u);
+    set_host_record(day, 1);
+    inst_pass(&inst_i, 0);
+    TT_CHECK_EQ(inst_i.u.set.theme, (uint32_t)UI_THEME_NIGHT);
+}
+
+/* G31: the host's velocity curve is sent when it changes, once */
+TT_TEST(inst_pass_sends_the_velocity_curve_once_per_change)
+{
+    inst_setup_played();
+    inst_pass(&inst_i, 0);
+    TT_CHECK_EQ(rec_count(REC_SENSE), 0u);                    /* 100 %: the host's own, as it starts */
+    inst_i.u.set.vel_curve_pct = 150;
+    inst_pass(&inst_i, 0);
+    inst_pass(&inst_i, 0);
+    TT_CHECK_EQ(rec_count(REC_SENSE), 1u);
+    TT_CHECK_EQ(rec_nth(REC_SENSE, 0)->a, (UI_SENSE_CURVE_HOST * 150u + 50u) / 100u);
+}
+
+/* A full pass (the host's: back from its picker) sends every LED, OCT's and the sections' before the
+ * paint, the keys' after it */
+TT_TEST(inst_full_pass_sends_every_led_then_paints)
+{
+    uint32_t i, paint_at = REC_MAX;
+    inst_setup_played();
+    inst_pass(&inst_i, 0);
+    rec_reset();
+    inst_pass(&inst_i, 1);
+    TT_CHECK_EQ(rec_count(REC_PAINT), 1u);
+    TT_CHECK_EQ(rec_nth(REC_PAINT, 0)->a, 1u);
+    TT_CHECK_EQ(rec_count(REC_LED), 2u + 9u);
+    TT_CHECK_EQ(rec_count(REC_KEY_LED), PLAY_KEYS);
+    TT_CHECK_EQ(rec_count(REC_KEY_BASE), 1u);
+    for (i = 0; i < rec_n; i++)
+        if (rec[i].kind == REC_PAINT)
+            paint_at = i;
+    for (i = 0; i < rec_n; i++) {
+        if (rec[i].kind == REC_LED)
+            TT_CHECK(i < paint_at);
+        if (rec[i].kind == REC_KEY_LED)
+            TT_CHECK(i > paint_at);
+    }
+}
+
+/* GLO and the store together, as the passes run them: THEME turned to NIGHT on its page is saved once
+ * settled and silent, and a fresh unit loads it back. */
+TT_TEST(settings_glo_change_saves_and_loads_back)
+{
+    uint32_t ms = 1000;
+    set_host_blank();
+    rec_reset();
+    TT_CHECK_EQ(inst_init(&inst_i, 0, &set_fake_io), 0);
+    rec_ms = ms;
+    inst_pass(&inst_i, 0);                                    /* the first: no record, the defaults */
+    inst_panel(&inst_i, UI_EV_ENC | UI_ENC_SELECT, 0);       /* past the boot */
+    inst_tap(UI_BTN_GLO, ms);
+    rec_ms = ms + 100u;
+    inst_panel(&inst_i, UI_EV_ENC | UI_ENC_SELECT, 2);       /* G31..G34 */
+    rec_ms = ms + 200u;
+    inst_panel(&inst_i, UI_EV_ENC | UI_ENC_KNOB4, 1);        /* G34 THEME: NIGHT PANEL */
+    TT_CHECK_EQ(inst_i.u.set.theme, (uint32_t)UI_THEME_NIGHT);
+    rec_ms = ms + 1000u;
+    inst_pass(&inst_i, 0);
+    TT_CHECK_EQ(set_host_saves, 0u);                          /* not settled yet */
+    rec_ms = ms + 2200u;
+    inst_pass(&inst_i, 0);
+    TT_CHECK_EQ(set_host_saves, 1u);
+    TT_CHECK_EQ(inst_init(&inst_i, 0, &set_fake_io), 0);     /* power off and on */
+    TT_CHECK_EQ(inst_i.u.set.theme, (uint32_t)UI_THEME_MEMBRANE);
+    inst_pass(&inst_i, 0);
+    TT_CHECK_EQ(inst_i.u.set.theme, (uint32_t)UI_THEME_NIGHT);
+}
+
+/* A queued pattern taking over at the pass's end redraws the whole roll and the readout: the main
+ * loop's pass takes it in */
+TT_TEST(seq_roll_redraws_whole_when_the_next_pattern_takes_over)
+{
+    uint32_t d;
+    play *p;
+    inst_setup_played();
+    p = inst_play(&inst_i);
+    inst_tap(UI_BTN_SEQ, 1000);
+    inst_tap(UI_BTN_PLAY, 1100);
+    inst_render_to(0);
+    rec_ms = 1200;
+    inst_panel(&inst_i, UI_EV_ENC | UI_ENC_PRESETS, 1);      /* NEXT PATTERN 12 */
+    inst_render_to(15);
+    (void)ui_take(&inst_i.u, 1300);
+    (void)ui_seq_roll_take(&inst_i.u);
+    inst_render_to(0);                                        /* the pass ends: 12 plays */
+    rec_ms = 1350;
+    inst_pass(&inst_i, 0);
+    TT_CHECK_EQ(pattern_running(play_patterns(p), 0), 1u);
+    d = ui_take(&inst_i.u, 1400);
+    TT_CHECK(d & UI_D_FOCUS);
+    TT_CHECK_EQ(ui_seq_roll_take(&inst_i.u), 0xFFFFu);
+}
+
 static void run_instrument_tests(void)
 {
     TT_RUN(inst_key_sends_its_note_on_and_off_on_g12s_channel);
@@ -459,4 +576,9 @@ static void run_instrument_tests(void)
     TT_RUN(inst_midi_cc_on_the_map_sets_its_param);
     TT_RUN(inst_midi_clock_byte_in_sends_clock_out_at_once);
     TT_RUN(save_of_a_patch_follows_a_program_change_while_open);
+    TT_RUN(inst_first_pass_loads_settings_once);
+    TT_RUN(inst_pass_sends_the_velocity_curve_once_per_change);
+    TT_RUN(inst_full_pass_sends_every_led_then_paints);
+    TT_RUN(settings_glo_change_saves_and_loads_back);
+    TT_RUN(seq_roll_redraws_whole_when_the_next_pattern_takes_over);
 }

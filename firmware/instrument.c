@@ -19,7 +19,7 @@ void inst_key_leds(inst *I, uint32_t all)
 }
 
 /* OCT- / OCT+: lit off center; an SMK-37's outer keys go on from key 0's note */
-void inst_octave_shown(inst *I)
+static void inst_octave_shown(inst *I)
 {
     inst_host_led(INST_BTN_OCT_DOWN, play_oct_led(&I->p, PLAY_OCT_DOWN));
     inst_host_led(INST_BTN_OCT_UP, play_oct_led(&I->p, PLAY_OCT_UP));
@@ -27,7 +27,7 @@ void inst_octave_shown(inst *I)
 }
 
 /* the section buttons and EDIT, as ui_led says (sent when one changes, and all on a full pass) */
-void inst_page_leds(inst *I, uint32_t all)
+static void inst_page_leds(inst *I, uint32_t all)
 {
     static const uint8_t BTN[] = {UI_BTN_SEL, UI_BTN_ENV, UI_BTN_LFO, UI_BTN_FX, UI_BTN_EDIT, UI_BTN_GLO,
                                   UI_BTN_SEQ, UI_BTN_PLAY, UI_BTN_REC};
@@ -43,7 +43,7 @@ void inst_page_leds(inst *I, uint32_t all)
 
 /* G22 CC SEND: a knob turn out as its CC on G12's channel, at most one every UI_CC_OUT_MS (ui_cc_out);
  * asked after each event and each pass, so the last value of a fast turn still goes */
-void inst_cc_send(inst *I)
+static void inst_cc_send(inst *I)
 {
     uint32_t cc, v, pc;
     if (ui_cc_out(&I->u, inst_host_ms(), &cc, &v))
@@ -61,10 +61,35 @@ void inst_clock_out(inst *I)
         inst_host_midi(b, 0, 0);
 }
 
+/* G31 VELOCITY CURVE: the host's sensing at its own defaults but the curve, sent when it changes */
+static void sense_curve(inst *I)
+{
+    uint32_t c = ui_sense_curve(&I->u);
+    if (c == I->curve_sent)
+        return;
+    I->curve_sent = c;
+    inst_host_sense(c);
+}
+
+/* A SysEx import (syx_import.c) waiting to be written: written when silent, its note shown */
+static void import_tick(inst *I)
+{
+    char s[24];
+    uint32_t t = syx_tick(&I->imp, &I->p);
+    if (t == SYX_TICK_NONE)
+        return;
+    syx_note(&I->imp, s);
+    ui_note(&I->u, s, inst_host_ms());
+    inst_host_log(t == SYX_TICK_WRITTEN ? "fm1-8p: import written, tones" : "fm1-8p: import NOT written, tones",
+                  I->imp.count);
+}
+
 int inst_init(inst *I, const store_io *flash, const settings_io *set)
 {
     I->keys_down = 0;
     I->set = set;
+    I->set_loaded = 0;                          /* read on the first pass, as the slots */
+    I->curve_sent = UI_SENSE_CURVE_HOST;        /* (the host starts each module at its own curve) */
     syx_init(&I->imp);
     if (play_init(&I->p) != 0)
         return 1;
@@ -149,6 +174,36 @@ void inst_midi(inst *I, uint32_t st, uint32_t d1, uint32_t d2)
         return;
     }
     play_midi(&I->p, st, d1, d2);
+}
+
+void inst_pass(inst *I, uint32_t full)
+{
+    inst_clock_out(I);                          /* (#286: first, before a paint's time) */
+    if (!I->set_loaded) {                       /* the first: GLO's settings (the boot screen's THEME too) */
+        settings_load(&I->u.set, I->set);
+        I->u.shown_theme = I->u.set.theme;      /* (shown at once: the boot draws in it, no switch after) */
+        seq_set_clock_source(play_seq(&I->p), I->u.set.clock_src);   /* (G13, #38) */
+        seq_set_clock_out(play_seq(&I->p), I->u.set.clock_out);      /* (G14, #286) */
+        I->set_loaded = 1;
+    }
+    if (play_store_pending(&I->p))
+        return;                                 /* the first passes: the boot screen (the host's) */
+    ui_boot_loaded(&I->u);                      /* (all read: the boot screen may end) */
+    (void)pattern_takeover(play_patterns(&I->p));   /* a queued pattern that took over (#40, #324) */
+    seq_clock_poll(play_seq(&I->p), inst_host_ticks());   /* a MIDI clock gone stops what it ran (#38) */
+    (void)settings_tick(&I->u.set, &I->u.set_dirty, I->u.set_changed_ms, inst_host_ms(), play_silent(&I->p),
+                        I->set);
+    import_tick(I);
+    sense_curve(I);                             /* (G31, loaded or turned) */
+    if (full) {
+        inst_octave_shown(I);                   /* (back from the host's picker, which had the LEDs) */
+        inst_page_leds(I, 1);
+    }
+    inst_host_paint(full);
+    inst_cc_send(I);
+    if (!full)
+        inst_page_leds(I, 0);                   /* a change ui_take made: compare, the EDIT blink, PLAY's beat */
+    inst_key_leds(I, full);                     /* (the playhead, the blinks) */
 }
 
 play *inst_play(inst *I)

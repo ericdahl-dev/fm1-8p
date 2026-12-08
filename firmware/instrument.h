@@ -27,6 +27,8 @@ typedef struct {
     uint8_t out_st[PLAY_KEYS];          /* each held key's note-off status: its note-on's channel */
     uint8_t key_sent[PLAY_KEYS];        /* the key LEDs as last sent */
     uint8_t led_sent[16];               /* the section LEDs as last sent, by button id */
+    uint32_t set_loaded;                /* 1 once the first pass loaded GLO's settings */
+    uint32_t curve_sent;                /* G31: the velocity curve the host has */
 } inst;
 
 /* At the host's init: the engine and the pages, the boot screen begun. flash: the host's banks (0: a
@@ -40,15 +42,16 @@ void inst_panel(inst *I, uint32_t ev, int32_t arg);
 /* a MIDI message in (USB, Bluetooth or the jack, all alike): on G11's channel, notes, CCs on the map,
  * program change, and the real-time bytes (seq's MIDI clock) */
 void inst_midi(inst *I, uint32_t st, uint32_t d1, uint32_t d2);
+/* The main loop's pass (the host's draw): the clock out due, GLO's settings on the first, then the
+ * pattern takeover, the clock's time out, the settings' save, an import waiting, the velocity curve, the
+ * paint and the LEDs (full: every LED and the whole screen). While the banks are still to read it stops
+ * after the settings: the host's boot screen runs then. */
+void inst_pass(inst *I, uint32_t full);
 /* the engine, for the host's render() (play_render) and draw.c */
 play *inst_play(inst *I);
-/* the main loop's pieces the host's draw() still calls: the key and section LEDs that changed (all:
- * every one), OCT's LEDs and key 0's note, a knob's CC or a panel load's PC due */
+/* the main loop's pieces the host's boot screen and release() still call: the key LEDs that changed
+ * (all: every one), G14's clock out due */
 void inst_key_leds(inst *I, uint32_t all);
-void inst_page_leds(inst *I, uint32_t all);
-void inst_octave_shown(inst *I);
-void inst_cc_send(inst *I);
-/* G14 CLOCK OUT: the clock, start and stop due, sent */
 void inst_clock_out(inst *I);
 
 /* The host's outputs, defined once per binary. Main loop only. */

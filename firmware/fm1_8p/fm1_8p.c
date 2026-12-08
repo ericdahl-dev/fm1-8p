@@ -83,18 +83,6 @@ static void ui_ev(uint32_t ev, int32_t arg)
 
 /* GLO's settings (settings_store.c): the host's settings record for this module, which the host
  * writes to flash itself (2 s after the last change, no key held, no note in) */
-static uint32_t set_loaded;
-/* G31 VELOCITY CURVE: the host's sensing at its own defaults (fm1-dock dock.c sense_defaults: on,
- * DRIVE 2, ceiling 1000) but the curve, sent when it changes; a host before sense_set: nothing */
-static uint32_t curve_sent;
-static void sense_curve(void)
-{
-    uint32_t c = ui_sense_curve(&I.u);
-    if (c == curve_sent || !HB_HOST_HAS(H, sense_set) || !H->sense_set)
-        return;
-    curve_sent = c;
-    H->sense_set(1, UI_SENSE_DRIVE_HOST, c, UI_SENSE_CEIL_HOST);
-}
 static int set_load(void *ctx, void *p, uint32_t n)
 {
     (void)ctx;
@@ -108,18 +96,6 @@ static void set_save(void *ctx, const void *p, uint32_t n)
 static const settings_io SETTINGS = { set_load, set_save, 0 };
 
 /* A SysEx import (firmware/syx_import.c): fm1-dock's MODULE frames of a file from the computer */
-static syx_import IMP;
-static void import_tick(void)
-{
-    char s[24];
-    uint32_t t = syx_tick(&I.imp, &I.p);
-    if (t == SYX_TICK_NONE)
-        return;
-    syx_note(&I.imp, s);
-    ui_note(&I.u, s, H->ms());
-    H->log_u32(t == SYX_TICK_WRITTEN ? "fm1-8p: import written, tones" : "fm1-8p: import NOT written, tones",
-               I.imp.count);
-}
 static int data(const uint8_t *p, uint32_t n)
 {
     int rc = syx_data(&I.imp, &I.p, p, n, ui_import_busy(&I.u));
@@ -137,24 +113,10 @@ static int data(const uint8_t *p, uint32_t n)
     return rc;
 }
 
-/* The host calls draw() from its main loop: the LEDs on a full redraw, then the screen (draw.c) */
+/* The host calls draw() from its main loop: the instrument's pass (the LEDs, then the screen, draw.c) */
 static void draw(uint32_t full)
 {
-    inst_clock_out(&I);                         /* (#286: first, before a draw call's time) */
-#ifdef FM1_DEBUG
-    if (rate_done == 1u) {                      /* #13: Hz = frames x 24000000 / ticks */
-        rate_done = 2u;
-        H->log_u32("fm1-8p RATE frames", rate_frames);
-        H->log_u32("fm1-8p RATE ticks (24 MHz)", rate_dt);
-    }
-#endif
-    if (!set_loaded) {                          /* the first: GLO's settings (the boot screen's THEME too) */
-        settings_load(&I.u.set, &SETTINGS);
-        I.u.shown_theme = I.u.set.theme;            /* (shown at once: the boot draws in it, no switch after) */
-        seq_set_clock_source(play_seq(&I.p), I.u.set.clock_src);   /* (G13, #38) */
-        seq_set_clock_out(play_seq(&I.p), I.u.set.clock_out);      /* (G14, #286) */
-        set_loaded = 1;
-    }
+    inst_pass(&I, full);
     if (play_store_pending(&I.p)) {               /* the first draws: the boot screen, and between */
         static uint32_t full_held;              /* its parts a flash bank each (#50) */
         full_held |= full;
@@ -169,23 +131,14 @@ static void draw(uint32_t full)
             }
         }
         inst_key_leds(&I, 0);                   /* (the boot's sweep) */
-        return;
     }
-    ui_boot_loaded(&I.u);                         /* (all read: the boot screen may end) */
-    (void)pattern_takeover(play_patterns(&I.p));  /* a queued pattern that took over (#40, #324) */
-    seq_clock_poll(play_seq(&I.p), H->ticks());   /* a MIDI clock gone stops what it ran (#38) */
-    (void)settings_tick(&I.u.set, &I.u.set_dirty, I.u.set_changed_ms, H->ms(), play_silent(&I.p), &SETTINGS);
-    import_tick();
-    sense_curve();                              /* (G31, loaded or turned) */
-    if (full) {
-        inst_octave_shown(&I);                  /* (back from the picker, which had the LEDs) */
-        inst_page_leds(&I, 1);
+#ifdef FM1_DEBUG
+    if (rate_done == 1u) {                      /* #13: Hz = frames x 24000000 / ticks */
+        rate_done = 2u;
+        H->log_u32("fm1-8p RATE frames", rate_frames);
+        H->log_u32("fm1-8p RATE ticks (24 MHz)", rate_dt);
     }
-    ui_draw_frame(full);
-    inst_cc_send(&I);
-    if (!full)
-        inst_page_leds(&I, 0);                  /* a change ui_take made: compare, the EDIT blink, PLAY's beat */
-    inst_key_leds(&I, full);                    /* (the playhead, the blinks) */
+#endif
 }
 
 /* The user slots (patch_store.c): fm1-dock's banks 1 and 2, found by this module's name; the pattern
@@ -205,8 +158,6 @@ static const store_io FLASH = { bank_load, bank_save, 0 };
 static int init(const hb_host_t *h)
 {
     H = h;
-    set_loaded = 0;                             /* read on the first draw, as the slots */
-    curve_sent = UI_SENSE_CURVE_HOST;           /* (the host starts each module at its own curve) */
     ui_draw_init(h, inst_play(&I), &I.u);
     if (inst_init(&I, HB_HOST_HAS(H, bank_free) ? &FLASH : 0, &SETTINGS) != 0) {
         H->log("fm1-8p: engine init failed");
