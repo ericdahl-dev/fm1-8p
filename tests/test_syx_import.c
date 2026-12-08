@@ -1,6 +1,7 @@
 /* The SysEx import (firmware/syx_import.c): a file of JX-8P tones from the computer into the user
  * slots, frame by frame as fm1-dock hands them over. Synthetic tones only: the factory dump's. */
 #include "../firmware/syx_import.h"
+#include "../firmware/jx8p_tables.h"
 
 static syx_import syx_im;
 static uint8_t syx_file[SYX_FILE_MAX + 64u];
@@ -88,17 +89,41 @@ TT_TEST(syx_a_dump_fills_the_slots_from_arg_and_writes_the_bank_once)
     n += syx_apr(syx_file + n, 1, 0x0F);
     n += syx_pw(syx_file + n, 1);
     TT_CHECK_EQ(syx_send(syx_file, n, 11, 256), SYX_OK);
-    TT_CHECK_EQ(store_slot_read(ui_p.lib, 0, &out), 0);
+    TT_CHECK_EQ(patch_now_slot_read(play_program(&ui_p), 0, &out), 0);
     TT_CHECK(strcmp(out.name, PATCHES[0].name) == 0);
-    TT_CHECK_EQ(store_slot_read(ui_p.lib, 1, &out), 0);
+    TT_CHECK_EQ(patch_now_slot_read(play_program(&ui_p), 1, &out), 0);
     TT_CHECK(strcmp(out.name, PATCHES[1].name) == 0);
-    TT_CHECK(!store_slot_used(ui_p.lib, 2));
+    TT_CHECK(!patch_now_slot_used(play_program(&ui_p), 2));
     TT_CHECK_EQ(store_flash.saves, 0u);
     TT_CHECK_EQ(syx_tick(&syx_im, &ui_p), SYX_TICK_WRITTEN);
     TT_CHECK_EQ(store_flash.saves, 1u);
     TT_CHECK(strcmp(syx_flash_name(1), PATCHES[1].name) == 0);
     TT_CHECK_EQ(syx_tick(&syx_im, &ui_p), SYX_TICK_NONE);
     TT_CHECK_EQ(store_flash.saves, 1u);
+}
+
+/* ENV ATTACK 127 on both envelopes (PG-8X's 38.84 s, past int16's 32767 ms: carried as an unsigned 16-bit ms,
+ * #437) comes in as the converter's attack time, in RAM and through flash: a slot read back from a library loaded
+ * fresh holds it, not a wrapped negative clamped to 0. */
+TT_TEST(syx_attack_127_imports_and_round_trips_past_int16)
+{
+    static store_patch out;
+    const int32_t want = JX8P_AT_U(JX8P_ATTACK_MS, 127);
+    uint32_t n;
+    syx_setup();
+    n = syx_apr(syx_file, 0, 0x0F);
+    syx_file[7 + 47] = 127;                                   /* ENV-1 ATTACK */
+    syx_file[7 + 52] = 127;                                   /* ENV-2 ATTACK */
+    TT_CHECK(want > 32767);
+    TT_CHECK_EQ(syx_send(syx_file, n, 11, 256), SYX_OK);
+    TT_CHECK_EQ(patch_now_slot_read(play_program(&ui_p), 0, &out), 0);
+    TT_CHECK_EQ(out.v[FM_PARAM_FILTER_ENV_ATTACK_MS], want);
+    TT_CHECK_EQ(out.v[FM_PARAM_AMP_ATTACK_MS], want);
+    TT_CHECK_EQ(syx_tick(&syx_im, &ui_p), SYX_TICK_WRITTEN);
+    store_lib_load(&store_lib_b, &store_fake_io);
+    TT_CHECK_EQ(store_slot_read(&store_lib_b, 0, &out), 0);
+    TT_CHECK_EQ(out.v[FM_PARAM_FILTER_ENV_ATTACK_MS], want);
+    TT_CHECK_EQ(out.v[FM_PARAM_AMP_ATTACK_MS], want);
 }
 
 /* n factory tones (t, t+1, ... wrapping at 32) as single APR messages from f: the length */
@@ -114,7 +139,7 @@ static uint32_t syx_tones(uint8_t *f, uint32_t t, uint32_t n)
 static int syx_empty(uint32_t s0, uint32_t s1)
 {
     for (; s0 <= s1; s0++)
-        if (store_slot_used(ui_p.lib, s0))
+        if (patch_now_slot_used(play_program(&ui_p), s0))
             return 0;
     return 1;
 }
@@ -134,7 +159,7 @@ TT_TEST(syx_arg_is_a_panel_slot_and_none_is_refused)
         TT_CHECK_EQ(syx_send(syx_file, n, bad[i], 256), SYX_E_SLOT);
     TT_CHECK(syx_empty(0, 63));
     TT_CHECK_EQ(syx_send(syx_file, n, 88, 256), SYX_OK);
-    TT_CHECK_EQ(store_slot_read(ui_p.lib, 63, &out), 0);
+    TT_CHECK_EQ(patch_now_slot_read(play_program(&ui_p), 63, &out), 0);
     TT_CHECK(strcmp(out.name, PATCHES[0].name) == 0);
     TT_CHECK(syx_empty(0, 62));
     TT_CHECK_EQ(syx_send(syx_file, n, 0, 256), SYX_E_BUSY);   /* (63's bank still waits) */
@@ -142,13 +167,13 @@ TT_TEST(syx_arg_is_a_panel_slot_and_none_is_refused)
     syx_init(&syx_im);
     TT_CHECK_EQ(syx_send(syx_file, n, 0, 256), SYX_E_SLOT);
     TT_CHECK_EQ(syx_send(syx_file, n, 21, 256), SYX_OK);       /* 21 is slot 9 */
-    TT_CHECK(store_slot_used(ui_p.lib, 8));
+    TT_CHECK(patch_now_slot_used(play_program(&ui_p), 8));
     TT_CHECK_EQ(syx_tick(&syx_im, &ui_p), SYX_TICK_WRITTEN);
     TT_CHECK_EQ(syx_send(syx_file, n, 148, 256), SYX_OK);      /* B48 is slot 95 */
-    TT_CHECK_EQ(store_slot_read(ui_p.lib, 95, &out), 0);
+    TT_CHECK_EQ(patch_now_slot_read(play_program(&ui_p), 95, &out), 0);
     TT_CHECK_EQ(syx_tick(&syx_im, &ui_p), SYX_TICK_WRITTEN);
     TT_CHECK_EQ(syx_send(syx_file, n, 111, 256), SYX_OK);      /* B11 is slot 64 */
-    TT_CHECK(store_slot_used(ui_p.lib, 64));
+    TT_CHECK(patch_now_slot_used(play_program(&ui_p), 64));
 }
 
 /* Tones past A88 go on into bank B (B11, B12, ...); past B48 they are left out (counted). Only the
@@ -162,11 +187,11 @@ TT_TEST(syx_tones_past_88_are_left_out)
     TT_CHECK_EQ(syx_send(syx_file, n, 81, 256), SYX_OK);
     TT_CHECK_EQ(syx_im.count, 10u);
     TT_CHECK_EQ(syx_im.dropped, 0u);
-    TT_CHECK_EQ(store_slot_read(ui_p.lib, 64, &out), 0);          /* B11 */
+    TT_CHECK_EQ(patch_now_slot_read(play_program(&ui_p), 64, &out), 0);          /* B11 */
     TT_CHECK(strcmp(out.name, PATCHES[8].name) == 0);
-    TT_CHECK_EQ(store_slot_read(ui_p.lib, 65, &out), 0);
+    TT_CHECK_EQ(patch_now_slot_read(play_program(&ui_p), 65, &out), 0);
     TT_CHECK(strcmp(out.name, PATCHES[9].name) == 0);
-    TT_CHECK(!store_slot_used(ui_p.lib, 66));
+    TT_CHECK(!patch_now_slot_used(play_program(&ui_p), 66));
     while (syx_tick(&syx_im, &ui_p) == SYX_TICK_NONE) {}
     TT_CHECK_EQ(store_flash.len[1], -1);                          /* A11..A48 not touched */
     TT_CHECK(store_flash.len[2] > 0 && store_flash.len[5] > 0);
@@ -177,14 +202,14 @@ TT_TEST(syx_tones_past_88_are_left_out)
     TT_CHECK_EQ(syx_send(syx_file, n, 141, 256), SYX_OK);         /* B41..B48: 8 in, 2 left out */
     TT_CHECK_EQ(syx_im.count, 8u);
     TT_CHECK_EQ(syx_im.dropped, 2u);
-    TT_CHECK_EQ(store_slot_read(ui_p.lib, 95, &out), 0);
+    TT_CHECK_EQ(patch_now_slot_read(play_program(&ui_p), 95, &out), 0);
     TT_CHECK(strcmp(out.name, PATCHES[7].name) == 0);
     syx_setup();
     n = syx_tones(syx_file, 0, 8);
     TT_CHECK_EQ(syx_send(syx_file, n, 81, 256), SYX_OK);       /* A81..A88: bank 2 alone */
-    TT_CHECK_EQ(store_slot_read(ui_p.lib, 56, &out), 0);
+    TT_CHECK_EQ(patch_now_slot_read(play_program(&ui_p), 56, &out), 0);
     TT_CHECK(strcmp(out.name, PATCHES[0].name) == 0);
-    TT_CHECK_EQ(store_slot_read(ui_p.lib, 63, &out), 0);
+    TT_CHECK_EQ(patch_now_slot_read(play_program(&ui_p), 63, &out), 0);
     TT_CHECK(strcmp(out.name, PATCHES[7].name) == 0);
     TT_CHECK(syx_empty(0, 55));
     TT_CHECK_EQ(syx_tick(&syx_im, &ui_p), SYX_TICK_WRITTEN);
@@ -258,7 +283,7 @@ TT_TEST(syx_any_chunking_gives_the_same_slots)
         n += syx_pw(syx_file + n, 3);
         TT_CHECK_EQ(syx_send(syx_file, n, 11, chunk), SYX_OK);
         TT_CHECK_EQ(syx_im.count, 3u);
-        TT_CHECK_EQ(store_slot_read(ui_p.lib, 2, &out), 0);
+        TT_CHECK_EQ(patch_now_slot_read(play_program(&ui_p), 2, &out), 0);
         TT_CHECK(strcmp(out.name, PATCHES[7].name) == 0);
     }
 }
@@ -364,7 +389,7 @@ TT_TEST(syx_busy_refuses_the_file)
     TT_CHECK(syx_empty(0, 63));
     TT_CHECK_EQ(syx_send(syx_file, n, 11, 256), SYX_OK);
     TT_CHECK_EQ(syx_send(syx_file, n, 21, 256), SYX_E_BUSY);   /* the first still waits */
-    TT_CHECK(!store_slot_used(ui_p.lib, 8));
+    TT_CHECK(!patch_now_slot_used(play_program(&ui_p), 8));
 }
 
 /* A bank that fails to write: FAILED, and its slots hold what flash has (the patch saved there
@@ -377,16 +402,16 @@ TT_TEST(syx_a_failed_write_leaves_the_slots_as_flash_has_them)
     patch_values(&PATCHES[20], keep.v);
     memcpy(keep.name, "KEEP ME", 8);
     for (i = 8; i <= STORE_NAME_LEN; i++) keep.name[i] = 0;
-    TT_CHECK_EQ(store_slot_write(ui_p.lib, ui_p.io, 1, &keep), 0);
+    TT_CHECK_EQ(patch_now_slot_write(play_program(&ui_p), 1, &keep), 0);
     n = syx_tones(syx_file, 0, 3);
     TT_CHECK_EQ(syx_send(syx_file, n, 11, 256), SYX_OK);
-    TT_CHECK_EQ(store_slot_read(ui_p.lib, 1, &out), 0);
+    TT_CHECK_EQ(patch_now_slot_read(play_program(&ui_p), 1, &out), 0);
     TT_CHECK(strcmp(out.name, PATCHES[1].name) == 0);
     store_flash.fail = 1;
     TT_CHECK_EQ(syx_tick(&syx_im, &ui_p), SYX_TICK_FAILED);
-    TT_CHECK_EQ(store_slot_read(ui_p.lib, 1, &out), 0);
+    TT_CHECK_EQ(patch_now_slot_read(play_program(&ui_p), 1, &out), 0);
     TT_CHECK(strcmp(out.name, "KEEP ME") == 0);
-    TT_CHECK(!store_slot_used(ui_p.lib, 0));
+    TT_CHECK(!patch_now_slot_used(play_program(&ui_p), 0));
     store_flash.fail = 0;
     TT_CHECK_EQ(syx_send(syx_file, n, 11, 256), SYX_OK);        /* not busy after */
 }
@@ -400,12 +425,12 @@ TT_TEST(syx_an_import_over_the_slot_playing_leaves_it_edited)
     patch_values(&PATCHES[20], keep.v);
     memcpy(keep.name, "KEEP ME", 8);
     for (i = 8; i <= STORE_NAME_LEN; i++) keep.name[i] = 0;
-    TT_CHECK_EQ(store_slot_write(ui_p.lib, ui_p.io, 2, &keep), 0);
+    TT_CHECK_EQ(patch_now_slot_write(play_program(&ui_p), 2, &keep), 0);
     TT_CHECK_EQ(play_load_prog(&ui_p, 2), 0);
-    TT_CHECK_EQ(ui_p.prog_gone, 0u);
+    TT_CHECK_EQ(patch_now_gone(play_program(&ui_p)), 0u);
     n = syx_tones(syx_file, 0, 2);
     TT_CHECK_EQ(syx_send(syx_file, n, 12, 256), SYX_OK);       /* 12, 13: slot 2 is 13 */
-    TT_CHECK_EQ(ui_p.prog_gone, 1u);
+    TT_CHECK_EQ(patch_now_gone(play_program(&ui_p)), 1u);
 }
 
 /* The screen's note: what went where once flash has it, or that it did not; each refusal's reason.
@@ -502,14 +527,14 @@ TT_TEST(syx_a_write_that_erased_the_bank_keeps_ram)
     patch_values(&PATCHES[20], keep.v);
     memcpy(keep.name, "KEEP ME", 8);
     for (i = 8; i <= STORE_NAME_LEN; i++) keep.name[i] = 0;
-    TT_CHECK_EQ(store_slot_write(ui_p.lib, ui_p.io, 9, &keep), 0);   /* 22: not imported over */
+    TT_CHECK_EQ(patch_now_slot_write(play_program(&ui_p), 9, &keep), 0);   /* 22: not imported over */
     n = syx_tones(syx_file, 0, 3);
     TT_CHECK_EQ(syx_send(syx_file, n, 11, 256), SYX_OK);
     store_flash.fail = store_flash.fail_erases = 1;
     TT_CHECK_EQ(syx_tick(&syx_im, &ui_p), SYX_TICK_FAILED);
-    TT_CHECK_EQ(store_slot_read(ui_p.lib, 9, &out), 0);
+    TT_CHECK_EQ(patch_now_slot_read(play_program(&ui_p), 9, &out), 0);
     TT_CHECK(strcmp(out.name, "KEEP ME") == 0);
-    TT_CHECK_EQ(store_slot_read(ui_p.lib, 0, &out), 0);
+    TT_CHECK_EQ(patch_now_slot_read(play_program(&ui_p), 0, &out), 0);
     TT_CHECK(strcmp(out.name, PATCHES[0].name) == 0);
 }
 
@@ -522,15 +547,15 @@ TT_TEST(syx_a_failed_write_under_the_slot_playing_leaves_it_edited)
     patch_values(&PATCHES[20], keep.v);
     memcpy(keep.name, "KEEP ME", 8);
     for (i = 8; i <= STORE_NAME_LEN; i++) keep.name[i] = 0;
-    TT_CHECK_EQ(store_slot_write(ui_p.lib, ui_p.io, 20, &keep), 0);  /* (bank 1 in flash) */
+    TT_CHECK_EQ(patch_now_slot_write(play_program(&ui_p), 20, &keep), 0);  /* (bank 1 in flash) */
     n = syx_tones(syx_file, 0, 3);
     TT_CHECK_EQ(syx_send(syx_file, n, 11, 256), SYX_OK);
     TT_CHECK_EQ(play_load_prog(&ui_p, 1), 0);                  /* the imported 12, loaded */
-    TT_CHECK_EQ(ui_p.prog_gone, 0u);
+    TT_CHECK_EQ(patch_now_gone(play_program(&ui_p)), 0u);
     store_flash.fail = 1;
     TT_CHECK_EQ(syx_tick(&syx_im, &ui_p), SYX_TICK_FAILED);
-    TT_CHECK(!store_slot_used(ui_p.lib, 1));
-    TT_CHECK_EQ(ui_p.prog_gone, 1u);
+    TT_CHECK(!patch_now_slot_used(play_program(&ui_p), 1));
+    TT_CHECK_EQ(patch_now_gone(play_program(&ui_p)), 1u);
 }
 
 /* Two banks, one written and one not: the note says part was saved. */
@@ -639,6 +664,7 @@ static void run_syx_import_tests(void)
     TT_RUN(syx_notes_say_what_went_where_and_why_not);
     TT_RUN(syx_the_ui_shows_the_note_and_is_busy_in_save);
     TT_RUN(syx_a_dump_fills_the_slots_from_arg_and_writes_the_bank_once);
+    TT_RUN(syx_attack_127_imports_and_round_trips_past_int16);
     TT_RUN(syx_arg_is_a_panel_slot_and_none_is_refused);
     TT_RUN(syx_tones_past_88_are_left_out);
     TT_RUN(syx_tones_across_both_banks_write_each_once);

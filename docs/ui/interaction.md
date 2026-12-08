@@ -232,13 +232,15 @@ but LFO's ring and SELECT do. The LED window shows only the digit (a 7-segment W
 
 - **Time:** the engine stores ms. The screen shows `0 ms` .. `999 ms`, then
   `1.00 s` .. `9.99 s`, then `10.0 s` .. `32.0 s`. A knob click moves one entry in a
-  fixed table of about 115 entries from 0 to the parameter's maximum (32000 ms
-  for every envelope time, as a JX-8P ATTACK runs to about 34 s, as long as the patch
-  table's int16 holds), spaced about
+  fixed table of about 115 entries from 0 to 32000 ms, spaced about
   7 % apart above 20 ms: 0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 18, 20, 22 ... 32000. A fast
   turn moves 4 entries. A value that is not in the table, from MIDI or an
   older patch, snaps to the nearest entry on the first click, in the direction
-  of the turn.
+  of the turn. The attack times run on to 40000 ms (PG-8X's ATTACK 127 is 38.84 s,
+  #437), past the table: such a value, from a patch or SysEx, shows as it is
+  (`38.8 s`); a turn up keeps it and a turn down takes it to `32.0 s`. A CC reaches
+  32 s at most (127 is the table's end), and with PICKUP that top takes such a
+  value over.
 - **DECAY and RELEASE times are time constants** (#99): the decay and release are
   exponential, as on PG-8X, and the screen shows their tau, the time the
   distance to the target takes to fall to 37 % (-8.7 dB). The level is down

@@ -343,7 +343,10 @@ def emit_c(tones, source="data/jx8p-factory-1-32.syx", sha256=""):
         out.append('    {"%s", {      /* %d */' % (t.name, n + 1))
         line = ""
         for f in FIELDS:
-            item = "[PATCH_%s] = V(%d)," % (f.name, e[f.name])
+            x = e[f.name]
+            assert (0 <= x <= 65535) if f.name in ATTACK_FIELDS else (-32768 <= x <= 32767), (t.name, f.name, x)
+            assert not 0xFFC0 <= (x + 32768) & 0xFFFF <= 0xFFCF, (t.name, f.name, x)   # never a ROM-address word
+            item = "[PATCH_%s] = V(%d)," % (f.name, x)
             if line and len(line) + 1 + len(item) > 100:
                 out.append(line)
                 line = ""
@@ -474,9 +477,9 @@ def attack_ms(v):
     """ENV ATTACK, 0..127, as the engine's attack time in ms: the time to the peak of its RC charge toward 1.28 x
     the peak (engine/env.c), as PG-8X 2.0.13's, measured 2026-12-02 in the linear domain (ENV1 to DCO pitch, a fixed
     note-on, from 0 and from a retake of a releasing voice). From 32 up 14.6986 x (2.6985^(v / 16) + 0.2402) ms:
-    PG-8X's t50 and t90 within 1.5 % from 56 up, 5 % at 32..48 (PG-8X's own curve at 48 is 1.26 x). At most 32 s, the range's end (the patch table's
-    int16): PG-8X's 124 is 32.26 s and its 127 38.84 s, so 124 plays 0.8 % short and 127 18 % (raising the range:
-    #437). 12..28 are PG-8X's own times to the peak (_ATTACK_PEAK_MS_LOW), log-interpolated between; 8..11 its
+    PG-8X's t50 and t90 within 1.5 % from 56 up, 5 % at 32..48 (PG-8X's own curve at 48 is 1.26 x), to its 127,
+    38.84 s: past int16's 32767 ms, so the attack is carried as an unsigned 16-bit ms everywhere (the patch table,
+    the device table, the patch store; ATTACK_FIELDS, #437). 12..28 are PG-8X's own times to the peak (_ATTACK_PEAK_MS_LOW), log-interpolated between; 8..11 its
     earlier-measured steps, and below 8 1 ms (PG-8X under 2 ms: a ramp, not a click, as GATE)."""
     if v < 8:
         return 1
@@ -488,7 +491,7 @@ def attack_ms(v):
         a = _ATTACK_PEAK_MS_LOW[lo]
         b = _ATTACK_PEAK_MS_LOW[hi] if hi in _ATTACK_PEAK_MS_LOW else _attack_law_ms(32)
         return rnd(a * (b / a) ** ((v - lo) / 4))
-    return min(32000, rnd(_attack_law_ms(v)))
+    return rnd(_attack_law_ms(v))
 
 
 def key_follow_permille(v):
@@ -674,6 +677,13 @@ def to_engine(tone):
     return e
 
 
+# The attack times are unsigned 16-bit ms (PG-8X's ATTACK 127 is 38.84 s, past int16's 32767, #437): the patch
+# table, the device table and the patch store carry them so, and read them back with patch_value, JX8P_AT_U and
+# store_decode's unsigned read
+ATTACK_FIELDS = ("AMP_ATTACK_MS", "FILTER_ENV_ATTACK_MS")
+UNSIGNED_TABLES = ("JX8P_ATTACK_MS",)
+
+
 # The per-byte curves the device's converter (firmware/jx8p.c) reads from tables: (C name, the
 # function, what it gives). The rest of to_engine is switches and integer sums, written there again.
 DEVICE_TABLES = (
@@ -706,14 +716,20 @@ def emit_jx8p_tables_h():
            "#define JX8P_BIAS 32768",
            "/* table t's value at byte i */",
            "#define JX8P_AT(t, i) ((int32_t)(t)[i] - JX8P_BIAS)",
+           "/* the same for a table of unsigned 16-bit values (the attack times, 0..65535 ms, #437) */",
+           "#define JX8P_AT_U(t, i) ((int32_t)(uint16_t)((t)[i] - JX8P_BIAS))",
            ""]
     for name, fn, what in DEVICE_TABLES:
         vals = [fn(v) for v in range(128)]
-        assert all(-32768 <= x <= 32767 for x in vals), name
+        if name in UNSIGNED_TABLES:
+            assert all(0 <= x <= 65535 for x in vals), name
+        else:
+            assert all(-32768 <= x <= 32767 for x in vals), name
+        assert not any(0xFFC0 <= (x + 32768) & 0xFFFF <= 0xFFCF for x in vals), name   # never a ROM-address word
         out.append("/* %s */" % what)
         out.append("static const uint16_t %s[128] = {" % name)
         for i in range(0, 128, 16):
-            out.append("    " + ", ".join(str(x + 32768) for x in vals[i:i + 16]) + ",")
+            out.append("    " + ", ".join(str((x + 32768) & 0xFFFF) for x in vals[i:i + 16]) + ",")
         out.append("};")
         out.append("")
     out.append("#endif")

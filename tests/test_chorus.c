@@ -143,7 +143,7 @@ TT_TEST(chorus_on_makes_left_and_right_differ_for_a_mono_voice)
  * `delay` samples ago (times the wet path's 1.21, and late by its 1-poles'
  * lag, both undone here), and linear interpolation of a ramp is exact:
  * delay = now - position of the tapped value on the ramp. Only rounding
- * remains (the line's 1/16384 step and the Q0.15 fraction), well under
+ * remains (the line's 2^-18 step and the Q0.15 fraction), well under
  * 0.01 sample; without interpolation the error would be up to 0.5 sample.
  *
  * With `ideal` (rate Hz, center ms, sweep ms) it also reports the largest
@@ -441,15 +441,15 @@ TT_TEST(chorus_handles_extreme_rates_and_unknown_modes)
 
 /*
  * The chorus lives in fm_engine, which is best kept in static storage
- * (fm1_8p.h): its delay line is fixed (2048 bytes of int16 samples, as documented in
- * engine/chorus_state.h) and the whole struct stays within 2.1 KiB.
+ * (fm1_8p.h): its delay line is fixed (4096 bytes of int32 samples, as documented in
+ * engine/chorus_state.h; 2048 of int16 before #433) and the whole struct stays within 4.1 KiB.
  */
 TT_TEST(chorus_memory_is_fixed_and_small)
 {
     static fm_chorus ch;
-    TT_CHECK_EQ(sizeof ch.line, 2048);
+    TT_CHECK_EQ(sizeof ch.line, 4096);
     TT_CHECK_EQ(FM_CHORUS_DELAY_LEN & (FM_CHORUS_DELAY_LEN - 1), 0);
-    TT_CHECK(sizeof(fm_chorus) <= 2048 + 64);
+    TT_CHECK(sizeof(fm_chorus) <= 4096 + 64);
 }
 
 /*
@@ -531,9 +531,10 @@ TT_TEST(all_sound_off_silences_the_chorus_tail)
  * signs: the processing is linear, so an unbiased chorus gives exactly
  * opposite outputs and the mean of their sum is its DC offset, which must
  * stay under one Q8.24 LSB (1/512 of an output LSB) in every mode.
- * Rounding halves up leaves about +0.5 LSB. A floored line write alone
- * (in >> 10) gives about -512 LSB: half a line unit, which the dry plus
- * wet mix passes at full size; floored taps would add under 1 LSB more.
+ * Rounding halves up leaves about +0.61 LSB. A floored line write alone
+ * (in >> 6) gives about -38 LSB: half a line unit (32) times the wet's
+ * 1.21, which the dry plus wet mix passes at full size; floored taps would
+ * add under 1 LSB more.
  */
 TT_TEST(chorus_adds_no_dc_offset)
 {
@@ -579,6 +580,7 @@ TT_TEST(chorus_line_has_headroom_for_the_loudest_mix)
     static fm_chorus ch;
     static const int32_t times[] = { 1, 2, 3, 4 };
     int64_t loudest = 0;
+    long long worst = 0;
     int32_t loudest_mix;
     uint8_t voices;
     size_t k;
@@ -597,16 +599,22 @@ TT_TEST(chorus_line_has_headroom_for_the_loudest_mix)
     for (k = 0; k < sizeof times / sizeof times[0]; k++)
         for (sign = -1; sign <= 1; sign += 2) {
             int32_t x = sign * loudest_mix * times[k], l = 0, r = 0;
+            long long off_l, off_r;
             uint32_t n;
-            if (x == 4 * loudest_mix) x -= 1024; /* +2.0 itself is 1 unit over */
+            if (x == 4 * loudest_mix) x -= 64; /* +2.0 itself is 1 line unit (64) over */
             fm_chorus_init(&ch, CH_RATE);
             fm_chorus_set_mode(&ch, FM_CHORUS_DEEP);
             for (n = 0; n < FM_CHORUS_DELAY_LEN + 100; n++)
                 fm_chorus_process(&ch, x, &l, &r);
-            /* the wet part is out - x, 1.21 x (the wet path, #312); under two line units (2048) of rounding */
-            TT_CHECK(llabs((long long)l - x - ((int64_t)x * CH_WET_GAIN_Q15 >> 15)) <= 2048);
-            TT_CHECK(llabs((long long)r - x - ((int64_t)x * CH_WET_GAIN_Q15 >> 15)) <= 2048);
+            /* the wet part is out - x, 1.21 x (the wet path, #312); under two line units (128) of rounding */
+            off_l = llabs((long long)l - x - ((int64_t)x * CH_WET_GAIN_Q15 >> 15));
+            off_r = llabs((long long)r - x - ((int64_t)x * CH_WET_GAIN_Q15 >> 15));
+            if (off_l > worst) worst = off_l;
+            if (off_r > worst) worst = off_r;
+            TT_CHECK(off_l <= 128);
+            TT_CHECK(off_r <= 128);
         }
+    printf("    a held level's wet is off 1.21 times the level by at most %ld (a line unit is 64)\n", (long)worst);
 }
 
 /*
@@ -899,8 +907,127 @@ TT_TEST(chorus_wet_coefficient_is_exact_at_every_rate)
     }
 }
 
+/*
+ * A quiet passage keeps a clean wet (#433). The chorus is linear but for its rounding, so the same input 256 times
+ * as loud through a second chorus, its output divided by 256, is the reference: that one's rounding ends up 48 dB
+ * further down. The input is the chord C4 E4 G4 as sines, peaking near 0.0045 (-47 dBFS; 1.0 is the mix's full
+ * scale), a patch that sends the chorus a low level. What is left between the two outputs is the delay line's
+ * rounding as it comes out of the taps and the wet path. It does not fall with the signal, and on a chord of
+ * periodic voices it gathers into difference tones (#433: 62 and 68 Hz under this chord). Returns its RMS on the
+ * worse side, dB re 1.0, from 0.1 s to 2 s; *wet_db gets the left wet's own RMS there (the reference's, less the
+ * dry). The floor must stay under -115 dB: the int16 line (14 fraction bits) left it at -101.8 in every mode,
+ * 48.6 dB under this chord's wet; the int32 line (18 bits) puts it at -125.5.
+ */
+#define CH_QUIET_LOUDER 256
+#define CH_QUIET_FLOOR_DB -115.0
+
+static double ch_quiet_floor_db(uint8_t mode, double *wet_db)
+{
+    static const double hz[3] = { 261.626, 329.628, 391.995 };
+    static fm_chorus quiet, loud;
+    const double one = (double)(1 << 24);
+    double err_l = 0, err_r = 0, wet = 0;
+    uint32_t n, count = 0;
+    fm_chorus_init(&quiet, CH_RATE);
+    fm_chorus_init(&loud, CH_RATE);
+    fm_chorus_set_mode(&quiet, mode);
+    fm_chorus_set_mode(&loud, mode);
+    for (n = 0; n < CH_RATE * 2; n++) {
+        double t = 2 * 3.14159265358979 * (double)n / CH_RATE, ref_l, ref_r;
+        int32_t x = (int32_t)floor(0.0015 * one * (sin(hz[0] * t) + sin(hz[1] * t) + sin(hz[2] * t)) + 0.5);
+        int32_t l, r, big_l, big_r;
+        fm_chorus_process(&quiet, x, &l, &r);
+        fm_chorus_process(&loud, x * CH_QUIET_LOUDER, &big_l, &big_r);
+        if (n < CH_RATE / 10) continue;
+        ref_l = (double)big_l / CH_QUIET_LOUDER;
+        ref_r = (double)big_r / CH_QUIET_LOUDER;
+        err_l += (l - ref_l) * (l - ref_l);
+        err_r += (r - ref_r) * (r - ref_r);
+        wet += (ref_l - x) * (ref_l - x);
+        count++;
+    }
+    if (err_r > err_l) err_l = err_r;
+    *wet_db = 10 * log10(wet / count / (one * one));
+    return 10 * log10(err_l / count / (one * one) + 1e-30);
+}
+
+TT_TEST(chorus_keeps_a_quiet_chords_wet_clean)
+{
+    int mode, noisy = 0;
+    for (mode = 1; mode < FM_CHORUS_MODE_COUNT; mode++) {
+        double wet, floor_db = ch_quiet_floor_db((uint8_t)mode, &wet);
+        printf("    chorus mode %d: quiet chord's wet %.1f dB, its rounding floor %.1f dB (%.1f dB under the wet)\n",
+               mode, wet, floor_db, wet - floor_db);
+        if (!(floor_db < CH_QUIET_FLOOR_DB)) noisy++;
+    }
+    TT_CHECK_EQ(noisy, 0);
+}
+
+/*
+ * A tap follows the swept delay closely on a loud, bright input: the delay's fraction keeps enough bits. The model
+ * is the chorus in double precision: the delay from the chorus's own LFO phase, center and depth (their units are
+ * in chorus_state.h), the input's history read at that delay with linear interpolation, times the wet path's 1.21,
+ * through its two 1-poles. The input is a 5 kHz sine at 0.25: its neighboring samples differ by much of its
+ * level, so a coarse delay fraction shows, and the line's own rounding is far below that at this level. Returns
+ * how far under the wet (the model's) the difference between the chorus's wet and the model's is, dB, on the worse
+ * side, from 0.1 s to 2 s. A fraction cut to n bits reads late by half a step on average, which is in the figure.
+ */
+static double ch_tap_error_db(uint8_t mode)
+{
+    static fm_chorus ch;
+    static double hist[CH_RATE * 2];
+    double pole[2][2] = { { 0, 0 }, { 0, 0 } }, err[2] = { 0, 0 }, wet[2] = { 0, 0 }, k, worst;
+    uint32_t n;
+    int side;
+    fm_chorus_init(&ch, CH_RATE);
+    fm_chorus_set_mode(&ch, mode);
+    k = ch.wet_k / 65536.0;
+    for (n = 0; n < CH_RATE * 2; n++) {
+        int32_t x = (int32_t)floor(0.25 * (1 << 24) * sin(2 * 3.14159265358979 * 5000.0 * (double)n / CH_RATE) + 0.5);
+        /* the triangle from the phase: -1 at 0, +1 at half a cycle, as the mode table's sweep either side */
+        double p = ch.lfo_phase / 4294967296.0, tri = p < 0.5 ? 4 * p - 1 : 3 - 4 * p;
+        int32_t out[2];
+        hist[n] = x;
+        fm_chorus_process(&ch, x, &out[0], &out[1]);
+        for (side = 0; side < 2; side++) {
+            double d = (ch.center + (side ? -1 : 1) * ch.depth * tri) / 65536.0, f = d - floor(d), tap = 0, w;
+            uint32_t whole = (uint32_t)floor(d);
+            if (n > whole) tap = hist[n - whole] * (1 - f) + hist[n - whole - 1] * f;
+            pole[side][0] += (tap * CH_WET_GAIN_Q15 / 32768.0 - pole[side][0]) * k;
+            pole[side][1] += (pole[side][0] - pole[side][1]) * k;
+            if (n < CH_RATE / 10) continue;
+            w = (double)out[side] - x;
+            err[side] += (w - pole[side][1]) * (w - pole[side][1]);
+            wet[side] += pole[side][1] * pole[side][1];
+        }
+    }
+    worst = 10 * log10(wet[0] / (err[0] + 1e-9));
+    if (10 * log10(wet[1] / (err[1] + 1e-9)) < worst) worst = 10 * log10(wet[1] / (err[1] + 1e-9));
+    return worst;
+}
+
+/*
+ * The bound (#433's review): with the delay's 15-bit fraction and 64-bit products the taps read 96.1 to 96.7 dB
+ * under the wet. A fraction cut to 11 bits, which is what fits a 32-bit product with this line, reads 74.4 to 74.5
+ * and must fail; cut to 10 bits it reads 67.3 to 68.5.
+ */
+#define CH_TAP_ERROR_DB 90.0
+
+TT_TEST(chorus_taps_follow_the_swept_delay_on_a_loud_bright_input)
+{
+    int mode, coarse = 0;
+    for (mode = 1; mode < FM_CHORUS_MODE_COUNT; mode++) {
+        double under = ch_tap_error_db((uint8_t)mode);
+        printf("    chorus mode %d: 5 kHz sine, taps off the double-precision model by %.1f dB under the wet\n", mode, under);
+        if (!(under > CH_TAP_ERROR_DB)) coarse++;
+    }
+    TT_CHECK_EQ(coarse, 0);
+}
+
 static void run_chorus_tests(void)
 {
+    TT_RUN(chorus_taps_follow_the_swept_delay_on_a_loud_bright_input);
+    TT_RUN(chorus_keeps_a_quiet_chords_wet_clean);
     TT_RUN(chorus_left_right_correlation_matches_pg8x);
     TT_RUN(chorus_wet_path_matches_pg8x);
     TT_RUN(chorus_wet_tail_settles_to_exact_silence);

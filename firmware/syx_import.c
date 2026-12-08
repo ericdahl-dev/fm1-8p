@@ -78,11 +78,9 @@ static int32_t tones(syx_import *im, play *p, int put)
                     for (; c <= STORE_NAME_LEN; c++)
                         sp.name[c] = '\0';
                     patch_values(&t, sp.v);
-                    store_slot_put(p->lib, s, &sp);
+                    patch_now_slot_put(play_program(p), s, &sp);   /* (the slot playing: edited) */
                     im->dirty |= 1u << (s / STORE_BANK_SLOTS);
                     im->count++;
-                    if (s == p->prog)
-                        p->prog_gone = 1;   /* what plays stays, no longer the slot's patch */
                 } else
                     im->dropped++;
             }
@@ -103,7 +101,7 @@ static int take(syx_import *im, play *p, const uint8_t *m, uint32_t n, int busy)
         im->open = 0;
         if (n < 9u)
             return SYX_E_FRAME;
-        if (busy || !p->lib || !p->io || im->dirty)
+        if (busy || !patch_now_ready(play_program(p)) || im->dirty)
             return SYX_E_BUSY;
         if (rd32(m + 1) > SYX_FILE_MAX)
             return SYX_E_BIG;
@@ -144,7 +142,7 @@ static int take(syx_import *im, play *p, const uint8_t *m, uint32_t n, int busy)
         im->open = 0;
         if (im->got < im->size)
             return SYX_E_SHORT;
-        if (busy || !p->lib || !p->io || im->dirty)
+        if (busy || !patch_now_ready(play_program(p)) || im->dirty)
             return SYX_E_BUSY;
         r = tones(im, p, 0);
         if (r < 0)
@@ -177,11 +175,7 @@ int syx_data(syx_import *im, play *p, const uint8_t *m, uint32_t n, int busy)
 static void write_failed(syx_import *im, play *p, uint32_t b)
 {
     im->failed = 1;
-    if (!store_bank_in_flash(p->io, b))
-        return;
-    store_lib_load_bank(p->lib, p->io, b);
-    if (p->prog < STORE_USER_SLOTS && p->prog / STORE_BANK_SLOTS == b)
-        p->prog_gone = 1;
+    (void)patch_now_bank_reload(play_program(p), b);   /* (the slot playing, in it: edited) */
 }
 
 uint32_t syx_tick(syx_import *im, play *p)
@@ -192,7 +186,7 @@ uint32_t syx_tick(syx_import *im, play *p)
     for (b = 0; !(im->dirty >> b & 1u); b++)
         ;
     im->dirty &= ~(1u << b);
-    if (store_bank_save(p->lib, p->io, b) != 0)
+    if (patch_now_bank_save(play_program(p), b) != 0)
         write_failed(im, p, b);
     else
         im->saved |= 1u << b;
@@ -206,7 +200,7 @@ void syx_flush(syx_import *im, play *p)
     uint32_t b;
     im->open = 0;
     for (b = 0; b < BANKS; b++)
-        if (im->dirty >> b & 1u && store_bank_save(p->lib, p->io, b) != 0)
+        if (im->dirty >> b & 1u && patch_now_bank_save(play_program(p), b) != 0)
             write_failed(im, p, b);
     im->dirty = 0;
 }
