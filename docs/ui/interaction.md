@@ -553,8 +553,12 @@ defaults: on, DRIVE 2, ceiling 1000 (`dock.c` `sense_defaults`, "CS-1's defaults
 may set its own while it runs"). The host has no user setting for DRIVE or the ceiling and starts
 every module at those defaults, so G31 changes only the curve. A host before `sense_set` ignores G31.
 Keys with no force sensing play at G32.
-**Key LEDs (G33):** ON lights a panel key's LED while it is held, OFF leaves it dark. The number
-jump's keypad glow (SEL held) shows either way, and so will the sequencer's step keys in SEQ view.
+**Key LEDs (G33):** ON lights a panel key's LED while it is held and its note has a voice, OFF leaves
+it dark. FM1-8P plays 4 voices: a 5th held key, a sequencer note or a note from MIDI in can take a held
+key's voice, and that key goes dark while it is still held, so the LEDs show voice stealing (#452,
+Eric). A key let go is dark even when the sustain pedal holds its note. In unison only the newest held
+key is lit. In SEQ view, armed or in REC, a held key is lit while held, voice or not (step entry). The
+number jump's keypad glow (SEL held) shows either way, and so will the sequencer's step keys in SEQ view.
 
 Program change is G41, on a fourth page (Eric: CC MAP took G23). G42-G44 are empty for now.
 

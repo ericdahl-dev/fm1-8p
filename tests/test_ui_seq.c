@@ -689,6 +689,7 @@ TT_TEST(seq_key_leds)
     TT_CHECK_EQ(ui_key_led(&ui_u, SEQ_WK[4], 0), (uint32_t)UI_LED_LIT);    /* on a rest */
     ui_tap(UI_BTN_SEQ, 12400);                                /* PLAY state, still playing */
     TT_CHECK_EQ(ui_key_led(&ui_u, SEQ_WK[4], 0), (uint32_t)UI_LED_LIT);
+    play_key_down(&ui_p, SEQ_WK[2], 100);     /* (its note asked for a voice: lit from its key down, #452) */
     TT_CHECK_EQ(ui_key_led(&ui_u, SEQ_WK[2], 1), (uint32_t)UI_LED_LIT);    /* a held key */
 }
 

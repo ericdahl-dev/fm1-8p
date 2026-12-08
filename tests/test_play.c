@@ -31,6 +31,21 @@ TT_TEST(play_key_note_sounds_one_voice)
     TT_CHECK(pl_sound());
 }
 
+/* #452: a key's LED shows whether its note has a voice. Five keys on 4 voices: the 5th takes the oldest
+ * held key's voice, and once the interrupt has rendered it that key reads unvoiced, the other four voiced. */
+TT_TEST(play_key_voiced_drops_a_stolen_key)
+{
+    uint32_t k;
+    TT_CHECK_EQ(play_init(&pl_a), 0);
+    for (k = 0; k < 5; k++) {
+        play_key_down(&pl_a, k, 100);
+        pl_render(&pl_a);
+    }
+    TT_CHECK(!play_key_voiced(&pl_a, 0));
+    for (k = 1; k < 5; k++)
+        TT_CHECK(play_key_voiced(&pl_a, k));
+}
+
 /* note() and midi() run in the main loop and render() in the audio interrupt: the engine takes no
  * locks, so events wait in a queue and the next render applies them. */
 TT_TEST(play_note_reaches_the_engine_at_the_next_render)
@@ -596,6 +611,119 @@ TT_TEST(play_event_put_with_the_interrupt_inside_plays_once_next_block)
     TT_CHECK_EQ(pl_a.head, pl_a.tail);
 }
 
+/* #452: a fresh key reads voiced from its key down, before the interrupt has rendered it (no flicker) */
+TT_TEST(play_key_voiced_from_its_key_down)
+{
+    TT_CHECK_EQ(play_init(&pl_a), 0);
+    play_key_down(&pl_a, 0, 100);
+    TT_CHECK(play_key_voiced(&pl_a, 0));       /* not rendered yet */
+    pl_render(&pl_a);
+    TT_CHECK(play_key_voiced(&pl_a, 0));
+}
+
+/* #452: in unison every voice plays the newest key, so only it reads voiced; letting it go gives the voices
+ * back to the key before */
+TT_TEST(play_key_voiced_in_unison_is_the_newest_key)
+{
+    TT_CHECK_EQ(play_init(&pl_a), 0);
+    play_set_param(&pl_a, FM_PARAM_VOICE_MODE, FM_VOICE_MODE_UNISON);
+    pl_render(&pl_a);
+    play_key_down(&pl_a, 0, 100);
+    pl_render(&pl_a);
+    play_key_down(&pl_a, 1, 100);
+    pl_render(&pl_a);
+    TT_CHECK(!play_key_voiced(&pl_a, 0));
+    TT_CHECK(play_key_voiced(&pl_a, 1));
+    play_key_up(&pl_a, 1);
+    pl_render(&pl_a);
+    TT_CHECK(play_key_voiced(&pl_a, 0));
+}
+
+/* #452: notes from MIDI in take voices from the same 4: four of them steal a held key's voice */
+TT_TEST(play_key_voiced_drops_a_key_midi_in_stole)
+{
+    uint32_t n;
+    TT_CHECK_EQ(play_init(&pl_a), 0);
+    play_key_down(&pl_a, 0, 100);
+    pl_render(&pl_a);
+    for (n = 0; n < 4; n++) {
+        play_midi(&pl_a, 0x90, 90 + n, 100);
+        pl_render(&pl_a);
+    }
+    TT_CHECK(!play_key_voiced(&pl_a, 0));
+}
+
+/* #452: the sequencer's notes take voices from the same 4: a 4-note step steals a held key's voice */
+TT_TEST(play_key_voiced_drops_a_key_the_sequencer_stole)
+{
+    static const uint8_t chord[4] = {84, 86, 88, 89};
+    uint32_t i;
+    seq *s;
+    TT_CHECK_EQ(play_init(&pl_a), 0);
+    play_key_down(&pl_a, 0, 100);
+    pl_render(&pl_a);
+    TT_CHECK(play_key_voiced(&pl_a, 0));
+    s = play_seq(&pl_a);
+    seq_set_step(s, 0, chord, 4, 100);
+    seq_play(s);
+    for (i = 0; i < 10u; i++)
+        pl_render(&pl_a);
+    TT_CHECK(!play_key_voiced(&pl_a, 0));
+}
+
+/* #452: a key let go while the sustain pedal is down: its voice sounds on, but its key is up, so it reads
+ * unvoiced (its LED goes off with the key) */
+TT_TEST(play_key_voiced_ends_at_key_up_under_the_pedal)
+{
+    TT_CHECK_EQ(play_init(&pl_a), 0);
+    play_midi(&pl_a, 0xB0, 64, 127);
+    play_key_down(&pl_a, 0, 100);
+    pl_render(&pl_a);
+    TT_CHECK(play_key_voiced(&pl_a, 0));
+    play_key_up(&pl_a, 0);
+    pl_render(&pl_a);
+    TT_CHECK(fm_engine_active_voices(&pl_a.engine) >= 1);
+    TT_CHECK(!play_key_voiced(&pl_a, 0));
+}
+
+/* #452: a key whose note on the full queue dropped never sounds: it reads unvoiced at once */
+TT_TEST(play_key_voiced_is_off_for_a_dropped_note_on)
+{
+    uint32_t i;
+    TT_CHECK_EQ(play_init(&pl_a), 0);
+    for (i = 0; i < PLAY_QUEUE; i++)
+        play_midi(&pl_a, 0xB0, 1, i & 127u);   /* (the queue full, no note) */
+    play_key_down(&pl_a, 0, 100);
+    TT_CHECK(!play_key_voiced(&pl_a, 0));
+}
+
+/* #452, the handoff: a block the interrupt renders inside the read (here: one that applies a steal) makes
+ * the read take the record again, so it never mixes two blocks' records */
+static uint32_t pl_voiced_hits;
+static void pl_gap_voiced(const char *where, uint32_t n)
+{
+    (void)n;
+    if (strcmp(where, "voiced") == 0 && pl_voiced_hits++ == 0)
+        pl_render(&pl_a);
+}
+
+TT_TEST(play_key_voiced_reads_again_after_a_block_inside_it)
+{
+    uint32_t n;
+    int v;
+    TT_CHECK_EQ(play_init(&pl_a), 0);
+    play_key_down(&pl_a, 0, 100);
+    pl_render(&pl_a);
+    for (n = 0; n < 4; n++)
+        play_midi(&pl_a, 0x90, 90 + n, 100);    /* queued: the block inside the read applies them */
+    pl_voiced_hits = 0;
+    handoff_gap = pl_gap_voiced;
+    v = play_key_voiced(&pl_a, 0);
+    handoff_gap = 0;
+    TT_CHECK(pl_voiced_hits >= 2u);             /* (the block fell inside, and the read went again) */
+    TT_CHECK(!v);
+}
+
 static void run_play_tests(void)
 {
     TT_RUN(play_event_put_with_the_interrupt_inside_plays_once_next_block);
@@ -625,4 +753,12 @@ static void run_play_tests(void)
     TT_RUN(play_midi_note_on_any_channel_plays);
     TT_RUN(play_note_reaches_the_engine_at_the_next_render);
     TT_RUN(play_key_note_sounds_one_voice);
+    TT_RUN(play_key_voiced_drops_a_stolen_key);
+    TT_RUN(play_key_voiced_from_its_key_down);
+    TT_RUN(play_key_voiced_in_unison_is_the_newest_key);
+    TT_RUN(play_key_voiced_drops_a_key_midi_in_stole);
+    TT_RUN(play_key_voiced_drops_a_key_the_sequencer_stole);
+    TT_RUN(play_key_voiced_ends_at_key_up_under_the_pedal);
+    TT_RUN(play_key_voiced_is_off_for_a_dropped_note_on);
+    TT_RUN(play_key_voiced_reads_again_after_a_block_inside_it);
 }

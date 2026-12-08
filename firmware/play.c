@@ -172,6 +172,13 @@ int play_init(play *p)
     p->loading = p->loads = p->loads_seen = 0;
     p->io = 0;
     p->sounding = 0;
+    for (i = 0; i < 4u; i++)
+        p->voiced[i] = 0;
+    p->voiced_upto = p->voiced_gen = 0;
+    for (i = 0; i < PLAY_KEYS; i++) {
+        p->key_on_at[i] = 0;
+        p->key_queued[i] = 0;
+    }
     p->comparing = 0;
     p->live_mod = 0;
     seq_init(&p->seq);
@@ -359,14 +366,37 @@ void play_key_down(play *p, uint32_t k, uint32_t vel)
 {
     if (k >= PLAY_KEYS)
         return;
+    uint32_t h = p->head;
     p->held[k] = (uint8_t)((int32_t)PLAY_KEY0 + 12 * p->oct + (int32_t)k);
     play_note(p, p->held[k], vel ? vel : 100u);
+    p->key_on_at[k] = h;                        /* (#452: its note on's place in the queue) */
+    p->key_queued[k] = (uint8_t)(p->head != h);
 }
 
 void play_key_up(play *p, uint32_t k)
 {
     if (k < PLAY_KEYS)
         play_note(p, p->held[k], 0);
+}
+
+int play_key_voiced(const play *p, uint32_t k)
+{
+    uint32_t g, word, upto;
+    uint8_t note;
+    if (k >= PLAY_KEYS || !p->key_queued[k])
+        return 0;
+    note = p->held[k];
+    do {                                        /* a seqlock read: the record of one block, whole */
+        g = p->voiced_gen;
+        BARRIER();
+        word = p->voiced[note >> 5];
+        HANDOFF_GAP("voiced", 1);
+        upto = p->voiced_upto;
+        BARRIER();
+    } while ((g & 1u) || g != p->voiced_gen);
+    if ((int32_t)(upto - (p->key_on_at[k] + 1u)) < 0)
+        return 1;                               /* its note on isn't in a published block yet */
+    return (int)(word >> (note & 31u) & 1u);
 }
 
 uint32_t play_oct_led(const play *p, uint32_t button)
@@ -410,6 +440,19 @@ void play_render(play *p, int32_t *out, uint32_t n)
         fm_engine_render(&p->engine, p->buf + 2u * at, n - at);
     }
     p->sounding = fm_engine_active_voices(&p->engine);   /* (for play_silent) */
+    {                                           /* the held notes, for the key LEDs (#452): kind C */
+        uint32_t m[4], g = p->voiced_gen;
+        fm_engine_held_notes(&p->engine, m);
+        p->voiced_gen = g + 1u;                 /* odd: being written */
+        BARRIER();
+        p->voiced[0] = m[0];
+        p->voiced[1] = m[1];
+        p->voiced[2] = m[2];
+        p->voiced[3] = m[3];
+        p->voiced_upto = t;
+        BARRIER();
+        p->voiced_gen = g + 2u;
+    }
     for (i = 0; i < 2u * n; i++)    /* at the module's gain already: the engine's output stage */
         out[i] += p->buf[i];
 }

@@ -417,8 +417,10 @@ uint32_t ui_key_led(const ui *u, uint32_t k, int down)
     if (u->state != UI_SEQ) {                   /* the playhead's key while playing; the keypad; held keys */
         if (ui_keypad_led(u, k) == UI_LED_GLOW)
             return UI_LED_GLOW;
-        return (down && u->set.key_leds) || (s->want && at >= 0 && step == at) ? UI_LED_LIT
-                                                                               : UI_LED_OFF;   /* (G33) */
+        /* (G33) a held key while its note has a voice (#452): one a 5th key, the sequencer or MIDI in took
+         * goes dark while held */
+        return (down && u->set.key_leds && play_key_voiced(u->p, k)) || (s->want && at >= 0 && step == at)
+                   ? UI_LED_LIT : UI_LED_OFF;
     }
     if ((u->seq_armed || u->seq_rec) && down)   /* armed or REC: every key plays, lit while held */
         return UI_LED_LIT;
