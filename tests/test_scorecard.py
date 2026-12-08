@@ -1111,12 +1111,12 @@ class MainBaseTest(unittest.TestCase):
             self.assertEqual(len(open(hist).read().splitlines()), 1)
 
 
+@unittest.skipUnless(HAVE_NUMPY, "needs numpy and scipy (make check-scorecard): tools/scorecard_ruler.py imports them")
 class RulerTest(unittest.TestCase):
     """The ruler (tools/scorecard_ruler.py, #447) apart from the run: what scores a tone, the schema and what
     makes two rows comparable, in one module that a probe imports without the run."""
     TOOLS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools")
 
-    @unittest.skipUnless(HAVE_NUMPY, "needs numpy and scipy (make check-scorecard)")
     def test_the_ruler_scores_a_tone_without_the_run(self):
         import subprocess
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import numpy as np; import scorecard_ruler as r; "
@@ -1128,8 +1128,8 @@ class RulerTest(unittest.TestCase):
         self.assertEqual(out.stdout.split(), ["0.0", "0.0", "14"])
 
     # A cached score holds while the ruler and the draws are the same: an edit to the run or the report
-    # (scorecard.py) keeps every cached score; an edit to the ruler discards them.
-    @unittest.skipUnless(HAVE_NUMPY, "needs numpy and scipy (make check-scorecard)")
+    # (scorecard.py) keeps every cached score; an edit to the ruler, or to the render command and rate it
+    # reads (scorecard_cmd.py), discards them.
     def test_a_run_edit_keeps_the_cache_key_and_a_ruler_edit_changes_it(self):
         import shutil
         import subprocess
@@ -1153,9 +1153,36 @@ class RulerTest(unittest.TestCase):
             with open(os.path.join(tools, "scorecard.py"), "a") as fh:
                 fh.write("\n# a report edit\n")
             self.assertEqual(key(), k0)
+            with open(os.path.join(tools, "scorecard_cmd.py"), "a") as fh:
+                fh.write("\n# a render command edit\n")
+            k1 = key()
+            self.assertNotEqual(k1, k0)
             with open(os.path.join(tools, "scorecard_ruler.py"), "a") as fh:
                 fh.write("\n# a ruler edit\n")
-            self.assertNotEqual(key(), k0)
+            self.assertNotEqual(key(), k1)
+
+    # The ruler reads the draws' wav files and their leads itself, so all that turns a draw into a score is
+    # under the cache key: our draw (a D) at lead 0, PG-8X's (a C) 480 ticks (0.5 s) later.
+    def test_the_ruler_scores_the_draws_wav_files(self):
+        import tempfile
+        import numpy as np
+        import scorecard_ruler as r
+        from scipy.io import wavfile
+        n = np.arange(16 * r.SR) / r.SR
+        hiss = np.random.default_rng(447).normal(0, 2000, len(n))   # (PG-8X's draw alone hisses: its ruler noise)
+        x = np.round(8000 * np.sin(2 * np.pi * 261.6 * n) + hiss).astype(np.int16)
+        y = np.round(8000 * np.sin(2 * np.pi * 293.7 * n)).astype(np.int16)
+        with tempfile.TemporaryDirectory() as t:
+            ours, pg = os.path.join(t, "ours.wav"), os.path.join(t, "pg.wav")
+            wavfile.write(ours, r.SR, y)
+            wavfile.write(pg, r.SR, np.concatenate([np.zeros(r.SR // 2, np.int16), x]))
+            got = r.score_files([ours], [pg], [480], [(0, 0)], harmonic=True)
+            self.assertEqual(r.read_wav(ours).max(), y.max() / 32768.0)   # int16 full scale is 32768
+        a, c = y / 32768.0, x / 32768.0
+        b = np.concatenate([np.zeros(r.SR // 2), c])
+        want = {"score": r.score_tone([(a, 0.0)], [(b, 0.5)], harmonic=True), "ruler_noise_db": r.ruler_noise([(b, 0.5)])}
+        self.assertEqual(got, json.loads(json.dumps(want)))
+        self.assertEqual(r.lead_seconds(480), 0.5)
 
     # Two rows compare when they are on one schema, against one reference, of one bank and one tone set.
     def test_rows_compare_on_one_schema_reference_bank_and_tone_set(self):

@@ -29,6 +29,7 @@ ours render at the same leads, 4 DCO-2 offsets at each (scorecard_cmd.draw_plan)
 PG-8X's chorus was at 16 phases and ours at one, so the chorus tones scored 0.56 dB further on v7 than v6
 while the others moved -0.05. One draw (v6) reads as s12."""
 import hashlib
+import json
 import os
 import sys
 
@@ -297,6 +298,30 @@ def ruler_noise(pg):
             for k, (a, b) in SECTIONS.items()}
 
 
+def read_wav(path):
+    from scipy.io import wavfile
+    sr, a = wavfile.read(path)
+    if sr != SR:
+        raise SystemExit(f"scorecard: {path}: {sr} Hz, not {SR}")
+    a = a.astype(np.float64) / (32768.0 if a.dtype.kind == "i" else 1.0)
+    return a
+
+
+def lead_seconds(lead):
+    """A lead of LEAD ticks, in seconds."""
+    import gate_midi
+    return lead / gate_midi.TPS
+
+
+def score_files(ours, pg, pg_shifts, plan, harmonic=True):
+    """One tone's score from its draws' wav files: OURS (one a draw of PLAN, scorecard_cmd.draw_plan: lead
+    ticks, DCO-2 offset) against PG (one a lead of PG_SHIFTS ticks); HARMONIC as score_tone. Returns
+    {"score", "ruler_noise_db"} as the cache keeps it (through JSON), so a read-back score is the same."""
+    pg = [(read_wav(p), lead_seconds(t)) for p, t in zip(pg, pg_shifts)]
+    ours = [(read_wav(p), lead_seconds(t)) for p, (t, _) in zip(ours, plan)]
+    got = {"score": score_tone(ours, pg, harmonic=harmonic), "ruler_noise_db": ruler_noise(pg)}
+    return json.loads(json.dumps(got))
+
 
 def ref_id(manifest):
     """A reference's identity in the history rows: the scorecard MIDI's sha256, its first 12 digits."""
@@ -313,6 +338,10 @@ def comparable(row, ref, bank="factory", tones=None):
 
 
 def ruler_id():
-    """This module's source, hashed: a cached score holds only while the ruler that made it is the same."""
-    with open(os.path.abspath(__file__), "rb") as fh:
-        return hashlib.sha256(fh.read()).hexdigest()
+    """This module's source and scorecard_cmd.py's (the rate and render command it reads), hashed: a cached
+    score holds only while the ruler that made it is the same."""
+    h = hashlib.sha256()
+    for f in (os.path.abspath(__file__), os.path.abspath(scorecard_cmd.__file__)):
+        with open(f, "rb") as fh:
+            h.update(fh.read())
+    return h.hexdigest()

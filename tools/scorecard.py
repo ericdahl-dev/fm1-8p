@@ -17,7 +17,7 @@ from scorecard_ruler import (  # noqa: E402  (the ruler, #447: its names stay re
     SCHEMA, FLOOR_DB, SR, mono, draws, aligned, cuts, lufs, loudness_gap, section_bands, power_spectrum,
     band_levels, spectral_distance, envelope_db, decay_ms, release_ms, AIR_HZ, air_db, as_ours_int16_draws,
     as_ours_int16, air_gap, pitch_cents, SECTIONS, HIGH, score_tone, NOISE_SHIFT_S, ruler_noise, comparable,
-    ref_id, ruler_id,
+    ref_id, ruler_id, read_wav, lead_seconds, score_files,
 )
 
 import numpy as np  # noqa: E402
@@ -128,12 +128,6 @@ def write_midi(work, lead=0):
     with open(path, "wb") as fh:
         fh.write(gate_midi.smf(gate_midi.score(), lead=lead))
     return path
-
-
-def lead_seconds(lead):
-    """A lead of LEAD ticks, in seconds."""
-    import gate_midi
-    return lead / gate_midi.TPS
 
 
 def draw_file(tone, j):
@@ -247,15 +241,6 @@ def render_tones(tree, work, bank=None, plan=None, tones=None):
             yield i, list(ex.map(one, [(i, args, j, t, o) for j, (t, o) in enumerate(plan)]))
 
 
-def read_wav(path):
-    from scipy.io import wavfile
-    sr, a = wavfile.read(path)
-    if sr != SR:
-        raise SystemExit(f"scorecard: {path}: {sr} Hz, not {SR}")
-    a = a.astype(np.float64) / (32768.0 if a.dtype.kind == "i" else 1.0)
-    return a
-
-
 def now():
     import datetime
     return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
@@ -339,10 +324,7 @@ def run(tree, commit, ref, history, work=None, match=None, bank=None, bank_name=
                 with open(hit) as fh:
                     got = json.load(fh)
         if got is None:
-            pg = [(read_wav(p), lead_seconds(t)) for p, t in zip(pg_paths, shifts)]
-            ours = [(read_wav(p), lead_seconds(t)) for p, (t, _) in zip(paths, plan)]
-            got = {"score": score_tone(ours, pg, harmonic=i not in odd), "ruler_noise_db": ruler_noise(pg)}
-            got = json.loads(json.dumps(got))   # (as the cache keeps it: a read-back row is the same row)
+            got = score_files(paths, pg_paths, shifts, plan, harmonic=i not in odd)
             if cache:
                 os.makedirs(os.path.dirname(hit), exist_ok=True)
                 with open(hit + ".tmp", "w") as fh:
