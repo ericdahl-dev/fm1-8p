@@ -405,11 +405,14 @@ TT_TEST(save_of_a_patch_follows_a_program_change_while_open)
 {
     static store_patch other, out;
     play *p;
+    uint32_t k;
     store_flash_blank();
     rec_reset();
     TT_CHECK_EQ(inst_init(&inst_i, &store_fake_io, 0), 0);
     p = inst_play(&inst_i);
-    while (play_store_tick(p)) {}                             /* (the boot's reads) */
+    for (k = 0; k < 20u && play_store_pending(p); k++)       /* the boot's reads, a bank a pass */
+        inst_pass(&inst_i, 0);
+    TT_CHECK(!play_store_pending(p));
     inst_panel(&inst_i, UI_EV_ENC | UI_ENC_SELECT, 0);       /* past the boot */
     inst_tap(UI_BTN_ENV, 500);
     store_from_factory(9, &other);
@@ -558,6 +561,68 @@ TT_TEST(seq_roll_redraws_whole_when_the_next_pattern_takes_over)
     TT_CHECK_EQ(ui_seq_roll_take(&inst_i.u), 0xFFFFu);
 }
 
+/* ---------------------------------------------------------------- the boot passes */
+/* a fresh instrument on the blank RAM flash, its banks not read yet */
+static void inst_setup_flash(void)
+{
+    store_flash_blank();
+    rec_reset();
+    rec_ms = 1000;
+    rec_idle = 1;
+    TT_CHECK_EQ(inst_init(&inst_i, &store_fake_io, 0), 0);
+    rec_reset();
+}
+
+/* Between the boot screen's parts a pass reads one flash bank, only while the paint has nothing to draw
+ * (a bank's read stalls the main loop); the load bar redraws after it */
+TT_TEST(inst_boot_reads_a_bank_only_while_the_paint_is_idle)
+{
+    play *p = inst_play(&inst_i);
+    inst_setup_flash();
+    rec_idle = 0;                                             /* a part being drawn */
+    inst_pass(&inst_i, 0);
+    TT_CHECK_EQ(play_store_progress(p), 0u);
+    TT_CHECK_EQ(rec_count(REC_PAINT), 1u);
+    rec_idle = 1;
+    inst_i.u.dirty = 0;
+    inst_pass(&inst_i, 0);
+    TT_CHECK_EQ(play_store_progress(p), 1u);
+    TT_CHECK_EQ(rec_count(REC_PAINT), 2u);
+    TT_CHECK(inst_i.u.dirty & UI_D_FOOT);
+}
+
+/* A full request (the host's) is painted first: no bank is read in that pass */
+TT_TEST(inst_boot_paints_a_full_request_before_a_bank)
+{
+    play *p = inst_play(&inst_i);
+    inst_setup_flash();
+    inst_pass(&inst_i, 1);
+    TT_CHECK_EQ(play_store_progress(p), 0u);
+    TT_CHECK_EQ(rec_nth(REC_PAINT, 0)->a, 1u);
+    inst_pass(&inst_i, 0);
+    TT_CHECK_EQ(play_store_progress(p), 1u);
+    TT_CHECK_EQ(rec_nth(REC_PAINT, 1)->a, 0u);
+}
+
+/* Once every bank is read the passes go on to the rest (the boot screen may end: shown its time, it
+ * gives way to PLAY), and the slots are there */
+TT_TEST(inst_boot_ends_once_the_banks_are_read)
+{
+    play *p = inst_play(&inst_i);
+    uint32_t k;
+    inst_setup_flash();
+    (void)ui_take(&inst_i.u, 1000);                           /* the boot screen's first draw */
+    for (k = 0; k < 20u && play_store_pending(p); k++)
+        inst_pass(&inst_i, 0);
+    TT_CHECK_EQ(play_store_progress(p), (uint32_t)PLAY_STORE_BANKS);
+    TT_CHECK_EQ(inst_i.u.boot_loaded, 0u);
+    inst_pass(&inst_i, 0);
+    TT_CHECK_EQ(inst_i.u.boot_loaded, 1u);
+    (void)ui_take(&inst_i.u, 1000 + UI_BOOT_MS);
+    TT_CHECK_EQ(inst_i.u.boot, 0u);
+    TT_CHECK(patch_now_ready(play_program(p)));
+}
+
 static void run_instrument_tests(void)
 {
     TT_RUN(inst_key_sends_its_note_on_and_off_on_g12s_channel);
@@ -581,4 +646,7 @@ static void run_instrument_tests(void)
     TT_RUN(inst_full_pass_sends_every_led_then_paints);
     TT_RUN(settings_glo_change_saves_and_loads_back);
     TT_RUN(seq_roll_redraws_whole_when_the_next_pattern_takes_over);
+    TT_RUN(inst_boot_reads_a_bank_only_while_the_paint_is_idle);
+    TT_RUN(inst_boot_paints_a_full_request_before_a_bank);
+    TT_RUN(inst_boot_ends_once_the_banks_are_read);
 }

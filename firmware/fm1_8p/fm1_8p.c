@@ -117,21 +117,6 @@ static int data(const uint8_t *p, uint32_t n)
 static void draw(uint32_t full)
 {
     inst_pass(&I, full);
-    if (play_store_pending(&I.p)) {               /* the first draws: the boot screen, and between */
-        static uint32_t full_held;              /* its parts a flash bank each (#50) */
-        full_held |= full;
-        if (full_held || !ui_draw_idle()) {     /* a part to draw (a full one first) */
-            ui_draw_frame(full_held);
-            full_held = 0;
-        } else {
-            ui_draw_frame(0);                   /* (its time and anything it marked) */
-            if (ui_draw_idle()) {               /* still nothing to draw: a bank */
-                (void)play_store_tick(&I.p);
-                I.u.dirty |= UI_D_FOOT;           /* (its load bar) */
-            }
-        }
-        inst_key_leds(&I, 0);                   /* (the boot's sweep) */
-    }
 #ifdef FM1_DEBUG
     if (rate_done == 1u) {                      /* #13: Hz = frames x 24000000 / ticks */
         rate_done = 2u;

@@ -6,7 +6,7 @@
 
 /* the keys' LEDs, as ui_key_led says (SEQ view's steps, the playhead, the keypad, held keys): sent when
  * one changes, and all on a full pass */
-void inst_key_leds(inst *I, uint32_t all)
+static void inst_key_leds(inst *I, uint32_t all)
 {
     uint32_t k;
     for (k = 0; k < PLAY_KEYS; k++) {
@@ -90,6 +90,7 @@ int inst_init(inst *I, const store_io *flash, const settings_io *set)
     I->set = set;
     I->set_loaded = 0;                          /* read on the first pass, as the slots */
     I->curve_sent = UI_SENSE_CURVE_HOST;        /* (the host starts each module at its own curve) */
+    I->full_held = 0;
     syx_init(&I->imp);
     if (play_init(&I->p) != 0)
         return 1;
@@ -186,8 +187,21 @@ void inst_pass(inst *I, uint32_t full)
         seq_set_clock_out(play_seq(&I->p), I->u.set.clock_out);      /* (G14, #286) */
         I->set_loaded = 1;
     }
-    if (play_store_pending(&I->p))
-        return;                                 /* the first passes: the boot screen (the host's) */
+    if (play_store_pending(&I->p)) {            /* the first passes: the boot screen, and between */
+        I->full_held |= full;                   /* its parts a flash bank each (#50) */
+        if (I->full_held || !inst_host_paint_idle()) {   /* a part to draw (a full one first) */
+            inst_host_paint(I->full_held);
+            I->full_held = 0;
+        } else {
+            inst_host_paint(0);                 /* (its time and anything it marked) */
+            if (inst_host_paint_idle()) {       /* still nothing to draw: a bank */
+                (void)play_store_tick(&I->p);
+                I->u.dirty |= UI_D_FOOT;        /* (its load bar) */
+            }
+        }
+        inst_key_leds(I, 0);                    /* (the boot's sweep) */
+        return;
+    }
     ui_boot_loaded(&I->u);                      /* (all read: the boot screen may end) */
     (void)pattern_takeover(play_patterns(&I->p));   /* a queued pattern that took over (#40, #324) */
     seq_clock_poll(play_seq(&I->p), inst_host_ticks());   /* a MIDI clock gone stops what it ran (#38) */
