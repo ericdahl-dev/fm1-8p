@@ -17,6 +17,40 @@ void inst_key_leds(inst *I, uint32_t all)
     }
 }
 
+/* OCT- / OCT+: lit off center; an SMK-37's outer keys go on from key 0's note */
+void inst_octave_shown(inst *I)
+{
+    inst_host_led(INST_BTN_OCT_DOWN, play_oct_led(&I->p, PLAY_OCT_DOWN));
+    inst_host_led(INST_BTN_OCT_UP, play_oct_led(&I->p, PLAY_OCT_UP));
+    inst_host_key_base((int32_t)PLAY_KEY0 + 12 * I->p.oct);
+}
+
+/* the section buttons and EDIT, as ui_led says (sent when one changes, and all on a full pass) */
+void inst_page_leds(inst *I, uint32_t all)
+{
+    static const uint8_t BTN[] = {UI_BTN_SEL, UI_BTN_ENV, UI_BTN_LFO, UI_BTN_FX, UI_BTN_EDIT, UI_BTN_GLO,
+                                  UI_BTN_SEQ, UI_BTN_PLAY, UI_BTN_REC};
+    uint32_t i;
+    for (i = 0; i < sizeof BTN; i++) {
+        uint32_t v = ui_led(&I->u, BTN[i]);
+        if (all || I->led_sent[BTN[i]] != v) {
+            I->led_sent[BTN[i]] = (uint8_t)v;
+            inst_host_led(BTN[i], v);
+        }
+    }
+}
+
+/* G22 CC SEND: a knob turn out as its CC on G12's channel, at most one every UI_CC_OUT_MS (ui_cc_out);
+ * asked after each event and each pass, so the last value of a fast turn still goes */
+void inst_cc_send(inst *I)
+{
+    uint32_t cc, v, pc;
+    if (ui_cc_out(&I->u, inst_host_ms(), &cc, &v))
+        inst_host_midi(ui_midi_out(&I->u, 0xB0u), cc, v);
+    if (ui_pc_out(&I->u, &pc))                  /* G41 SEND or BOTH: a panel load as its PC */
+        inst_host_midi(ui_midi_out(&I->u, 0xC0u), pc, 0);
+}
+
 int inst_init(inst *I, const store_io *flash, const settings_io *set)
 {
     I->keys_down = 0;
@@ -30,6 +64,9 @@ int inst_init(inst *I, const store_io *flash, const settings_io *set)
     }
     ui_init(&I->u, &I->p);
     ui_boot_begin(&I->u);                       /* the boot screen first (#50) */
+    inst_octave_shown(I);
+    inst_page_leds(I, 1);
+    inst_key_leds(I, 1);
     return 0;
 }
 
@@ -55,6 +92,26 @@ void inst_key(inst *I, uint32_t k, int down, int32_t vel)
     ui_chord_note(&I->u, I->p.held[k], 0, 0);
     inst_key_leds(I, 0);
     inst_host_midi(I->out_st[k] ? I->out_st[k] : ui_midi_out(&I->u, 0x80u), I->p.held[k], 0);
+}
+
+void inst_panel(inst *I, uint32_t ev, int32_t arg)
+{
+    uint32_t id = ev & 0xFFu, kind = ev & 0xFF000000u;
+    if (kind == UI_EV_BTN_DOWN) {
+        if ((id == INST_BTN_OCT_DOWN || id == INST_BTN_OCT_UP) && !I->u.boot) {   /* (the boot: a skip only) */
+            play_octave(&I->p, id == INST_BTN_OCT_UP ? 1 : -1);
+            inst_octave_shown(I);               /* then to the pages too: it cancels the PRESETS warning */
+        }
+    } else if (kind != UI_EV_BTN_UP && kind != UI_EV_ENC) {
+        return;                                 /* a key's pressure, ...: nothing for the pages */
+    }
+#ifdef FM1_DEBUG
+    inst_host_log("fm1-8p TRAIL ev kind/arg/id", (ev & 0xFF0000FFu) | ((uint32_t)arg & 0xFFFFu) << 8);
+#endif
+    ui_event(&I->u, ev, arg, inst_host_ms());   /* pages and knobs */
+    inst_cc_send(I);
+    inst_page_leds(I, 0);
+    inst_key_leds(I, 0);                        /* (the keypad while SEL is held, SEQ view's steps) */
 }
 
 play *inst_play(inst *I)

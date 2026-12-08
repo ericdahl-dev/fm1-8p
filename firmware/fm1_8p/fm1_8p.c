@@ -63,17 +63,6 @@ static void note(uint32_t ch, uint32_t key, uint32_t vel)
     play_note(&I.p, key, vel);
 }
 
-/* G22 CC SEND: a knob turn out as its CC on G12's channel, at most one every UI_CC_OUT_MS (ui_cc_out);
- * asked after each event and each draw, so the last value of a fast turn still goes */
-static void cc_send(void)
-{
-    uint32_t cc, v, pc;
-    if (ui_cc_out(&I.u, H->ms(), &cc, &v))
-        H->midi_send(ui_midi_out(&I.u, 0xB0u), cc, v);
-    if (ui_pc_out(&I.u, &pc))                     /* G41 SEND or BOTH: a panel load as its PC */
-        H->midi_send(ui_midi_out(&I.u, 0xC0u), pc, 0);
-}
-
 /* G14 CLOCK OUT (#286): the clock, start and stop due, sent. Only the main loop may send, so this runs at
  * the start of every pass (draw, called each one) and after a clock byte comes in (midi): a tick waits
  * at most a pass */
@@ -111,37 +100,6 @@ static void midi(uint32_t st, uint32_t d1, uint32_t d2)
     play_midi(&I.p, st, d1, d2);
 }
 
-/* ---------------------------------------------------------------- panel */
-/* OCT- / OCT+: lit off center; an SMK-37's outer keys go on from key 0's note */
-static void octave_shown(void)
-{
-    H->led(HB_BTN_OCT_DOWN, play_oct_led(&I.p, PLAY_OCT_DOWN));
-    H->led(HB_BTN_OCT_UP, play_oct_led(&I.p, PLAY_OCT_UP));
-    if (HB_HOST_HAS(H, key_base))
-        H->key_base((uint32_t)((int32_t)PLAY_KEY0 + 12 * I.p.oct));
-}
-
-/* the section buttons and EDIT, as ui_led says (sent when one changes, and all on draw(full)) */
-static uint8_t led_sent[16];
-static void page_leds(uint32_t all)
-{
-    static const uint8_t BTN[] = {HB_BTN_SEL, HB_BTN_ENV, HB_BTN_LFO, HB_BTN_FX, HB_BTN_EDIT, HB_BTN_GLO,
-                                  HB_BTN_SEQ, HB_BTN_PLAY, HB_BTN_REC};
-    uint32_t i;
-    for (i = 0; i < sizeof BTN; i++) {
-        uint32_t v = ui_led(&I.u, BTN[i]);
-        if (all || led_sent[BTN[i]] != v) {
-            led_sent[BTN[i]] = (uint8_t)v;
-            H->led(BTN[i], v);
-        }
-    }
-}
-
-static void key_leds(uint32_t all)
-{
-    inst_key_leds(&I, all);
-}
-
 static void ui_ev(uint32_t ev, int32_t arg)
 {
     uint32_t id = HB_EV_ID(ev), kind = HB_EV_KIND(ev);
@@ -151,24 +109,13 @@ static void ui_ev(uint32_t ev, int32_t arg)
         inst_key(&I, id, kind == HB_EV_KEY_DOWN, arg);
         return;
     case HB_EV_BTN_DOWN:
-        if ((id == HB_BTN_OCT_DOWN || id == HB_BTN_OCT_UP) && !I.u.boot) {   /* (the boot: a skip only) */
-            play_octave(&I.p, id == HB_BTN_OCT_UP ? 1 : -1);
-            octave_shown();                     /* then to the pages too: it cancels the PRESETS warning */
-        }
-        break;
     case HB_EV_BTN_UP:
     case HB_EV_ENC:
-        break;
+        inst_panel(&I, ev, arg);                /* pages and knobs, OCT */
+        return;
     default:                                    /* a key's pressure, ...: nothing for the pages */
         return;
     }
-#ifdef FM1_DEBUG
-    H->log_u32("fm1-8p TRAIL ev kind/arg/id", (ev & 0xFF0000FFu) | ((uint32_t)arg & 0xFFFFu) << 8);
-#endif
-    ui_event(&I.u, ev, arg, H->ms());             /* pages and knobs */
-    cc_send();
-    page_leds(0);
-    key_leds(0);                                /* (the keypad while SEL is held, SEQ view's steps) */
 }
 
 /* GLO's settings (settings_store.c): the host's settings record for this module, which the host
@@ -258,7 +205,7 @@ static void draw(uint32_t full)
                 I.u.dirty |= UI_D_FOOT;           /* (its load bar) */
             }
         }
-        key_leds(0);                            /* (the boot's sweep) */
+        inst_key_leds(&I, 0);                   /* (the boot's sweep) */
         return;
     }
     ui_boot_loaded(&I.u);                         /* (all read: the boot screen may end) */
@@ -268,14 +215,14 @@ static void draw(uint32_t full)
     import_tick();
     sense_curve();                              /* (G31, loaded or turned) */
     if (full) {
-        octave_shown();                         /* (back from the picker, which had the LEDs) */
-        page_leds(1);
+        inst_octave_shown(&I);                  /* (back from the picker, which had the LEDs) */
+        inst_page_leds(&I, 1);
     }
     ui_draw_frame(full);
-    cc_send();
+    inst_cc_send(&I);
     if (!full)
-        page_leds(0);                           /* a change ui_take made: compare, the EDIT blink, PLAY's beat */
-    key_leds(full);                             /* (the playhead, the blinks) */
+        inst_page_leds(&I, 0);                  /* a change ui_take made: compare, the EDIT blink, PLAY's beat */
+    inst_key_leds(&I, full);                    /* (the playhead, the blinks) */
 }
 
 /* The user slots (patch_store.c): fm1-dock's banks 1 and 2, found by this module's name; the pattern
@@ -302,9 +249,6 @@ static int init(const hb_host_t *h)
         H->log("fm1-8p: engine init failed");
         return 1;                               /* the host falls back to the sine */
     }
-    octave_shown();
-    page_leds(1);
-    key_leds(1);
     H->log_u32("fm1-8p: ready, voices", PLAY_VOICES);
     return 0;
 }
@@ -365,6 +309,9 @@ _Static_assert(UI_ENC_SELECT == HB_ENC_SELECT && UI_ENC_ALGORITHM == HB_ENC_ALGO
                UI_ENC_KNOB3 == HB_ENC_KNOB3 && UI_ENC_KNOB4 == HB_ENC_KNOB4 &&
                UI_ENC_PRESETS == HB_ENC_PRESETS,
                "ui.h's encoders are hb_module.h's");
+/* instrument.h's OCT buttons are hb_module.h's (instrument.c is plain C, built and tested without fm1-dock) */
+_Static_assert(INST_BTN_OCT_DOWN == HB_BTN_OCT_DOWN && INST_BTN_OCT_UP == HB_BTN_OCT_UP,
+               "instrument.h's OCT buttons are hb_module.h's");
 
 /* the host switches to another module: the sequencer stops (init() starts afresh when it comes back) */
 /* switched away: the sequencer stops, and clock out ends with its stop, sent now: nothing drains after */

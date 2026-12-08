@@ -86,6 +86,31 @@ static void inst_setup(void)
     rec_reset();
 }
 
+/* the same, past the boot screen (a knob skips it, nothing else) */
+static void inst_setup_played(void)
+{
+    inst_setup();
+    inst_panel(&inst_i, UI_EV_ENC | UI_ENC_SELECT, 0);
+    TT_CHECK_EQ(inst_i.u.boot, 0u);
+    rec_reset();
+}
+
+/* a panel button tapped at ms */
+static void inst_tap(uint32_t button, uint32_t ms)
+{
+    rec_ms = ms;
+    inst_panel(&inst_i, UI_EV_BTN_DOWN | button, 0);
+    rec_ms = ms + 50u;
+    inst_panel(&inst_i, UI_EV_BTN_UP | button, 0);
+}
+
+/* key k down (vel) or up at ms */
+static void inst_key_at(uint32_t k, int down, int32_t vel, uint32_t ms)
+{
+    rec_ms = ms;
+    inst_key(&inst_i, k, down, vel);
+}
+
 /* ---------------------------------------------------------------- keys */
 /* A key plays and goes out as MIDI on G12's channel: its note-on with the velocity, its note-off */
 TT_TEST(inst_key_sends_its_note_on_and_off_on_g12s_channel)
@@ -121,9 +146,158 @@ TT_TEST(inst_key_past_the_keys_is_dropped)
     TT_CHECK(play_silent(inst_play(&inst_i)));
 }
 
+/* SEL held: the keys are the keypad, they make no sound and send nothing; the keypad's LEDs go out */
+TT_TEST(inst_key_taken_by_the_keypad_makes_no_sound)
+{
+    inst_setup_played();
+    inst_panel(&inst_i, UI_EV_BTN_DOWN | UI_BTN_SEL, 0);
+    TT_CHECK(rec_count(REC_KEY_LED) > 0u);
+    rec_reset();
+    inst_key(&inst_i, 0, 1, 100);
+    TT_CHECK_EQ(rec_count(REC_MIDI), 0u);
+    TT_CHECK(play_silent(inst_play(&inst_i)));
+}
+
+/* ---------------------------------------------------------------- panel */
+/* G22 CC SEND on: a knob turn goes out as its CC on G12's channel */
+TT_TEST(inst_panel_knob_turn_sends_its_cc)
+{
+    const rec_out *r;
+    inst_setup_played();
+    inst_i.u.set.cc_send = 1;
+    inst_i.u.set.midi_out = 2;
+    inst_tap(UI_BTN_ENV, 1000);                               /* 5A VCF */
+    rec_reset();
+    rec_ms = 2000;
+    inst_panel(&inst_i, UI_EV_ENC | UI_ENC_KNOB3, 3);        /* CUTOFF */
+    TT_CHECK_EQ(rec_count(REC_MIDI), 1u);
+    r = rec_nth(REC_MIDI, 0);
+    TT_CHECK(r && r->a == 0xB1u);
+}
+
+/* The section LEDs go out when one changes, and only then */
+TT_TEST(inst_leds_go_out_only_when_they_change)
+{
+    const rec_out *r;
+    inst_setup_played();
+    inst_tap(UI_BTN_ENV, 1000);                               /* ENV lights */
+    r = rec_nth(REC_LED, 0);
+    TT_CHECK(r && r->a == UI_BTN_ENV && r->b != 0u);
+    rec_reset();
+    rec_ms = 1200;
+    inst_panel(&inst_i, UI_EV_ENC | UI_ENC_SELECT, 0);       /* nothing changes */
+    TT_CHECK_EQ(rec_count(REC_LED), 0u);
+    TT_CHECK_EQ(rec_count(REC_KEY_LED), 0u);
+}
+
+/* OCT+: the keys play an octave up, both OCT LEDs say so and the host's key 0 moves (F4) */
+TT_TEST(inst_oct_up_moves_the_keys_and_lights_both_leds)
+{
+    const rec_out *r;
+    inst_setup_played();
+    inst_panel(&inst_i, UI_EV_BTN_DOWN | INST_BTN_OCT_UP, 0);
+    TT_CHECK_EQ(rec_count(REC_KEY_BASE), 1u);
+    TT_CHECK_EQ(rec_nth(REC_KEY_BASE, 0)->a, PLAY_KEY0 + 12u);
+    r = rec_nth(REC_LED, 0);
+    TT_CHECK(r && r->a == INST_BTN_OCT_DOWN);
+    r = rec_nth(REC_LED, 1);
+    TT_CHECK(r && r->a == INST_BTN_OCT_UP && r->b != 0u);
+    rec_reset();
+    inst_key(&inst_i, 0, 1, 100);
+    TT_CHECK(rec_midi_is(0, 0x90u, PLAY_KEY0 + 12u, 100));
+}
+
+/* On the boot screen OCT only skips it: the keys stay where they were */
+TT_TEST(inst_oct_is_ignored_on_the_boot_screen)
+{
+    inst_setup();
+    inst_panel(&inst_i, UI_EV_BTN_DOWN | INST_BTN_OCT_UP, 0);
+    TT_CHECK_EQ(rec_count(REC_KEY_BASE), 0u);
+    TT_CHECK_EQ(inst_i.u.boot, 0u);
+    inst_panel(&inst_i, UI_EV_BTN_UP | INST_BTN_OCT_UP, 0);
+    rec_reset();
+    inst_key(&inst_i, 0, 1, 100);
+    TT_CHECK(rec_midi_is(0, 0x90u, PLAY_KEY0, 100));
+}
+
+/* ---------------------------------------------------------------- SEQ view through the keys */
+/* Tap a step, then play (Eric): the white key moves the cursor there and arms it; then all 27 keys
+ * (and MIDI in) play, and the notes played go to that step, the first PLAY_VOICES pressed at the
+ * highest velocity, when the last is let go; the cursor moves on to the next step and the white keys
+ * are steps again. */
+TT_TEST(seq_tap_a_step_then_play_writes_it)
+{
+    seq *s;
+    const seq_step *st;
+    inst_setup_played();
+    s = play_seq(inst_play(&inst_i));
+    inst_tap(UI_BTN_SEQ, 1000);
+    inst_key_at(SEQ_WK[4], 1, 100, 1100);                     /* C4: step 5 */
+    inst_key_at(SEQ_WK[4], 0, 0, 1150);
+    TT_CHECK_EQ(rec_count(REC_MIDI), 0u);                     /* (a step: no sound) */
+    TT_CHECK_EQ(inst_i.u.seq_cursor, 4u);
+    TT_CHECK(inst_i.u.seq_armed);
+    inst_key_at(SEQ_WK[4], 1, 100, 1200);                     /* the same key now plays: C4 */
+    inst_key_at(SEQ_BK[3], 1, 90, 1210);                      /* a black key plays too: C#4 */
+    inst_key_at(SEQ_WK[6], 1, 110, 1220);                     /* E4 */
+    TT_CHECK(rec_midi_is(0, 0x90u, 60, 100));
+    inst_key_at(SEQ_WK[6], 0, 0, 1300);                       /* let go one by one: */
+    TT_CHECK_EQ(seq_get_step(s, 4)->kind, (uint8_t)SEQ_REST); /* (not yet) */
+    inst_key_at(SEQ_BK[3], 0, 0, 1310);
+    inst_key_at(SEQ_WK[4], 0, 0, 1320);                       /* the last: written */
+    st = seq_get_step(s, 4);
+    TT_CHECK_EQ(st->kind, (uint8_t)SEQ_NOTES_ON);
+    TT_CHECK_EQ(st->n, 3u);
+    TT_CHECK(st->note[0] == 60 && st->note[1] == 61 && st->note[2] == 64);
+    TT_CHECK_EQ(st->vel, 110u);
+    TT_CHECK_EQ(inst_i.u.seq_cursor, 5u);                     /* on to the next */
+    TT_CHECK(!inst_i.u.seq_armed);
+    rec_reset();
+    inst_key_at(SEQ_WK[0], 1, 100, 1400);                     /* white keys are steps again */
+    inst_key_at(SEQ_WK[0], 0, 0, 1450);
+    TT_CHECK_EQ(rec_count(REC_MIDI), 0u);
+}
+
+/* A tapped step with nothing played only moves the cursor: after UI_SEQ_ARM_MS with no note, or at
+ * any other control, the white keys are steps again; a note down keeps it armed till it's let go */
+TT_TEST(seq_armed_step_lets_go_without_a_note)
+{
+    seq *s;
+    inst_setup_played();
+    s = play_seq(inst_play(&inst_i));
+    inst_tap(UI_BTN_SEQ, 1000);
+    inst_key_at(SEQ_WK[2], 1, 100, 1100);
+    inst_key_at(SEQ_WK[2], 0, 0, 1150);
+    (void)ui_take(&inst_i.u, 1100 + UI_SEQ_ARM_MS - 10u);
+    TT_CHECK(inst_i.u.seq_armed);
+    (void)ui_take(&inst_i.u, 1100 + UI_SEQ_ARM_MS);           /* the time's up */
+    TT_CHECK(!inst_i.u.seq_armed);
+    TT_CHECK_EQ(inst_i.u.seq_cursor, 2u);
+    TT_CHECK_EQ(seq_get_step(s, 2)->kind, (uint8_t)SEQ_REST);
+    inst_key_at(SEQ_WK[7], 1, 100, 5000);                     /* again; a knob lets go of it */
+    inst_key_at(SEQ_WK[7], 0, 0, 5050);
+    rec_ms = 5100;
+    inst_panel(&inst_i, UI_EV_ENC | UI_ENC_KNOB1, 1);
+    TT_CHECK(!inst_i.u.seq_armed);
+    inst_key_at(SEQ_WK[8], 1, 100, 6000);                     /* a note down: no time limit */
+    inst_key_at(SEQ_WK[8], 0, 0, 6050);
+    inst_key_at(SEQ_WK[1], 1, 100, 6100);                     /* G3 */
+    (void)ui_take(&inst_i.u, 6000 + 10u * UI_SEQ_ARM_MS);
+    TT_CHECK(inst_i.u.seq_armed);
+    inst_key_at(SEQ_WK[1], 0, 0, 60000);
+    TT_CHECK_EQ(seq_get_step(s, 8)->note[0], 55u);
+}
+
 static void run_instrument_tests(void)
 {
     TT_RUN(inst_key_sends_its_note_on_and_off_on_g12s_channel);
     TT_RUN(inst_key_off_goes_on_the_note_ons_channel);
     TT_RUN(inst_key_past_the_keys_is_dropped);
+    TT_RUN(inst_key_taken_by_the_keypad_makes_no_sound);
+    TT_RUN(inst_panel_knob_turn_sends_its_cc);
+    TT_RUN(inst_leds_go_out_only_when_they_change);
+    TT_RUN(inst_oct_up_moves_the_keys_and_lights_both_leds);
+    TT_RUN(inst_oct_is_ignored_on_the_boot_screen);
+    TT_RUN(seq_tap_a_step_then_play_writes_it);
+    TT_RUN(seq_armed_step_lets_go_without_a_note);
 }

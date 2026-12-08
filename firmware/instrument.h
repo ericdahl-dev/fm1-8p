@@ -26,6 +26,7 @@ typedef struct {
     uint32_t keys_down;                 /* bit k: key k is down (and playing) */
     uint8_t out_st[PLAY_KEYS];          /* each held key's note-off status: its note-on's channel */
     uint8_t key_sent[PLAY_KEYS];        /* the key LEDs as last sent */
+    uint8_t led_sent[16];               /* the section LEDs as last sent, by button id */
 } inst;
 
 /* At the host's init: the engine and the pages, the boot screen begun. flash: the host's banks (0: a
@@ -34,10 +35,16 @@ typedef struct {
 int inst_init(inst *I, const store_io *flash, const settings_io *set);
 /* a note key k (0 = F3 .. 26) down (vel: the host's velocity, 0 an unsensed key) or up */
 void inst_key(inst *I, uint32_t k, int down, int32_t vel);
+/* a panel event: UI_EV_BTN_DOWN, UI_EV_BTN_UP or UI_EV_ENC | its id (fm1-dock's), arg the encoder's clicks */
+void inst_panel(inst *I, uint32_t ev, int32_t arg);
 /* the engine, for the host's render() (play_render) and draw.c */
 play *inst_play(inst *I);
-/* the key LEDs that changed (all: every one) */
+/* the main loop's pieces the host's draw() still calls: the key and section LEDs that changed (all:
+ * every one), OCT's LEDs and key 0's note, a knob's CC or a panel load's PC due */
 void inst_key_leds(inst *I, uint32_t all);
+void inst_page_leds(inst *I, uint32_t all);
+void inst_octave_shown(inst *I);
+void inst_cc_send(inst *I);
 
 /* The host's outputs, defined once per binary. Main loop only. */
 uint32_t inst_host_ms(void);                            /* the host's ms clock */
