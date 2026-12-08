@@ -9,6 +9,7 @@ typedef struct {
     uint32_t slots;                             /* its slots: 0..slots-1 */
     uint32_t draft;                             /* its bit in save_draft_prog, beside the slot */
     const char *word;                           /* after SAVED and DELETED: "", " PATTERN" */
+    const char *what;                           /* in SAVE's header: PATCH, PATTERN */
     /* SAVE opens: what it saves, its name (STORE_NAME_LEN + 1 chars) into name; -> the slot SAVE starts on */
     uint32_t (*open)(play *p, char *name);
     uint32_t (*current)(const play *p);         /* the slot what SAVE saves plays from */
@@ -160,12 +161,12 @@ static int erase_pattern(play *p, uint32_t s)
 }
 
 static const destination TO_PATCH = {
-    .slots = STORE_USER_SLOTS, .draft = 0u, .word = "",
+    .slots = STORE_USER_SLOTS, .draft = 0u, .word = "", .what = "PATCH",
     .open = open_patch, .current = current_patch, .edited = edited_patch, .used = used_patch,
     .label = label_patch, .take = take_patch, .write = write_patch, .erase = erase_patch
 };
 static const destination TO_PATTERN = {
-    .slots = PAT_SLOTS, .draft = UI_SAVE_PATTERN_DRAFT, .word = " PATTERN",
+    .slots = PAT_SLOTS, .draft = UI_SAVE_PATTERN_DRAFT, .word = " PATTERN", .what = "PATTERN",
     .open = open_pattern, .current = current_pattern, .edited = edited_pattern, .used = used_pattern,
     .label = label_pattern, .take = take_pattern, .write = write_pattern, .erase = erase_pattern
 };
@@ -190,14 +191,17 @@ static uint32_t draft_key(const ui *u)
     return current(u) | save_to(u)->draft;
 }
 
-int ui_save_slot_used(const ui *u, uint32_t s, char *name)
+/* whether SAVE's slot s (a user slot, or a pattern slot: the destination's) holds something, and with
+ * name (STORE_NAME_LEN + 1 chars, or NULL) its name; "" when empty */
+static int slot_used(const ui *u, uint32_t s, char *name)
 {
     if (name)
         name[0] = 0;
     return save_to(u)->used(u->p, s, name);
 }
 
-uint32_t ui_save_edited(const ui *u)
+/* what SAVE writes is edited: the patch's edit buffer, or the pattern */
+static uint32_t edited(const ui *u)
 {
     return save_to(u)->edited(u->p);
 }
@@ -225,11 +229,6 @@ void ui_save_open(ui *u, uint32_t ms)
 /* the characters a name takes (interaction.md, SAVE: KNOB1) */
 static const char CHARS[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-";
 #define N_CHARS (sizeof CHARS - 1u)
-
-void ui_save_dest_name(const ui *u, char *s)
-{
-    (void)save_to(u)->label(u->save_dest, s);
-}
 
 /* what into u->save_msg, as the banner: "SAVE FAILED"; with at, the destination after it: "SAVED A23",
  * "SAVED PATTERN 23" */
@@ -264,7 +263,7 @@ static void ask(ui *u, const char *what, uint32_t step)
     while (*w)                                  /* (no PATTERN: SEQ's SAVE says it, and 30 characters fit) */
         *s++ = *w++;
     s = save_to(u)->label(u->save_dest, s);
-    (void)ui_save_slot_used(u, u->save_dest, there);
+    (void)slot_used(u, u->save_dest, there);
     if (there[0])                               /* no name: no gap before the "?" (#418) */
         *s++ = ' ';
     for (i = 0; i < STORE_NAME_LEN && there[i]; i++)
@@ -394,7 +393,7 @@ void ui_save_event(ui *u, uint32_t ev, int32_t arg, uint32_t ms)
         for (; clicks; clicks -= way) {
             for (n = 0; n < dest_slots(u); n++) {
                 q = (q + (way > 0 ? 1u : dest_slots(u) - 1u)) % dest_slots(u);
-                if (!ui_save_slot_used(u, q, NULL))
+                if (!slot_used(u, q, NULL))
                     break;
             }
             if (n == dest_slots(u))             /* every slot used: stay */
@@ -468,13 +467,13 @@ void ui_save_event(ui *u, uint32_t ev, int32_t arg, uint32_t ms)
     }
     if (ev == (UI_EV_BTN_UP | UI_BTN_SEL) && ms - u->down_ms[UI_BTN_SEL] >= UI_DELETE_MS &&
         u->down_ms[UI_BTN_SEL] - u->save_open_ms < 0x80000000u &&   /* pressed in SAVE (wrap-safe) */
-        ui_save_slot_used(u, u->save_dest, NULL)) {   /* held, on a slot that holds one: ask (#303) */
+        slot_used(u, u->save_dest, NULL)) {   /* held, on a slot that holds one: ask (#303) */
         ask(u, "DELETE ", UI_SAVE_DELETE);
         return;
     }
     if (ev == (UI_EV_BTN_UP | UI_BTN_SAVE) && tap) {
         if (u->save_step != UI_SAVE_CONFIRM && u->save_dest != current(u) &&
-            ui_save_slot_used(u, u->save_dest, NULL)) {   /* another patch (pattern) is there: ask first */
+            slot_used(u, u->save_dest, NULL)) {   /* another patch (pattern) is there: ask first */
             replace_prompt(u);
             return;
         }
@@ -487,4 +486,52 @@ void ui_save_event(ui *u, uint32_t ev, int32_t arg, uint32_t ms)
         wait_msg(u, WAIT_SAVING);
         ui_save_tick(u, ms);                    /* silent now: written now */
     }
+}
+
+/* ---------------------------------------------------------------- what SAVE shows, a band at a time */
+void ui_save_view_header(const ui *u, ui_save_header *h)
+{
+    h->chip = "SAVE";
+    h->what = save_to(u)->what;
+}
+
+/* a slot as SAVE names it (label: "A23"; ui_prog_number's longest, P and a uint32_t's ten digits, for a
+ * destination no key reaches), and EMPTY, fit the destination row's texts */
+static const char EMPTY[] = "EMPTY";
+typedef char ui_require_dest_texts_fit[sizeof "P4294967295" <= sizeof ((ui_save_dest *)0)->to &&
+                                       sizeof EMPTY <= sizeof ((ui_save_dest *)0)->there ? 1 : -1];
+
+void ui_save_view_dest(const ui *u, ui_save_dest *d)
+{
+    uint32_t i;
+    d->label = "TO";
+    d->edits = edited(u) ? "+ EDITS" : "";      /* a rename saves the edits too: say so */
+    (void)save_to(u)->label(u->save_dest, d->to);   /* A23 / B12, a pattern's 23 */
+    if (!slot_used(u, u->save_dest, d->there))  /* what is there now: its name, or EMPTY */
+        for (i = 0; i < sizeof EMPTY; i++)
+            d->there[i] = EMPTY[i];
+}
+
+void ui_save_view_name(const ui *u, ui_save_name *n)
+{
+    uint32_t i;
+    for (i = 0; i <= STORE_NAME_LEN; i++)       /* (all 12 places, spaces past the end: ui_save_open) */
+        n->cell[i] = u->save_name[i];
+    n->cursor = (uint8_t)u->save_cursor;
+}
+
+void ui_save_view_lines(const ui *u, ui_save_lines *l)
+{
+    l->asking = u->save_step == UI_SAVE_CONFIRM || u->save_step == UI_SAVE_DELETE;
+    if (l->asking) {                            /* the question (ask), what does it, and the ways out */
+        l->line[0] = u->save_msg;
+        l->line[1] = u->save_step == UI_SAVE_DELETE ? "SEL AGAIN TO DELETE" : "SAVE AGAIN TO REPLACE";
+        l->line[2] = "HOME CANCELS";
+        l->line[3] = "PRESETS: OTHER SLOT";
+        return;
+    }
+    l->line[0] = "PRESETS SLOT  ALGO EMPTY";
+    l->line[1] = "K1 LETTER  K2 CURSOR";
+    l->line[2] = "K3 INSERT/DELETE";
+    l->line[3] = "SAVE WRITES  HOME CANCELS";
 }

@@ -450,55 +450,58 @@ static void play_part(uint32_t b, uint32_t part)
 }
 
 /* SAVE (interaction.md 6): the destination slot and what is there, the new name with its cursor, and
- * the step: the controls while editing, the question when it would replace another patch */
+ * the step: the controls while editing, the question when it would replace another patch. What each band
+ * says is ui_save's (ui_save_view_*); where it goes, in which size and color, is decided here */
 static void save_part(uint32_t b, uint32_t part)
 {
-    char s[UI_VALUE_LEN], there[STORE_NAME_LEN + 1u];
     if ((b == UI_D_FULL && part == 1u) || b == UI_D_FOOT) {
         footer();
     } else if (b == UI_D_FULL || b == UI_D_HEAD) {
-        header("SAVE", led_of(C_PLAY), "", U->save_pattern ? "PATTERN" : "PATCH", "", -1, 8);
+        ui_save_header h;
+        ui_save_view_header(U, &h);
+        header(h.chip, led_of(C_PLAY), "", h.what, "", -1, 8);
     } else if (b == UI_D_FOCUS) {               /* rows 28..77: TO 23, and what is there now */
-        ui_save_dest_name(U, s);                /* A23 / B12, a pattern's 23 */
+        ui_save_dest d;
+        ui_save_view_dest(U, &d);
         H->cv_begin(240, 50, C_BG);
-        CV_TEXT(M, 18, 0, "TO", C_DIM);
-        CV_TEXT(M + 28, 6, 1, s, led_of(C_PLAY));
-        if (ui_save_edited(U))                  /* a rename saves the edits too: say so */
-            CV_TEXT(M + 28 + TEXT_W(1, s) + 6, 18, 0, "+ EDITS", C_TEXT);
-        {                                       /* what is there now, at the right (+ EDITS has the middle) */
-            const char *t = ui_save_slot_used(U, U->save_dest, there) ? there : "EMPTY";
-            CV_TEXT(240 - M - TEXT_W(0, t), 18, 0, t, C_DIM);
-        }
+        CV_TEXT(M, 18, 0, d.label, C_DIM);
+        CV_TEXT(M + 28, 6, 1, d.to, led_of(C_PLAY));
+        if (*d.edits)                           /* beside the slot (what is there has the right) */
+            CV_TEXT(M + 28 + TEXT_W(1, d.to) + 6, 18, 0, d.edits, C_TEXT);
+        CV_TEXT(240 - M - TEXT_W(0, d.there), 18, 0, d.there, C_DIM);
         blit(0, 28, 240, 50);
     } else if (b == UI_D_SLOT) {                /* rows 78..137: the name as 12 cells, the cursor under one */
+        ui_save_name n;
         char c[2];
         int32_t cw = TEXT_W(1, "M"), x0 = (240 - (int32_t)STORE_NAME_LEN * cw) / 2, x;
         uint32_t i;
+        ui_save_view_name(U, &n);
         c[1] = 0;
         H->cv_begin(240, 60, C_BG);
         for (i = 0; i < STORE_NAME_LEN; i++) {
             x = x0 + (int32_t)i * cw;
-            c[0] = U->save_name[i];
+            c[0] = n.cell[i];
             if (c[0] != ' ')
                 CV_TEXT(x, 8, 1, c, C_TEXT);
             else                                /* an empty cell: a dim dot, so the 12 places show */
                 H->cv_rect(x + cw / 2 - 1, 30, 3, 3, C_LINE);
         }
-        H->cv_rect(x0 + (int32_t)U->save_cursor * cw, 48, cw, 3, led_of(C_PLAY));
+        H->cv_rect(x0 + (int32_t)n.cursor * cw, 48, cw, 3, led_of(C_PLAY));
         blit(0, 78, 240, 60);
-    } else if (b == UI_D_NOTE) {                /* rows 138..221: the step */
+    } else if (b == UI_D_NOTE) {                /* rows 138..221: the step, four lines */
+        ui_save_lines l;
+        ui_save_view_lines(U, &l);
         H->cv_begin(240, 84, C_BG);
-        if (U->save_step == UI_SAVE_CONFIRM || U->save_step == UI_SAVE_DELETE) {
-            text_c(0, 240, 4, 0, U->save_msg, C_TEXT);
-            text_c(0, 240, 26, 0, U->save_step == UI_SAVE_DELETE ? "SEL AGAIN TO DELETE" : "SAVE AGAIN TO REPLACE",
-                   led_of(C_PLAY));
-            text_c(0, 240, 48, 0, "HOME CANCELS", C_DIM);
-            text_c(0, 240, 66, 0, "PRESETS: OTHER SLOT", C_DIM);
-        } else {
-            text_c(0, 240, 2, 0, "PRESETS SLOT  ALGO EMPTY", C_DIM);
-            text_c(0, 240, 22, 0, "K1 LETTER  K2 CURSOR", C_DIM);
-            text_c(0, 240, 42, 0, "K3 INSERT/DELETE", C_DIM);
-            text_c(0, 240, 62, 0, "SAVE WRITES  HOME CANCELS", C_DIM);
+        if (l.asking) {                         /* the question, what does it (lit), the ways out */
+            text_c(0, 240, 4, 0, l.line[0], C_TEXT);
+            text_c(0, 240, 26, 0, l.line[1], led_of(C_PLAY));
+            text_c(0, 240, 48, 0, l.line[2], C_DIM);
+            text_c(0, 240, 66, 0, l.line[3], C_DIM);
+        } else {                                /* the controls */
+            text_c(0, 240, 2, 0, l.line[0], C_DIM);
+            text_c(0, 240, 22, 0, l.line[1], C_DIM);
+            text_c(0, 240, 42, 0, l.line[2], C_DIM);
+            text_c(0, 240, 62, 0, l.line[3], C_DIM);
         }
         blit(0, 138, 240, 84);
     }
