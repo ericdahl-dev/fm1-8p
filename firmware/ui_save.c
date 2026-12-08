@@ -44,9 +44,9 @@ static int used_patch(const play *p, uint32_t s, char *name)
 {
     static store_patch there;                   /* main loop */
     uint32_t i;
-    if (!p->lib || !store_slot_used(p->lib, s))
+    if (!patch_now_slot_used(&p->now, s))
         return 0;
-    if (name && store_slot_read(p->lib, s, &there) == 0)
+    if (name && patch_now_slot_read(&p->now, s, &there) == 0)
         for (i = 0; i <= STORE_NAME_LEN; i++)
             name[i] = there.name[i];
     return 1;

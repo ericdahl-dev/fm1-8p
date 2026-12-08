@@ -189,9 +189,9 @@ static void footer(void)
     } else {
         ui_prog_number(play_prog(P), n);
         CV_TEXT(M, 2, 0, n, C_DIM);
-        CV_TEXT(M + TEXT_W(0, n) + 6, 2, 0, P->name, C_TEXT);
+        CV_TEXT(M + TEXT_W(0, n) + 6, 2, 0, patch_now_name_text(play_program(P)), C_TEXT);
         if (U->shown_edited)                    /* edited (visual.md) */
-            CV_TEXT(M + TEXT_W(0, n) + 6 + TEXT_W(0, P->name) + 2, 2, 0, "*", led_of(C_PLAY));
+            CV_TEXT(M + TEXT_W(0, n) + 6 + TEXT_W(0, patch_now_name_text(play_program(P))) + 2, 2, 0, "*", led_of(C_PLAY));
         CV_TEXT(240 - M - TEXT_W(0, v), 2, 0, v, C_DIM);
     }
     blit(0, 222, 240, 18);
@@ -434,7 +434,7 @@ static void play_part(uint32_t b, uint32_t part)
         CV_TEXT(M + 72 + TEXT_W(0, user ? "USER " : "PATCH"), 0, 0, n, C_DIM);
         if (play_edited(P))
             CV_TEXT(240 - M - TEXT_W(0, "EDITED"), 0, 0, "EDITED", C_PLAY);   /* (the PLAY accent) */
-        (void)dfont_draw(&DFONT_D20, M + 72, 22, P->name, C_TEXT, H->cv_rect);   /* the name in D20 (visual.md); a user slot's own */
+        (void)dfont_draw(&DFONT_D20, M + 72, 22, patch_now_name_text(play_program(P)), C_TEXT, H->cv_rect);   /* the name in D20 (visual.md); a user slot's own */
         blit(0, 28, 240, 50);
     } else if (b == UI_D_SLOT) {                /* rows 78..137: the art, drawn on a full redraw only */
         H->cv_begin(240, 60, C_BG);             /* the theme's art (skyline.py's PLAY) */
