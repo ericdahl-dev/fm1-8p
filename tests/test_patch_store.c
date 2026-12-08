@@ -397,7 +397,7 @@ TT_TEST(store_presets_ring_skips_empty_slots)
     store_flash_blank();
     store_lib_load(&store_lib_a, &store_fake_io);
     (void)play_init(&ui_p);
-    ui_p.lib = &store_lib_a;
+    ui_p.now.lib = &store_lib_a;
     ui_init(&ui_u, &ui_p);
     TT_CHECK_EQ(play_prog_step(&ui_p, PLAY_PROG_P + PATCH_COUNT - 1u, 1), PLAY_PROG_P);    /* P32 -> P1 */
     TT_CHECK_EQ(play_prog_step(&ui_p, PLAY_PROG_P, -1), PLAY_PROG_P + PATCH_COUNT - 1u);    /* P1 -> P32 */
@@ -421,7 +421,7 @@ TT_TEST(store_presets_loads_a_user_slot)
     store_flash_blank();
     store_lib_load(&store_lib_a, &store_fake_io);
     (void)play_init(&ui_p);
-    ui_p.lib = &store_lib_a;
+    ui_p.now.lib = &store_lib_a;
     ui_init(&ui_u, &ui_p);
     store_from_factory(4, &in);
     memcpy(in.name, "MY PAD", 7);
@@ -489,7 +489,9 @@ TT_TEST(store_loads_on_the_first_tick_not_at_init)
     TT_CHECK_EQ(store_slot_write(&store_lib_b, &store_fake_io, 9, &in), 0);   /* a slot saved before */
     store_flash.loads = 0;
     (void)play_init(&ui_p);
+    TT_CHECK(!play_store_pending(&ui_p));
     play_attach_store(&ui_p, &store_lib_a, &store_fake_io);
+    TT_CHECK(play_store_pending(&ui_p));       /* the user slots wait for the first draws */
     TT_CHECK_EQ(store_flash.loads, 0u);
     TT_CHECK_EQ(play_prog_step(&ui_p, PLAY_PROG_P + PATCH_COUNT - 1u, 1), PLAY_PROG_P);
     TT_CHECK_EQ(play_store_tick(&ui_p), 1u);   /* one bank a draw: each read is one draw call's work */
@@ -501,6 +503,7 @@ TT_TEST(store_loads_on_the_first_tick_not_at_init)
     TT_CHECK_EQ(play_store_tick(&ui_p), 1u);
     TT_CHECK_EQ(store_flash.loads, 3u);
     TT_CHECK_EQ(play_prog_step(&ui_p, PLAY_PROG_P + PATCH_COUNT - 1u, 1), 9u);
+    TT_CHECK(!play_store_pending(&ui_p));
     TT_CHECK_EQ(play_store_tick(&ui_p), 0u);   /* (no pattern slots attached) */
     TT_CHECK_EQ(store_flash.loads, 3u);
 }

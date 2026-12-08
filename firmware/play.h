@@ -9,6 +9,7 @@
 #include "seq.h"
 #include "pattern_store.h"
 #include "pattern_now.h"
+#include "patch_now.h"
 
 #define PLAY_FS 44100u
 #define PLAY_BLOCK 256u                 /* frames per fm1-dock render call */
@@ -42,14 +43,10 @@ typedef struct {
     volatile uint32_t loading;          /* kind C gate, main loop: 1 part way through a load (the ISR waits) */
     volatile uint32_t loads;            /* kind C generation, main loop: +1 per load done */
     uint32_t loads_seen;                /* ISR only: the last `loads` it applied */
-    store_lib *lib;                     /* main loop: the user slots (NULL: none, or not loaded yet) */
-    store_lib *lib_attached;            /* main loop: attached at init, loaded on the first tick */
-    const store_io *io;                 /* main loop: its flash */
+    patch_now now;                      /* main loop: the program playing and the user slots (#445) */
+    const store_io *io;                 /* main loop: the flash (the pattern slots read from it) */
     volatile uint32_t sounding;         /* kind D, ISR writes after each block: the voices sounding */
     uint32_t live_mod;                  /* ISR only: the last MIDI CC1 (#42: where a stop returns the mod) */
-    uint32_t prog;                      /* main loop: the program playing (PLAY_PROG_P + n: P n+1) */
-    uint32_t prog_gone;                 /* main loop: 1 when its slot was deleted (#303): edited, whatever */
-    char name[STORE_NAME_LEN + 1u];     /* main loop: its name */
     /* compare (EDIT held): the edit buffer, kept while the stored patch sounds */
     int32_t edit[FM_PARAM_COUNT];
     uint32_t comparing;                 /* main loop: 1 while the stored patch sounds for compare */
@@ -67,10 +64,7 @@ typedef struct {
 /* Sets up the engine on PLAY_VOICES voices with the default patch, SOUNDTRACK
  * (PATCHES[PATCH_SOUNDTRACK]); 0: ready. */
 int play_init(play *p);
-/* Programs, as PRESETS goes through them: the user slots 0..95 (A11..A88, B11..B48), then P1.. (the
- * factory patches) from PLAY_PROG_P. */
-#define PLAY_PROG_P STORE_USER_SLOTS
-#define PLAY_PROGS (PLAY_PROG_P + PATCH_COUNT)
+/* Programs (PLAY_PROG_P, PLAY_PROGS): patch_now.h. */
 /* MIDI program change n's program, and back (interaction.md): PC 0..63 bank A, 64..95 the P group, as
  * before bank B, and 96..127 bank B. A PC past them: PLAY_PROGS; a program past them: 128. */
 uint32_t play_pc_prog(uint32_t pc);
@@ -93,6 +87,10 @@ void play_attach_patterns(play *p, pat_lib *lib);
 uint32_t play_store_tick(play *p);
 /* Pattern slots (#40), main loop: the running, queued and stored patterns (pattern_now.h, #324). */
 pattern_now *play_patterns(play *p);
+/* The program playing and the user slots, main loop (patch_now.h, #445). */
+patch_now *play_program(play *p);
+/* main loop: 1 while the first draws still have flash banks to read (play_store_tick) */
+uint32_t play_store_pending(const play *p);
 /* the flash banks the first draws read: the user slots' and the pattern slots', and how many are read so
  * far (the boot screen's load bar, #50) */
 #define PLAY_STORE_BANKS (STORE_USER_SLOTS / STORE_BANK_SLOTS + PAT_SLOTS / STORE_BANK_SLOTS)
