@@ -77,6 +77,11 @@ $flags
 EOF2
     expect_ok "... and its screen and keys -Os" grep -qx "cflags $ui = -Os" "$T/staged/$(basename "$m")/module.cfg"
 done
+# The synth module links the instrument (firmware/instrument.c, #446) last, after the engine, at -Os.
+inst=$(abspath firmware/instrument.c)
+expect_ok "firmware/fm1_8p links the instrument last" \
+    sh -c 'sed -n "s/^sources =//p" "$1" | tr " " "\n" | grep . | tail -1 | grep -qx "$2"' sh "$T/staged/fm1_8p/module.cfg" "$inst"
+expect_ok "... at -Os" grep -qx "cflags $inst = -Os" "$T/staged/fm1_8p/module.cfg"
 
 # The symbol check runs the pinned toolchain's own nm, so check_inputs requires it.
 mkdir -p "$T/tc-nonm/pi32v2/bin"

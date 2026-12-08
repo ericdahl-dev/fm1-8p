@@ -7,7 +7,7 @@ static void save_setup(void)
     store_flash_blank();
     (void)play_init(&ui_p);
     play_attach_store(&ui_p, &store_lib_a, &store_fake_io);
-    while (play_store_tick(&ui_p)) {}            /* as the module's first draws */
+    while (play_store_tick(&ui_p)) {}            /* (the instrument reads them a bank a pass: test_instrument.c) */
     ui_init(&ui_u, &ui_p);
     ui_event(&ui_u, UI_EV_BTN_DOWN | UI_BTN_ENV, 0, 0);
 }
@@ -1366,41 +1366,6 @@ TT_TEST(save_shows_the_patchs_edits)
     TT_CHECK(ui_save_edited(&ui_u));
 }
 
-/* A MIDI program change is taken while SAVE is open (fm1_8p.c hands it to ui_program_change in any
- * state), and a patch's SAVE asks what plays each time, not what played when it opened: a canceled SAVE's
- * draft is the new program's, and onto the slot the new program came from one SAVE tap writes, with no
- * REPLACE question */
-TT_TEST(save_of_a_patch_follows_a_program_change_while_open)
-{
-    static store_patch other, out;
-    save_setup();
-    store_from_factory(9, &other);
-    memset(other.name, 0, sizeof other.name);
-    memcpy(other.name, "OTHER", 5);
-    TT_CHECK_EQ(store_slot_write(&store_lib_a, &store_fake_io, 1, &other), 0);   /* A12 */
-    memcpy(other.name, "THIRD", 5);
-    TT_CHECK_EQ(store_slot_write(&store_lib_a, &store_fake_io, 2, &other), 0);   /* A13 */
-    save_tap(UI_BTN_SAVE, 1000);                            /* SAVE opens on the P patch */
-    TT_CHECK_EQ(ui_u.state, UI_SAVE);
-    TT_CHECK_EQ(ui_program_change(&ui_u, 1, 1100), 1);      /* PC 1: A12 plays, SAVE still open */
-    TT_CHECK_EQ(ui_u.state, UI_SAVE);
-    TT_CHECK_EQ(play_prog(&ui_p), 1u);
-    save_tap(UI_BTN_HOME, 1200);                            /* canceled: the draft is A12's */
-    TT_CHECK_EQ(ui_u.save_draft_prog, 1u);
-    save_tap(UI_BTN_SAVE, 2000);                            /* SAVE opens on A12 */
-    TT_CHECK_EQ(ui_u.save_dest, 1u);
-    TT_CHECK_EQ(ui_program_change(&ui_u, 2, 2100), 1);      /* PC 2: A13 plays */
-    TT_CHECK_EQ(play_prog(&ui_p), 2u);
-    ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, 1, 2200);  /* the destination: A13, where it came from */
-    TT_CHECK_EQ(ui_u.save_dest, 2u);
-    save_tap(UI_BTN_SAVE, 2300);                            /* its own slot: no question */
-    TT_CHECK(ui_u.save_step != UI_SAVE_CONFIRM);
-    TT_CHECK_EQ(ui_u.state, UI_EDIT);
-    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVED A13") == 0);
-    TT_CHECK_EQ(store_slot_read(&store_lib_a, 2, &out), 0);
-    TT_CHECK(strcmp(out.name, "SOUNDTRACK") == 0);          /* under the name SAVE had */
-}
-
 /* the interrupt takes the queued pattern over in the gap of the save_gap_at-th look ("sync" 1,
  * handoff_test.h) of a call; save_gap_hits counts the looks */
 static uint32_t save_gap_at, save_gap_hits, save_gap_took;
@@ -1470,7 +1435,6 @@ TT_TEST(save_open_is_one_look_through_a_takeover)
 
 static void run_ui_save_tests(void)
 {
-    TT_RUN(save_of_a_patch_follows_a_program_change_while_open);
     TT_RUN(save_open_is_one_look_through_a_takeover);
     TT_RUN(save_delete_now_of_another_patterns_slot_leaves_its_edits_off);
     TT_RUN(save_delete_now_of_a_resting_patterns_slot_shows_no_edits);

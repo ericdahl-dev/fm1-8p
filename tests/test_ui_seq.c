@@ -524,7 +524,7 @@ static const uint8_t SEQ_WK[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21,
 static const uint8_t SEQ_BK[11] = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25};
 
 /* a key that plays while armed, as the module reports it: ui_key leaves it, it sounds, and the note
- * joins the chord (ui_chord_note) */
+ * joins the chord (ui_chord_note); the instrument's own order is tests/test_instrument.c's */
 static void seq_note(uint32_t k, uint32_t note, uint32_t vel, int down, uint32_t ms)
 {
     TT_CHECK_EQ(ui_key(&ui_u, k, down, ms), 0);
@@ -554,43 +554,6 @@ TT_TEST(seq_white_keys_are_steps_and_black_keys_nothing)
     TT_CHECK_EQ(ui_key(&ui_u, SEQ_WK[15], 0, 1650), 0);
 }
 
-/* Tap a step, then play (Eric): the white key moves the cursor there and arms it; then all 27 keys
- * (and MIDI in) play, and the notes played go to that step, the first PLAY_VOICES pressed at the
- * highest velocity, when the last is let go; the cursor moves on to the next step and the white keys
- * are steps again. */
-TT_TEST(seq_tap_a_step_then_play_writes_it)
-{
-    seq *s;
-    const seq_step *st;
-    ui_setup();
-    s = play_seq(&ui_p);
-    ui_tap(UI_BTN_SEQ, 1000);
-    TT_CHECK_EQ(ui_key(&ui_u, SEQ_WK[4], 1, 1100), 1);       /* C4: step 5 */
-    TT_CHECK_EQ(ui_key(&ui_u, SEQ_WK[4], 0, 1150), 1);
-    TT_CHECK_EQ(ui_u.seq_cursor, 4u);
-    TT_CHECK(ui_u.seq_armed);
-    seq_note(SEQ_WK[4], 60, 100, 1, 1200);                    /* the same key now plays: C4 */
-    seq_note(SEQ_BK[3], 61, 90, 1, 1210);                     /* a black key plays too: C#4 */
-    seq_note(SEQ_WK[6], 64, 110, 1, 1220);                    /* E4 */
-    seq_note(SEQ_WK[6], 64, 0, 0, 1300);                      /* let go one by one: */
-    TT_CHECK_EQ(seq_get_step(s, 4)->kind, (uint8_t)SEQ_REST); /* (not yet) */
-    seq_note(SEQ_BK[3], 61, 0, 0, 1310);
-    seq_note(SEQ_WK[4], 60, 0, 0, 1320);                      /* the last: written */
-    st = seq_get_step(s, 4);
-    TT_CHECK_EQ(st->kind, (uint8_t)SEQ_NOTES_ON);
-    TT_CHECK_EQ(st->n, 3u);
-    TT_CHECK(st->note[0] == 60 && st->note[1] == 61 && st->note[2] == 64);
-    TT_CHECK_EQ(st->vel, 110u);
-    TT_CHECK_EQ(ui_u.seq_cursor, 5u);                         /* on to the next */
-    TT_CHECK(!ui_u.seq_armed);
-    TT_CHECK_EQ(ui_key(&ui_u, SEQ_WK[0], 1, 1400), 1);       /* white keys are steps again */
-    ui_key(&ui_u, SEQ_WK[0], 0, 1450);
-    ui_chord_note(&ui_u, 67, 100, 1);                         /* MIDI in plays and writes the same */
-    ui_chord_note(&ui_u, 67, 0, 0);
-    TT_CHECK_EQ(seq_get_step(s, 0)->note[0], 67u);
-    TT_CHECK_EQ(ui_u.seq_cursor, 1u);
-}
-
 /* Only the voices' worth of notes is kept, the first pressed (MAX n NOTES); the cursor wraps at the
  * pattern's length */
 TT_TEST(seq_step_keeps_the_first_voices_notes_and_wraps)
@@ -615,35 +578,6 @@ TT_TEST(seq_step_keeps_the_first_voices_notes_and_wraps)
     want[4] = (char)('0' + PLAY_VOICES);
     TT_CHECK(strcmp(ui_banner(&ui_u), want) == 0);
     TT_CHECK_EQ(ui_u.seq_cursor, 0u);                         /* around */
-}
-
-/* A tapped step with nothing played only moves the cursor: after UI_SEQ_ARM_MS with no note, or at
- * any other control, the white keys are steps again; a note down keeps it armed till it's let go */
-TT_TEST(seq_armed_step_lets_go_without_a_note)
-{
-    seq *s;
-    ui_setup();
-    s = play_seq(&ui_p);
-    ui_tap(UI_BTN_SEQ, 1000);
-    ui_key(&ui_u, SEQ_WK[2], 1, 1100);
-    ui_key(&ui_u, SEQ_WK[2], 0, 1150);
-    (void)ui_take(&ui_u, 1100 + UI_SEQ_ARM_MS - 10u);
-    TT_CHECK(ui_u.seq_armed);
-    (void)ui_take(&ui_u, 1100 + UI_SEQ_ARM_MS);               /* the time's up */
-    TT_CHECK(!ui_u.seq_armed);
-    TT_CHECK_EQ(ui_u.seq_cursor, 2u);
-    TT_CHECK_EQ(seq_get_step(s, 2)->kind, (uint8_t)SEQ_REST);
-    ui_key(&ui_u, SEQ_WK[7], 1, 5000);                        /* again; a knob lets go of it */
-    ui_key(&ui_u, SEQ_WK[7], 0, 5050);
-    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB1, 1, 5100);
-    TT_CHECK(!ui_u.seq_armed);
-    ui_key(&ui_u, SEQ_WK[8], 1, 6000);                        /* a note down: no time limit */
-    ui_key(&ui_u, SEQ_WK[8], 0, 6050);
-    seq_note(SEQ_WK[1], 55, 100, 1, 6100);
-    (void)ui_take(&ui_u, 6000 + 10u * UI_SEQ_ARM_MS);
-    TT_CHECK(ui_u.seq_armed);
-    seq_note(SEQ_WK[1], 55, 0, 0, 60000);
-    TT_CHECK_EQ(seq_get_step(s, 8)->note[0], 55u);
 }
 
 /* The key LEDs in SEQ view (interaction.md 5): on the white keys, a step past the length off, a rest
@@ -840,26 +774,6 @@ TT_TEST(seq_roll_stop_clears_the_playhead)
     ui_tap(UI_BTN_PLAY, 1300);                                /* stop */
     (void)ui_take(&ui_u, 1400);
     TT_CHECK(ui_seq_roll_take(&ui_u) & (1u << 2));
-}
-
-/* A queued pattern taking over at the pass's end redraws the whole roll and the readout */
-TT_TEST(seq_roll_redraws_whole_when_the_next_pattern_takes_over)
-{
-    uint32_t d;
-    ui_setup();
-    ui_tap(UI_BTN_SEQ, 1000);
-    ui_tap(UI_BTN_PLAY, 1100);
-    seq_render_to(0);
-    ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, 1, 1200);    /* NEXT PATTERN 12 */
-    seq_render_to(15);
-    (void)ui_take(&ui_u, 1300);
-    (void)ui_seq_roll_take(&ui_u);
-    seq_render_to(0);                                         /* the pass ends: 12 plays */
-    (void)pattern_takeover(play_patterns(&ui_p));                                 /* (the module's main loop) */
-    TT_CHECK_EQ(pattern_running(play_patterns(&ui_p), 0), 1u);
-    d = ui_take(&ui_u, 1400);
-    TT_CHECK(d & UI_D_FOCUS);
-    TT_CHECK_EQ(ui_seq_roll_take(&ui_u), 0xFFFFu);
 }
 
 /* #324, Codex P3: a knob turned right after a takeover, before any other main-loop call, changes the
@@ -2764,9 +2678,7 @@ static void run_ui_seq_tests(void)
     TT_RUN(seq_tap_opens_and_goes_back);
     TT_RUN(seq_play_starts_and_stops_anywhere);
     TT_RUN(seq_white_keys_are_steps_and_black_keys_nothing);
-    TT_RUN(seq_tap_a_step_then_play_writes_it);
     TT_RUN(seq_step_keeps_the_first_voices_notes_and_wraps);
-    TT_RUN(seq_armed_step_lets_go_without_a_note);
     TT_RUN(seq_key_leds);
     TT_RUN(seq_roll_fits_the_notes);
     TT_RUN(seq_roll_redraws_only_what_changed);
@@ -2776,7 +2688,6 @@ static void run_ui_seq_tests(void)
     TT_RUN(seq_roll_redraws_whole_on_a_pattern_load);
     TT_RUN(seq_roll_redraws_whole_on_length_tie_and_rest);
     TT_RUN(seq_roll_stop_clears_the_playhead);
-    TT_RUN(seq_roll_redraws_whole_when_the_next_pattern_takes_over);
     TT_RUN(seq_turn_right_after_a_takeover_starts_from_the_new_pattern);
     TT_RUN(seq_turn_with_a_takeover_before_its_write_changes_the_new_pattern);
     TT_RUN(seq_lfo_move_right_after_a_takeover_toggles_the_new_pattern);
