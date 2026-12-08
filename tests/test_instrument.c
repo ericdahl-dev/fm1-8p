@@ -111,6 +111,32 @@ static void inst_key_at(uint32_t k, int down, int32_t vel, uint32_t ms)
     inst_key(&inst_i, k, down, vel);
 }
 
+/* audio blocks, as the host's render() runs them, until the playhead is at step want */
+static void inst_render_to(int32_t want)
+{
+    uint32_t i, k;
+    for (k = 0; k < 400u && seq_step_now(play_seq(inst_play(&inst_i))) != want; k++) {
+        for (i = 0; i < 2 * PLAY_BLOCK; i++)
+            ui_out[i] = 0;
+        play_render(inst_play(&inst_i), ui_out, PLAY_BLOCK);
+    }
+}
+
+/* KEY TRANSPOSE on and playing C3 on step 1, the panel past the boot */
+static seq *inst_setup_key_transpose(void)
+{
+    static const uint8_t C3[1] = {48};
+    seq *s;
+    inst_setup_played();
+    s = play_seq(inst_play(&inst_i));
+    seq_set_step(s, 0, C3, 1, 100);
+    seq_set_key_transpose(s, 1);
+    inst_tap(UI_BTN_PLAY, 1000);
+    inst_render_to(0);
+    rec_reset();
+    return s;
+}
+
 /* ---------------------------------------------------------------- keys */
 /* A key plays and goes out as MIDI on G12's channel: its note-on with the velocity, its note-off */
 TT_TEST(inst_key_sends_its_note_on_and_off_on_g12s_channel)
@@ -288,6 +314,133 @@ TT_TEST(seq_armed_step_lets_go_without_a_note)
     TT_CHECK_EQ(seq_get_step(s, 8)->note[0], 55u);
 }
 
+/* ---------------------------------------------------------------- MIDI in */
+/* G11 on channel 1: an all-notes-off on another channel is dropped before KEY TRANSPOSE sees it, so the
+ * note it holds stays held (E4 then doesn't set it alone); nothing goes out */
+TT_TEST(inst_midi_cc_on_another_channel_is_dropped_before_key_transpose)
+{
+    seq *s = inst_setup_key_transpose();
+    inst_i.u.set.midi_in = 1;
+    inst_midi(&inst_i, 0x90u, 62, 100);                      /* D4: +2, held */
+    TT_CHECK_EQ(seq_transpose(s), 2);
+    inst_midi(&inst_i, 0xB5u, 120, 0);                       /* channel 6's all sound off */
+    inst_midi(&inst_i, 0x90u, 64, 100);                      /* E4: D4 is still the lowest held */
+    TT_CHECK_EQ(seq_transpose(s), 2);
+    TT_CHECK_EQ(rec_n, 0u);
+}
+
+/* CC 123 on G11's channel lets go of the notes KEY TRANSPOSE held: the next sets it alone */
+TT_TEST(inst_midi_all_notes_off_lets_go_key_transposes_notes)
+{
+    seq *s = inst_setup_key_transpose();
+    inst_i.u.set.midi_in = 1;
+    inst_midi(&inst_i, 0x90u, 62, 100);
+    inst_midi(&inst_i, 0xB0u, 123, 0);
+    inst_midi(&inst_i, 0x90u, 64, 100);                      /* E4 alone: +4 */
+    TT_CHECK_EQ(seq_transpose(s), 4);
+}
+
+/* one audio block, as the host's render() runs it */
+static void inst_render_block(void)
+{
+    uint32_t i;
+    for (i = 0; i < 2 * PLAY_BLOCK; i++)
+        ui_out[i] = 0;
+    play_render(inst_play(&inst_i), ui_out, PLAY_BLOCK);
+}
+
+/* A MIDI note KEY TRANSPOSE takes makes no sound: no voice starts; with KEY TRANSPOSE off the same note
+ * starts one */
+TT_TEST(inst_midi_note_taken_by_key_transpose_does_not_sound)
+{
+    fm_engine *e;
+    uint8_t n0;
+    seq *s = inst_setup_key_transpose();
+    e = &inst_play(&inst_i)->engine;
+    inst_render_block();
+    n0 = fm_engine_active_voices(e);
+    inst_midi(&inst_i, 0x90u, 62, 100);
+    inst_render_block();
+    TT_CHECK_EQ(fm_engine_active_voices(e), n0);
+    seq_set_key_transpose(s, 0);
+    inst_midi(&inst_i, 0x90u, 74, 100);
+    inst_render_block();
+    TT_CHECK_EQ(fm_engine_active_voices(e), n0 + 1u);
+}
+
+/* A CC on the map sets its parameter as its knob would: CC 52 (JX map) is VCF CUTOFF */
+TT_TEST(inst_midi_cc_on_the_map_sets_its_param)
+{
+    const fm_param_info *in = fm_param_info_get(FM_PARAM_FILTER_CUTOFF_CENTS);
+    inst_setup_played();
+    inst_i.u.set.cc_map = UI_CC_MAP_JX;
+    inst_midi(&inst_i, 0xB0u, 52, 127);
+    TT_CHECK_EQ(play_get_param(inst_play(&inst_i), FM_PARAM_FILTER_CUTOFF_CENTS), in->max);
+    inst_midi(&inst_i, 0xB0u, 52, 0);
+    TT_CHECK_EQ(play_get_param(inst_play(&inst_i), FM_PARAM_FILTER_CUTOFF_CENTS), in->min);
+}
+
+/* G14 CLOCK OUT on: what fell due goes out as soon as a clock byte comes in, before the next pass */
+TT_TEST(inst_midi_clock_byte_in_sends_clock_out_at_once)
+{
+    play *p;
+    inst_setup_played();
+    p = inst_play(&inst_i);
+    seq_set_clock_source(play_seq(p), SEQ_CLK_INT);
+    seq_set_clock_out(play_seq(p), 1);
+    inst_tap(UI_BTN_PLAY, 1000);
+    inst_render_block();                                      /* the start falls due */
+    rec_reset();
+    inst_midi(&inst_i, 0xF8u, 0, 0);                          /* (INT: the clock in is ignored) */
+    TT_CHECK(rec_count(REC_MIDI) >= 1u);
+    TT_CHECK(rec_midi_is(0, 0xFAu, 0, 0));
+}
+
+/* A MIDI program change is taken while SAVE is open (inst_midi hands it to ui_program_change in any
+ * state), and a patch's SAVE asks what plays each time, not what played when it opened: a canceled SAVE's
+ * draft is the new program's, and onto the slot the new program came from one SAVE tap writes, with no
+ * REPLACE question */
+TT_TEST(save_of_a_patch_follows_a_program_change_while_open)
+{
+    static store_patch other, out;
+    play *p;
+    store_flash_blank();
+    rec_reset();
+    TT_CHECK_EQ(inst_init(&inst_i, &store_fake_io, 0), 0);
+    p = inst_play(&inst_i);
+    while (play_store_tick(p)) {}                             /* (the boot's reads) */
+    inst_panel(&inst_i, UI_EV_ENC | UI_ENC_SELECT, 0);       /* past the boot */
+    inst_tap(UI_BTN_ENV, 500);
+    store_from_factory(9, &other);
+    memset(other.name, 0, sizeof other.name);
+    memcpy(other.name, "OTHER", 5);
+    TT_CHECK_EQ(store_slot_write(&inst_i.lib, &store_fake_io, 1, &other), 0);   /* A12 */
+    memcpy(other.name, "THIRD", 5);
+    TT_CHECK_EQ(store_slot_write(&inst_i.lib, &store_fake_io, 2, &other), 0);   /* A13 */
+    inst_tap(UI_BTN_SAVE, 1000);                              /* SAVE opens on the P patch */
+    TT_CHECK_EQ(inst_i.u.state, UI_SAVE);
+    rec_ms = 1100;
+    inst_midi(&inst_i, 0xC0u, 1, 0);                          /* PC 1: A12 plays, SAVE still open */
+    TT_CHECK_EQ(inst_i.u.state, UI_SAVE);
+    TT_CHECK_EQ(play_prog(p), 1u);
+    inst_tap(UI_BTN_HOME, 1200);                              /* canceled: the draft is A12's */
+    TT_CHECK_EQ(inst_i.u.save_draft_prog, 1u);
+    inst_tap(UI_BTN_SAVE, 2000);                              /* SAVE opens on A12 */
+    TT_CHECK_EQ(inst_i.u.save_dest, 1u);
+    rec_ms = 2100;
+    inst_midi(&inst_i, 0xC0u, 2, 0);                          /* PC 2: A13 plays */
+    TT_CHECK_EQ(play_prog(p), 2u);
+    rec_ms = 2200;
+    inst_panel(&inst_i, UI_EV_ENC | UI_ENC_PRESETS, 1);      /* the destination: A13, where it came from */
+    TT_CHECK_EQ(inst_i.u.save_dest, 2u);
+    inst_tap(UI_BTN_SAVE, 2300);                              /* its own slot: no question */
+    TT_CHECK(inst_i.u.save_step != UI_SAVE_CONFIRM);
+    TT_CHECK_EQ(inst_i.u.state, UI_EDIT);
+    TT_CHECK(strcmp(ui_banner(&inst_i.u), "SAVED A13") == 0);
+    TT_CHECK_EQ(store_slot_read(&inst_i.lib, 2, &out), 0);
+    TT_CHECK(strcmp(out.name, "SOUNDTRACK") == 0);            /* under the name SAVE had */
+}
+
 static void run_instrument_tests(void)
 {
     TT_RUN(inst_key_sends_its_note_on_and_off_on_g12s_channel);
@@ -300,4 +453,10 @@ static void run_instrument_tests(void)
     TT_RUN(inst_oct_is_ignored_on_the_boot_screen);
     TT_RUN(seq_tap_a_step_then_play_writes_it);
     TT_RUN(seq_armed_step_lets_go_without_a_note);
+    TT_RUN(inst_midi_cc_on_another_channel_is_dropped_before_key_transpose);
+    TT_RUN(inst_midi_all_notes_off_lets_go_key_transposes_notes);
+    TT_RUN(inst_midi_note_taken_by_key_transpose_does_not_sound);
+    TT_RUN(inst_midi_cc_on_the_map_sets_its_param);
+    TT_RUN(inst_midi_clock_byte_in_sends_clock_out_at_once);
+    TT_RUN(save_of_a_patch_follows_a_program_change_while_open);
 }

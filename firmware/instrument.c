@@ -2,6 +2,7 @@
 /* fm1-8p's instrument (instrument.h): the order fm1-dock's hooks drive ui, play, seq, the settings and
  * the importer in, one function per hook; the host's outputs are its inst_host_* functions. */
 #include "instrument.h"
+#include "ui_seq.h"
 
 /* the keys' LEDs, as ui_key_led says (SEQ view's steps, the playhead, the keypad, held keys): sent when
  * one changes, and all on a full pass */
@@ -49,6 +50,15 @@ void inst_cc_send(inst *I)
         inst_host_midi(ui_midi_out(&I->u, 0xB0u), cc, v);
     if (ui_pc_out(&I->u, &pc))                  /* G41 SEND or BOTH: a panel load as its PC */
         inst_host_midi(ui_midi_out(&I->u, 0xC0u), pc, 0);
+}
+
+/* G14 CLOCK OUT (#286): the clock, start and stop due, sent. Only the main loop may send, so this runs at
+ * the start of every pass and after a clock byte comes in (inst_midi): a tick waits at most a pass */
+void inst_clock_out(inst *I)
+{
+    uint8_t b;
+    while (seq_clock_out_take(play_seq(&I->p), &b))
+        inst_host_midi(b, 0, 0);
 }
 
 int inst_init(inst *I, const store_io *flash, const settings_io *set)
@@ -112,6 +122,33 @@ void inst_panel(inst *I, uint32_t ev, int32_t arg)
     inst_cc_send(I);
     inst_page_leds(I, 0);
     inst_key_leds(I, 0);                        /* (the keypad while SEL is held, SEQ view's steps) */
+}
+
+/* a CC on the map sets its parameter as a knob would (firmware/ui.c, #49); the rest reaches the engine */
+void inst_midi(inst *I, uint32_t st, uint32_t d1, uint32_t d2)
+{
+    uint32_t kind = st & 0xF0u;
+    if (!ui_midi_in(&I->u, st))
+        return;                                 /* G11: another channel's */
+    if (st >= 0xF8u) {                          /* clock, start, continue, stop (#38), stamped as they come */
+        seq_clock_in(play_seq(&I->p), st, inst_host_ticks());
+        inst_clock_out(I);                      /* (G14: a tick passed on at once, #286) */
+        return;
+    }
+    ui_midi_controls(&I->u, st, d1, d2);        /* the live bend and mod wheel, for a SEQ step written (#42) */
+    if (kind == 0xB0u && (d1 == 120u || d1 == 123u))
+        ui_seq_ktr_all_off(&I->u);              /* (all off: the notes KEY TRANSPOSE held, too) */
+    if ((kind == 0x90u || kind == 0x80u) && ui_seq_ktr_note(&I->u, d1, d2, kind == 0x90u))
+        return;                                 /* KEY TRANSPOSE took it: no sound (#39) */
+    if (kind == 0x90u || kind == 0x80u)         /* MIDI notes held count as chord keys (SEQ view) */
+        ui_chord_note(&I->u, d1, d2, kind == 0x90u && d2);
+    if (kind == 0xB0u && ui_cc(&I->u, d1, d2, inst_host_ms()))
+        return;
+    if (kind == 0xC0u) {                        /* G41: a program change loads the patch */
+        (void)ui_program_change(&I->u, d1, inst_host_ms());
+        return;
+    }
+    play_midi(&I->p, st, d1, d2);
 }
 
 play *inst_play(inst *I)

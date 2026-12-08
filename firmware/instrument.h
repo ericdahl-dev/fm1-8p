@@ -37,6 +37,9 @@ int inst_init(inst *I, const store_io *flash, const settings_io *set);
 void inst_key(inst *I, uint32_t k, int down, int32_t vel);
 /* a panel event: UI_EV_BTN_DOWN, UI_EV_BTN_UP or UI_EV_ENC | its id (fm1-dock's), arg the encoder's clicks */
 void inst_panel(inst *I, uint32_t ev, int32_t arg);
+/* a MIDI message in (USB, Bluetooth or the jack, all alike): on G11's channel, notes, CCs on the map,
+ * program change, and the real-time bytes (seq's MIDI clock) */
+void inst_midi(inst *I, uint32_t st, uint32_t d1, uint32_t d2);
 /* the engine, for the host's render() (play_render) and draw.c */
 play *inst_play(inst *I);
 /* the main loop's pieces the host's draw() still calls: the key and section LEDs that changed (all:
@@ -45,6 +48,8 @@ void inst_key_leds(inst *I, uint32_t all);
 void inst_page_leds(inst *I, uint32_t all);
 void inst_octave_shown(inst *I);
 void inst_cc_send(inst *I);
+/* G14 CLOCK OUT: the clock, start and stop due, sent */
+void inst_clock_out(inst *I);
 
 /* The host's outputs, defined once per binary. Main loop only. */
 uint32_t inst_host_ms(void);                            /* the host's ms clock */

@@ -53,51 +53,14 @@ static void render(int32_t *out, uint32_t n)
     play_render(&I.p, out, n);
 }
 
-/* fm1-dock 9e6e08e never calls this for FM1-8P (it has a midi hook and the panel), but a host that
- * did would be playing notes in as MIDI: so KEY TRANSPOSE takes them as it takes MIDI notes */
-static void note(uint32_t ch, uint32_t key, uint32_t vel)
-{
-    (void)ch;
-    if (ui_seq_ktr_note(&I.u, key, vel, vel != 0))
-        return;
-    play_note(&I.p, key, vel);
-}
+/* fm1-dock 9e6e08e calls a module's note hook unguarded (dock.c play_note), so the slot is set; with
+ * HB_F_PANEL and a midi hook it is never reached today: MIDI notes come in through midi() */
+static void note(uint32_t ch, uint32_t key, uint32_t vel) { (void)ch, (void)key, (void)vel; }
 
-/* G14 CLOCK OUT (#286): the clock, start and stop due, sent. Only the main loop may send, so this runs at
- * the start of every pass (draw, called each one) and after a clock byte comes in (midi): a tick waits
- * at most a pass */
-static void clock_out(void)
-{
-    uint8_t b;
-    while (seq_clock_out_take(play_seq(&I.p), &b))
-        H->midi_send(b, 0, 0);
-}
-
-/* a CC on the map sets its parameter as a knob would (firmware/ui.c, #49); the rest reaches the engine */
+/* whatever MIDI the host takes in, all alike (instrument.c: G11, the CC map, the clock) */
 static void midi(uint32_t st, uint32_t d1, uint32_t d2)
 {
-    if (!ui_midi_in(&I.u, st))
-        return;                                 /* G11: another channel's */
-    if (st >= 0xF8u) {                          /* clock, start, continue, stop (#38), stamped as they come */
-        seq_clock_in(play_seq(&I.p), st, H->ticks());
-        clock_out();                            /* (G14: a tick passed on at once, #286) */
-        return;
-    }
-    ui_midi_controls(&I.u, st, d1, d2);           /* the live bend and mod wheel, for a SEQ step written (#42) */
-    if ((st & 0xF0u) == 0xB0u && (d1 == 120u || d1 == 123u))
-        ui_seq_ktr_all_off(&I.u);                 /* (all off: the notes KEY TRANSPOSE held, too) */
-    if (((st & 0xF0u) == 0x90u || (st & 0xF0u) == 0x80u) &&
-        ui_seq_ktr_note(&I.u, d1, d2, (st & 0xF0u) == 0x90u))
-        return;                                 /* KEY TRANSPOSE took it: no sound (#39) */
-    if ((st & 0xF0u) == 0x90u || (st & 0xF0u) == 0x80u)  /* MIDI notes held count as chord keys (SEQ view) */
-        ui_chord_note(&I.u, d1, d2, (st & 0xF0u) == 0x90u && d2);
-    if ((st & 0xF0u) == 0xB0u && ui_cc(&I.u, d1, d2, H->ms()))
-        return;
-    if ((st & 0xF0u) == 0xC0u) {                /* G41: a program change loads the patch */
-        (void)ui_program_change(&I.u, d1, H->ms());
-        return;
-    }
-    play_midi(&I.p, st, d1, d2);
+    inst_midi(&I, st, d1, d2);
 }
 
 static void ui_ev(uint32_t ev, int32_t arg)
@@ -177,7 +140,7 @@ static int data(const uint8_t *p, uint32_t n)
 /* The host calls draw() from its main loop: the LEDs on a full redraw, then the screen (draw.c) */
 static void draw(uint32_t full)
 {
-    clock_out();                                /* (#286: first, before a draw call's time) */
+    inst_clock_out(&I);                         /* (#286: first, before a draw call's time) */
 #ifdef FM1_DEBUG
     if (rate_done == 1u) {                      /* #13: Hz = frames x 24000000 / ticks */
         rate_done = 2u;
@@ -319,7 +282,7 @@ static void release(void)
 {
     seq_clock_out_stop(play_seq(&I.p));           /* (#286: before seq_stop, so one stop, not two) */
     seq_stop(play_seq(&I.p));
-    clock_out();
+    inst_clock_out(&I);
     if (patch_now_ready(play_program(&I.p)))
         syx_flush(&I.imp, &I.p);                    /* (an import that waits: written now, the notes cut) */
 }
