@@ -283,6 +283,12 @@ TT_TEST(seq_tap_a_step_then_play_writes_it)
     inst_key_at(SEQ_WK[0], 1, 100, 1400);                     /* white keys are steps again */
     inst_key_at(SEQ_WK[0], 0, 0, 1450);
     TT_CHECK_EQ(rec_count(REC_MIDI), 0u);
+    rec_ms = 1500;
+    inst_midi(&inst_i, 0x90u, 67, 100);                       /* MIDI in plays and writes the same: G4 */
+    inst_midi(&inst_i, 0x80u, 67, 0);
+    TT_CHECK_EQ(seq_get_step(s, 0)->kind, (uint8_t)SEQ_NOTES_ON);
+    TT_CHECK_EQ(seq_get_step(s, 0)->note[0], 67u);
+    TT_CHECK_EQ(inst_i.u.seq_cursor, 1u);
 }
 
 /* A tapped step with nothing played only moves the cursor: after UI_SEQ_ARM_MS with no note, or at
