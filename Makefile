@@ -120,11 +120,12 @@ test: $(BUILD)/run-tests
 
 # The engine must pass; each canary (a float or heap use added to the
 # engine sources) must make the same check fail with a finding (exit 1:
-# exit 2 is a tool that failed, which catches nothing, #335).
+# exit 2 is a tool that failed, which catches nothing, #335). check-play links firmware/instrument.c
+# with tests/check/inst_host_stub.c, a host that defines the outputs it calls and does nothing.
 check-float-free:
 	sh tests/test_check_engine.sh
 	CC="$(CC)" sh tools/check-engine.sh $(BUILD)/check-engine $(ENGINE_SRC)
-	CC="$(CC)" sh tools/check-engine.sh $(BUILD)/check-play $(ENGINE_SRC) firmware/play.c firmware/patch_now.c firmware/ui.c firmware/ui_map.c firmware/ui_settings.c firmware/seq.c firmware/pattern_now.c firmware/pattern_store.c firmware/settings_store.c firmware/patches.c firmware/patch.c firmware/patch_store.c firmware/slot_bank.c firmware/jx8p.c firmware/syx_import.c firmware/dfont.c firmware/ui_save.c firmware/ui_seq.c firmware/instrument.c
+	CC="$(CC)" sh tools/check-engine.sh $(BUILD)/check-play $(ENGINE_SRC) firmware/play.c firmware/patch_now.c firmware/ui.c firmware/ui_map.c firmware/ui_settings.c firmware/seq.c firmware/pattern_now.c firmware/pattern_store.c firmware/settings_store.c firmware/patches.c firmware/patch.c firmware/patch_store.c firmware/slot_bank.c firmware/jx8p.c firmware/syx_import.c firmware/dfont.c firmware/ui_save.c firmware/ui_seq.c firmware/instrument.c tests/check/inst_host_stub.c
 	@for c in $(CANARIES); do \
 		CC="$(CC)" sh tools/check-engine.sh $(BUILD)/check-canary \
 			$(ENGINE_SRC) $$c >/dev/null 2>&1; r=$$?; \
