@@ -78,7 +78,7 @@ SCORE_START = 0.25
 
 
 def score():
-    """The scorecard's MIDI (tools/scorecard.py SECTIONS): a held C major triad, a phrase at velocities
+    """The scorecard's MIDI (tools/scorecard_ruler.py SECTIONS): a held C major triad, a phrase at velocities
     110, 60, 90, 40, a low C held, then a high C held, from SCORE_START. Each phrase note is 0.7 s, so
     each of its sections reads 0.57 s past the onset thump (s11; s10's notes were 0.3 to 0.6 s)."""
     notes = [(60, 0, 3, 100), (64, 0, 3, 100), (67, 0, 3, 100), (67, 4.0, 4.7, 110), (72, 4.8, 5.5, 60),
