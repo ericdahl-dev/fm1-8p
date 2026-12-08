@@ -55,12 +55,16 @@ BENCH_SRC  = host/bench.c
 HOST_HDR   = $(wildcard host/*.h)
 CANARIES   = $(wildcard tests/canary/*.c)
 FW_SRC     = firmware/cpu_test.c firmware/dfont.c firmware/skyline.c firmware/play.c firmware/patch_now.c firmware/ui.c firmware/ui_map.c firmware/ui_settings.c firmware/seq.c firmware/pattern_now.c firmware/pattern_store.c firmware/settings_store.c firmware/patches.c firmware/patch.c firmware/jx8p.c firmware/syx_import.c firmware/patch_store.c firmware/slot_bank.c firmware/ui_save.c firmware/ui_seq.c
-FW_HDR     = firmware/cpu_test.h firmware/play.h firmware/patch_now.h firmware/ui.h firmware/ui_params.h firmware/patches.h firmware/jx8p.h firmware/jx8p_tables.h firmware/syx_import.h firmware/patch_fields.h firmware/patch_store.h firmware/slot_bank.h firmware/patch_store_tags.h firmware/seq.h firmware/pattern_now.h firmware/handoff_test.h firmware/pattern_store.h firmware/settings_store.h firmware/ui_save.h firmware/ui_seq.h firmware/skyline.h docs/ui/mockups/skyline_art.h
+FW_HDR     = firmware/cpu_test.h firmware/play.h firmware/patch_now.h firmware/ui.h firmware/ui_params.h firmware/patches.h firmware/jx8p.h firmware/jx8p_tables.h firmware/syx_import.h firmware/patch_fields.h firmware/patch_store.h firmware/slot_bank.h firmware/patch_store_tags.h firmware/seq.h firmware/pattern_now.h firmware/handoff_test.h firmware/pattern_store.h firmware/settings_store.h firmware/ui_save.h firmware/ui_seq.h firmware/skyline.h docs/ui/mockups/skyline_art.h firmware/instrument.h
 
 ENGINE_OBJ = $(ENGINE_SRC:%.c=$(BUILD)/%.o)
 HOST_OBJ   = $(HOST_SRC:%.c=$(BUILD)/%.o)
 BENCH_OBJ  = $(BENCH_SRC:%.c=$(BUILD)/%.o)
 FW_OBJ     = $(FW_SRC:%.c=$(BUILD)/%.o)
+# the instrument (firmware/instrument.c) calls its host's inst_host_* outputs: the tests define them
+# (tests/test_instrument.c), the bench doesn't, so it is in the tests' link only
+INST_SRC   = firmware/instrument.c
+INST_OBJ   = $(INST_SRC:%.c=$(BUILD)/%.o)
 RENDER     = $(BUILD)/fm1-8p-render
 BENCH      = $(BUILD)/fm1-8p-bench
 
@@ -89,9 +93,9 @@ bench-full: $(BENCH)
 	./$(BENCH) -w full
 
 # Tests may use double and libm (never the engine itself).
-$(BUILD)/run-tests: tests/test_main.c $(wildcard tests/*.h tests/test_*.c) tests/filter_oracle.c $(ENGINE_OBJ) $(HOST_OBJ) $(BENCH_OBJ) $(FW_OBJ)
+$(BUILD)/run-tests: tests/test_main.c $(wildcard tests/*.h tests/test_*.c) tests/filter_oracle.c $(ENGINE_OBJ) $(HOST_OBJ) $(BENCH_OBJ) $(FW_OBJ) $(INST_OBJ)
 	$(CC) $(STD) -Wall -Wextra -Werror -Wno-unused-function $(CFLAGS) \
-		tests/test_main.c $(ENGINE_OBJ) $(HOST_OBJ) $(BENCH_OBJ) $(FW_OBJ) -lm -o $@.tmp && mv $@.tmp $@
+		tests/test_main.c $(ENGINE_OBJ) $(HOST_OBJ) $(BENCH_OBJ) $(FW_OBJ) $(INST_OBJ) -lm -o $@.tmp && mv $@.tmp $@
 
 # The screen's value text, pinned (#196): writes tests/ui_format_golden.h anew from the display code as
 # it is now, and prints the golden's rows that moved. With BASE=<commit>, it also lists every value whose
@@ -120,7 +124,7 @@ test: $(BUILD)/run-tests
 check-float-free:
 	sh tests/test_check_engine.sh
 	CC="$(CC)" sh tools/check-engine.sh $(BUILD)/check-engine $(ENGINE_SRC)
-	CC="$(CC)" sh tools/check-engine.sh $(BUILD)/check-play $(ENGINE_SRC) firmware/play.c firmware/patch_now.c firmware/ui.c firmware/ui_map.c firmware/ui_settings.c firmware/seq.c firmware/pattern_now.c firmware/pattern_store.c firmware/settings_store.c firmware/patches.c firmware/patch.c firmware/patch_store.c firmware/slot_bank.c firmware/jx8p.c firmware/syx_import.c firmware/dfont.c firmware/ui_save.c firmware/ui_seq.c
+	CC="$(CC)" sh tools/check-engine.sh $(BUILD)/check-play $(ENGINE_SRC) firmware/play.c firmware/patch_now.c firmware/ui.c firmware/ui_map.c firmware/ui_settings.c firmware/seq.c firmware/pattern_now.c firmware/pattern_store.c firmware/settings_store.c firmware/patches.c firmware/patch.c firmware/patch_store.c firmware/slot_bank.c firmware/jx8p.c firmware/syx_import.c firmware/dfont.c firmware/ui_save.c firmware/ui_seq.c firmware/instrument.c
 	@for c in $(CANARIES); do \
 		CC="$(CC)" sh tools/check-engine.sh $(BUILD)/check-canary \
 			$(ENGINE_SRC) $$c >/dev/null 2>&1; r=$$?; \
