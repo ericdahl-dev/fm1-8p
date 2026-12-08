@@ -15,6 +15,8 @@
 /* fm1-dock's OCT- and OCT+ button ids (hb_module.h's HB_BTN_OCT_*; fm1_8p.c checks they are equal) */
 #define INST_BTN_OCT_DOWN 0u
 #define INST_BTN_OCT_UP   1u
+/* a SysEx file's last frame (hb_module.h's HB_FILE_END; fm1_8p.c checks it) */
+#define INST_FILE_END 'E'
 
 typedef struct {
     play p;                             /* the engine and what plays (render: inst_play) */
@@ -43,6 +45,12 @@ void inst_panel(inst *I, uint32_t ev, int32_t arg);
 /* a MIDI message in (USB, Bluetooth or the jack, all alike): on G11's channel, notes, CCs on the map,
  * program change, and the real-time bytes (seq's MIDI clock) */
 void inst_midi(inst *I, uint32_t st, uint32_t d1, uint32_t d2);
+/* a frame of a SysEx file from the computer (fm1-dock's MODULE frames, hb_module.h's HB_FILE_*): 0
+ * taken, else why not (syx_import.h's SYX_E_*: the code the host sends back) */
+int inst_data(inst *I, const uint8_t *p, uint32_t n);
+/* the host switches to another module: the sequencer and the clock out stop, an import that waits is
+ * written now */
+void inst_release(inst *I);
 /* The main loop's pass (the host's draw): the clock out due, GLO's settings on the first, then the
  * pattern takeover, the clock's time out, the settings' save, an import waiting, the velocity curve, the
  * paint and the LEDs (full: every LED and the whole screen). While the banks are still to read: the boot
@@ -50,8 +58,6 @@ void inst_midi(inst *I, uint32_t st, uint32_t d1, uint32_t d2);
 void inst_pass(inst *I, uint32_t full);
 /* the engine, for the host's render() (play_render) and draw.c */
 play *inst_play(inst *I);
-/* release()'s piece the host still calls: G14's clock out due */
-void inst_clock_out(inst *I);
 
 /* The host's outputs, defined once per binary. Main loop only. */
 uint32_t inst_host_ms(void);                            /* the host's ms clock */

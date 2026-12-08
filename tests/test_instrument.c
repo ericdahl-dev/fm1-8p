@@ -623,6 +623,110 @@ TT_TEST(inst_boot_ends_once_the_banks_are_read)
     TT_CHECK(patch_now_ready(play_program(p)));
 }
 
+/* ---------------------------------------------------------------- SysEx and release */
+/* the instrument on the RAM flash with its banks read, past the boot */
+static void inst_setup_read(void)
+{
+    uint32_t k;
+    inst_setup_flash();
+    for (k = 0; k < 20u && play_store_pending(inst_play(&inst_i)); k++)
+        inst_pass(&inst_i, 0);
+    inst_panel(&inst_i, UI_EV_ENC | UI_ENC_SELECT, 0);
+    rec_reset();
+}
+
+/* a file f of size bytes sent as fm1-dock's MODULE frames ('B', 'D' of chunk bytes, 'E') into slot arg:
+ * the last answer */
+static int inst_send(const uint8_t *f, uint32_t size, uint32_t arg, uint32_t chunk)
+{
+    uint8_t fr[5u + 256u];
+    uint32_t at;
+    int rc;
+    fr[0] = 'B';
+    syx_put32(fr + 1, size);
+    syx_put32(fr + 5, arg);
+    if ((rc = inst_data(&inst_i, fr, 9)) != 0)
+        return rc;
+    for (at = 0; at < size; at += chunk) {
+        uint32_t k = size - at < chunk ? size - at : chunk;
+        fr[0] = 'D';
+        syx_put32(fr + 1, at);
+        memcpy(fr + 5, f + at, k);
+        if ((rc = inst_data(&inst_i, fr, 5u + k)) != 0)
+            return rc;
+    }
+    fr[0] = 'E';
+    return inst_data(&inst_i, fr, 1);
+}
+
+/* G14 on and playing, the module let go: exactly one stop goes out, the last thing sent */
+TT_TEST(inst_release_sends_one_stop)
+{
+    play *p;
+    uint32_t i, stops = 0;
+    const rec_out *last;
+    inst_setup_played();
+    p = inst_play(&inst_i);
+    seq_set_clock_source(play_seq(p), SEQ_CLK_INT);
+    seq_set_clock_out(play_seq(p), 1);
+    inst_tap(UI_BTN_PLAY, 1000);
+    for (i = 0; i < 8u; i++) {
+        inst_render_block();
+        inst_pass(&inst_i, 0);
+    }
+    rec_reset();
+    inst_release(&inst_i);
+    for (i = 0; i < rec_n; i++)
+        stops += rec[i].kind == REC_MIDI && rec[i].a == 0xFCu;
+    TT_CHECK_EQ(stops, 1u);
+    last = rec_nth(REC_MIDI, rec_count(REC_MIDI) - 1u);
+    TT_CHECK(last && last->a == 0xFCu);
+}
+
+/* Switched away with bank B still to write (the module's release): the flush writes it, as bank A's. */
+TT_TEST(syx_flush_writes_bank_b_too)
+{
+    uint32_t n;
+    inst_setup_read();
+    n = syx_tones(syx_file, 0, 3);
+    TT_CHECK_EQ(inst_send(syx_file, n, 111, 256), SYX_OK);
+    TT_CHECK_EQ(store_flash.len[5], -1);
+    inst_release(&inst_i);
+    TT_CHECK_EQ(store_flash.len[5], (int32_t)STORE_BANK_BYTES);
+    TT_CHECK_EQ(inst_i.imp.dirty, 0u);
+}
+
+/* A refused file shows its first reason and logs it once: the frames after it are refused quietly */
+TT_TEST(inst_data_refusal_shows_its_reason_once)
+{
+    uint8_t fr[16];
+    inst_setup_read();
+    fr[0] = 'B'; syx_put32(fr + 1, 67); syx_put32(fr + 5, 0);   /* no slot given */
+    TT_CHECK_EQ(inst_data(&inst_i, fr, 9), SYX_E_SLOT);
+    TT_CHECK(strcmp(ui_banner(&inst_i.u), syx_refusal(SYX_E_SLOT)) == 0);
+    TT_CHECK_EQ(rec_count(REC_LOG), 1u);
+    TT_CHECK_EQ(rec_nth(REC_LOG, 0)->a, (uint32_t)SYX_E_SLOT);
+    fr[0] = 'D'; syx_put32(fr + 1, 0);
+    TT_CHECK_EQ(inst_data(&inst_i, fr, 9), SYX_E_ORDER);
+    TT_CHECK(strcmp(ui_banner(&inst_i.u), syx_refusal(SYX_E_SLOT)) == 0);
+    TT_CHECK_EQ(rec_count(REC_LOG), 1u);
+}
+
+/* A file taken waits for silence; the next pass writes it and says so */
+TT_TEST(inst_pass_writes_a_waiting_import_when_silent)
+{
+    uint32_t n;
+    inst_setup_read();
+    n = syx_tones(syx_file, 0, 3);
+    TT_CHECK_EQ(inst_send(syx_file, n, 11, 256), SYX_OK);
+    TT_CHECK_EQ(store_flash.saves, 0u);
+    rec_reset();
+    inst_pass(&inst_i, 0);
+    TT_CHECK_EQ(store_flash.saves, 1u);
+    TT_CHECK_EQ(rec_count(REC_LOG), 1u);
+    TT_CHECK_EQ(rec_nth(REC_LOG, 0)->a, 3u);                 /* tones */
+}
+
 static void run_instrument_tests(void)
 {
     TT_RUN(inst_key_sends_its_note_on_and_off_on_g12s_channel);
@@ -649,4 +753,8 @@ static void run_instrument_tests(void)
     TT_RUN(inst_boot_reads_a_bank_only_while_the_paint_is_idle);
     TT_RUN(inst_boot_paints_a_full_request_before_a_bank);
     TT_RUN(inst_boot_ends_once_the_banks_are_read);
+    TT_RUN(inst_release_sends_one_stop);
+    TT_RUN(syx_flush_writes_bank_b_too);
+    TT_RUN(inst_data_refusal_shows_its_reason_once);
+    TT_RUN(inst_pass_writes_a_waiting_import_when_silent);
 }

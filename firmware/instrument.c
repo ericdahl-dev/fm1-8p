@@ -54,7 +54,7 @@ static void inst_cc_send(inst *I)
 
 /* G14 CLOCK OUT (#286): the clock, start and stop due, sent. Only the main loop may send, so this runs at
  * the start of every pass and after a clock byte comes in (inst_midi): a tick waits at most a pass */
-void inst_clock_out(inst *I)
+static void inst_clock_out(inst *I)
 {
     uint8_t b;
     while (seq_clock_out_take(play_seq(&I->p), &b))
@@ -218,6 +218,33 @@ void inst_pass(inst *I, uint32_t full)
     if (!full)
         inst_page_leds(I, 0);                   /* a change ui_take made: compare, the EDIT blink, PLAY's beat */
     inst_key_leds(I, full);                     /* (the playhead, the blinks) */
+}
+
+int inst_data(inst *I, const uint8_t *p, uint32_t n)
+{
+    int rc = syx_data(&I->imp, &I->p, p, n, ui_import_busy(&I->u));
+    if (rc) {
+        if (!I->imp.quiet) {                    /* (the rest of a refused file: the first reason stays) */
+            ui_note(&I->u, syx_refusal(rc), inst_host_ms());
+            inst_host_log("fm1-8p: import refused, code", (uint32_t)rc);
+        }
+    } else if (n && p[0] == INST_FILE_END) {
+        inst_host_log("fm1-8p: import into slot (0..95)", I->imp.first);
+        inst_host_log("fm1-8p: import tones", I->imp.count);
+        if (I->imp.dropped)
+            inst_host_log("fm1-8p: import tones past B48, left out", I->imp.dropped);
+    }
+    return rc;
+}
+
+/* switched away: the sequencer stops, and clock out ends with its stop, sent now: nothing drains after */
+void inst_release(inst *I)
+{
+    seq_clock_out_stop(play_seq(&I->p));        /* (#286: before seq_stop, so one stop, not two) */
+    seq_stop(play_seq(&I->p));
+    inst_clock_out(I);
+    if (patch_now_ready(play_program(&I->p)))
+        syx_flush(&I->imp, &I->p);              /* (an import that waits: written now, the notes cut) */
 }
 
 play *inst_play(inst *I)

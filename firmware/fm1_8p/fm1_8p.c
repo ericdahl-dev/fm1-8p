@@ -98,19 +98,7 @@ static const settings_io SETTINGS = { set_load, set_save, 0 };
 /* A SysEx import (firmware/syx_import.c): fm1-dock's MODULE frames of a file from the computer */
 static int data(const uint8_t *p, uint32_t n)
 {
-    int rc = syx_data(&I.imp, &I.p, p, n, ui_import_busy(&I.u));
-    if (rc) {
-        if (!I.imp.quiet) {                       /* (the rest of a refused file: the first reason stays) */
-            ui_note(&I.u, syx_refusal(rc), H->ms());
-            H->log_u32("fm1-8p: import refused, code", (uint32_t)rc);
-        }
-    } else if (n && p[0] == HB_FILE_END) {
-        H->log_u32("fm1-8p: import into slot (0..95)", I.imp.first);
-        H->log_u32("fm1-8p: import tones", I.imp.count);
-        if (I.imp.dropped)
-            H->log_u32("fm1-8p: import tones past B48, left out", I.imp.dropped);
-    }
-    return rc;
+    return inst_data(&I, p, n);
 }
 
 /* The host calls draw() from its main loop: the instrument's pass (the LEDs, then the screen, draw.c) */
@@ -208,19 +196,15 @@ _Static_assert(UI_ENC_SELECT == HB_ENC_SELECT && UI_ENC_ALGORITHM == HB_ENC_ALGO
                UI_ENC_KNOB3 == HB_ENC_KNOB3 && UI_ENC_KNOB4 == HB_ENC_KNOB4 &&
                UI_ENC_PRESETS == HB_ENC_PRESETS,
                "ui.h's encoders are hb_module.h's");
-/* instrument.h's OCT buttons are hb_module.h's (instrument.c is plain C, built and tested without fm1-dock) */
+/* instrument.h's values are hb_module.h's (instrument.c is plain C, built and tested without fm1-dock) */
 _Static_assert(INST_BTN_OCT_DOWN == HB_BTN_OCT_DOWN && INST_BTN_OCT_UP == HB_BTN_OCT_UP,
                "instrument.h's OCT buttons are hb_module.h's");
+_Static_assert(INST_FILE_END == HB_FILE_END, "instrument.h's file end is hb_module.h's");
 
-/* the host switches to another module: the sequencer stops (init() starts afresh when it comes back) */
-/* switched away: the sequencer stops, and clock out ends with its stop, sent now: nothing drains after */
+/* the host switches to another module (init() starts afresh when it comes back) */
 static void release(void)
 {
-    seq_clock_out_stop(play_seq(&I.p));           /* (#286: before seq_stop, so one stop, not two) */
-    seq_stop(play_seq(&I.p));
-    inst_clock_out(&I);
-    if (patch_now_ready(play_program(&I.p)))
-        syx_flush(&I.imp, &I.p);                    /* (an import that waits: written now, the notes cut) */
+    inst_release(&I);
 }
 
 /* no cc(): midi() takes every channel message; data(): a SysEx import's file */
