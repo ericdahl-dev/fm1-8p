@@ -64,6 +64,7 @@
 #include "test_jx8p.c"
 #include "test_syx_import.c"
 #include "test_slot_bank.c"
+#include "test_patch_now.c"
 
 int main(void)
 {
@@ -106,6 +107,7 @@ int main(void)
     run_seq_clock_tests();
     run_play_patterns_tests();
     run_pattern_now_tests();
+    run_patch_now_tests();
     run_svf_tests();
     run_porta_tests();
     run_dfont_tests();
