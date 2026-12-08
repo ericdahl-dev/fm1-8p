@@ -73,7 +73,7 @@ report "$(scope "")" full "BASE: an empty base runs everything"
 sc() { report "$(printf '%s' "$2" | sh "$ROOT/tools/ci_scope.sh" --scorecard)" "$1" "$3"; }
 sc skip "firmware/seq.c${nl}firmware/ui.c" "--scorecard: firmware code: skip"
 sc skip "README.md" "--scorecard: a doc: skip"
-for f in tools/scorecard.py tools/scorecard_cmd.py tools/scorecard.sh tools/gate_midi.py tools/jx8p.py \
+for f in tools/scorecard.py tools/scorecard_ruler.py tools/scorecard_cmd.py tools/scorecard.sh tools/gate_midi.py tools/jx8p.py \
          tools/params.py tools/cutoff_curve.py tools/scorecard-pins.env engine/voice.c engine/filter.h \
          host/render.c host/args.c Makefile data/jx8p-factory-1-32.syx tests/test_scorecard.py \
          .github/workflows/ci.yml; do
