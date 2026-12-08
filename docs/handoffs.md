@@ -3,7 +3,8 @@
 fm1-8p runs in two contexts that share `play` (firmware/play.h) and `seq` (firmware/seq.h):
 
 - **The main loop:** the UI, MIDI in, the module's tick, the clock it follows (`seq_clock_in`,
-  `clock_tick`) and the clock it sends (`seq_clock_out_take`).
+  `clock_tick`) and the clock it sends (`seq_clock_out_take`), in the order firmware/instrument.c
+  runs them from fm1-dock's hooks (firmware/fm1_8p/fm1_8p.c).
 - **The audio interrupt:** `render()` in firmware/fm1_8p/fm1_8p.c, which calls `seq_block_time`
   and then `play_render`, and everything they call (`apply_params`, `seq_render`, `start_step`,
   `out_put`).

@@ -17,14 +17,11 @@
  * firmware/ui_map.c: Membrane until Night Panel's table is added), and
  * only what changed is redrawn (firmware/ui.c says what), never once per audio block.
  *   SysEx  a file of JX-8P tones from the computer (fm1-dock's tools/dock.py send FILE --arg 11..88 / 111..148)
- *          goes into the user slots from that one on (firmware/syx_import.c), written when silent. */
+ *          goes into the user slots from that one on (firmware/syx_import.c), written when silent.
+ * The order all of it runs in is firmware/instrument.c's; this file is its host on the device: fm1-dock's
+ * hooks in (inst_*), the instrument's outputs over fm1-dock's host (inst_host_*), and the audio block. */
 #include "hb_module.h"
-#include "play.h"
-#include "ui.h"
-#include "ui_seq.h"
 #include "draw.h"
-#include "settings_store.h"
-#include "syx_import.h"
 #include "instrument.h"
 
 static const hb_host_t *H;
@@ -63,6 +60,7 @@ static void midi(uint32_t st, uint32_t d1, uint32_t d2)
     inst_midi(&I, st, d1, d2);
 }
 
+/* the panel: a note key to inst_key, a button or knob to inst_panel */
 static void ui_ev(uint32_t ev, int32_t arg)
 {
     uint32_t id = HB_EV_ID(ev), kind = HB_EV_KIND(ev);

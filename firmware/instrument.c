@@ -6,7 +6,7 @@
 
 /* the keys' LEDs, as ui_key_led says (SEQ view's steps, the playhead, the keypad, held keys): sent when
  * one changes, and all on a full pass */
-static void inst_key_leds(inst *I, uint32_t all)
+static void key_leds(inst *I, uint32_t all)
 {
     uint32_t k;
     for (k = 0; k < PLAY_KEYS; k++) {
@@ -19,7 +19,7 @@ static void inst_key_leds(inst *I, uint32_t all)
 }
 
 /* OCT- / OCT+: lit off center; an SMK-37's outer keys go on from key 0's note */
-static void inst_octave_shown(inst *I)
+static void octave_shown(inst *I)
 {
     inst_host_led(INST_BTN_OCT_DOWN, play_oct_led(&I->p, PLAY_OCT_DOWN));
     inst_host_led(INST_BTN_OCT_UP, play_oct_led(&I->p, PLAY_OCT_UP));
@@ -27,7 +27,7 @@ static void inst_octave_shown(inst *I)
 }
 
 /* the section buttons and EDIT, as ui_led says (sent when one changes, and all on a full pass) */
-static void inst_page_leds(inst *I, uint32_t all)
+static void page_leds(inst *I, uint32_t all)
 {
     static const uint8_t BTN[] = {UI_BTN_SEL, UI_BTN_ENV, UI_BTN_LFO, UI_BTN_FX, UI_BTN_EDIT, UI_BTN_GLO,
                                   UI_BTN_SEQ, UI_BTN_PLAY, UI_BTN_REC};
@@ -43,7 +43,7 @@ static void inst_page_leds(inst *I, uint32_t all)
 
 /* G22 CC SEND: a knob turn out as its CC on G12's channel, at most one every UI_CC_OUT_MS (ui_cc_out);
  * asked after each event and each pass, so the last value of a fast turn still goes */
-static void inst_cc_send(inst *I)
+static void cc_send(inst *I)
 {
     uint32_t cc, v, pc;
     if (ui_cc_out(&I->u, inst_host_ms(), &cc, &v))
@@ -54,7 +54,7 @@ static void inst_cc_send(inst *I)
 
 /* G14 CLOCK OUT (#286): the clock, start and stop due, sent. Only the main loop may send, so this runs at
  * the start of every pass and after a clock byte comes in (inst_midi): a tick waits at most a pass */
-static void inst_clock_out(inst *I)
+static void clock_out(inst *I)
 {
     uint8_t b;
     while (seq_clock_out_take(play_seq(&I->p), &b))
@@ -100,9 +100,9 @@ int inst_init(inst *I, const store_io *flash, const settings_io *set)
     }
     ui_init(&I->u, &I->p);
     ui_boot_begin(&I->u);                       /* the boot screen first (#50) */
-    inst_octave_shown(I);
-    inst_page_leds(I, 1);
-    inst_key_leds(I, 1);
+    octave_shown(I);
+    page_leds(I, 1);
+    key_leds(I, 1);
     return 0;
 }
 
@@ -111,14 +111,14 @@ void inst_key(inst *I, uint32_t k, int down, int32_t vel)
     if (k >= PLAY_KEYS)
         return;                                 /* (an SMK-37's keys past the FM-1's 27) */
     if (ui_key(&I->u, k, down, inst_host_ms())) {
-        inst_key_leds(I, 0);                    /* the keypad (SEL held), or a step key (SEQ view): no sound */
+        key_leds(I, 0);                    /* the keypad (SEL held), or a step key (SEQ view): no sound */
         return;
     }
     if (down) {                                 /* vel: 0 an unsensed key (G32's, then) */
         play_key_down(&I->p, k, ui_key_velocity(&I->u, vel));
         I->keys_down |= 1u << k;
         ui_chord_note(&I->u, I->p.held[k], ui_key_velocity(&I->u, vel), 1);   /* (a chord for SEQ view) */
-        inst_key_leds(I, 0);
+        key_leds(I, 0);
         I->out_st[k] = (uint8_t)ui_midi_out(&I->u, 0x80u);   /* (its note-off on the same channel, G12 changed or not) */
         inst_host_midi(ui_midi_out(&I->u, 0x90u), I->p.held[k], ui_key_velocity(&I->u, vel));
         return;
@@ -126,7 +126,7 @@ void inst_key(inst *I, uint32_t k, int down, int32_t vel)
     play_key_up(&I->p, k);
     I->keys_down &= ~(1u << k);
     ui_chord_note(&I->u, I->p.held[k], 0, 0);
-    inst_key_leds(I, 0);
+    key_leds(I, 0);
     inst_host_midi(I->out_st[k] ? I->out_st[k] : ui_midi_out(&I->u, 0x80u), I->p.held[k], 0);
 }
 
@@ -136,7 +136,7 @@ void inst_panel(inst *I, uint32_t ev, int32_t arg)
     if (kind == UI_EV_BTN_DOWN) {
         if ((id == INST_BTN_OCT_DOWN || id == INST_BTN_OCT_UP) && !I->u.boot) {   /* (the boot: a skip only) */
             play_octave(&I->p, id == INST_BTN_OCT_UP ? 1 : -1);
-            inst_octave_shown(I);               /* then to the pages too: it cancels the PRESETS warning */
+            octave_shown(I);               /* then to the pages too: it cancels the PRESETS warning */
         }
     } else if (kind != UI_EV_BTN_UP && kind != UI_EV_ENC) {
         return;                                 /* a key's pressure, ...: nothing for the pages */
@@ -145,9 +145,9 @@ void inst_panel(inst *I, uint32_t ev, int32_t arg)
     inst_host_log("fm1-8p TRAIL ev kind/arg/id", (ev & 0xFF0000FFu) | ((uint32_t)arg & 0xFFFFu) << 8);
 #endif
     ui_event(&I->u, ev, arg, inst_host_ms());   /* pages and knobs */
-    inst_cc_send(I);
-    inst_page_leds(I, 0);
-    inst_key_leds(I, 0);                        /* (the keypad while SEL is held, SEQ view's steps) */
+    cc_send(I);
+    page_leds(I, 0);
+    key_leds(I, 0);                        /* (the keypad while SEL is held, SEQ view's steps) */
 }
 
 /* a CC on the map sets its parameter as a knob would (firmware/ui.c, #49); the rest reaches the engine */
@@ -158,7 +158,7 @@ void inst_midi(inst *I, uint32_t st, uint32_t d1, uint32_t d2)
         return;                                 /* G11: another channel's */
     if (st >= 0xF8u) {                          /* clock, start, continue, stop (#38), stamped as they come */
         seq_clock_in(play_seq(&I->p), st, inst_host_ticks());
-        inst_clock_out(I);                      /* (G14: a tick passed on at once, #286) */
+        clock_out(I);                      /* (G14: a tick passed on at once, #286) */
         return;
     }
     ui_midi_controls(&I->u, st, d1, d2);        /* the live bend and mod wheel, for a SEQ step written (#42) */
@@ -179,7 +179,7 @@ void inst_midi(inst *I, uint32_t st, uint32_t d1, uint32_t d2)
 
 void inst_pass(inst *I, uint32_t full)
 {
-    inst_clock_out(I);                          /* (#286: first, before a paint's time) */
+    clock_out(I);                          /* (#286: first, before a paint's time) */
     if (!I->set_loaded) {                       /* the first: GLO's settings (the boot screen's THEME too) */
         settings_load(&I->u.set, I->set);
         I->u.shown_theme = I->u.set.theme;      /* (shown at once: the boot draws in it, no switch after) */
@@ -199,7 +199,7 @@ void inst_pass(inst *I, uint32_t full)
                 I->u.dirty |= UI_D_FOOT;        /* (its load bar) */
             }
         }
-        inst_key_leds(I, 0);                    /* (the boot's sweep) */
+        key_leds(I, 0);                    /* (the boot's sweep) */
         return;
     }
     ui_boot_loaded(&I->u);                      /* (all read: the boot screen may end) */
@@ -210,14 +210,14 @@ void inst_pass(inst *I, uint32_t full)
     import_tick(I);
     sense_curve(I);                             /* (G31, loaded or turned) */
     if (full) {
-        inst_octave_shown(I);                   /* (back from the host's picker, which had the LEDs) */
-        inst_page_leds(I, 1);
+        octave_shown(I);                   /* (back from the host's picker, which had the LEDs) */
+        page_leds(I, 1);
     }
     inst_host_paint(full);
-    inst_cc_send(I);
+    cc_send(I);
     if (!full)
-        inst_page_leds(I, 0);                   /* a change ui_take made: compare, the EDIT blink, PLAY's beat */
-    inst_key_leds(I, full);                     /* (the playhead, the blinks) */
+        page_leds(I, 0);                   /* a change ui_take made: compare, the EDIT blink, PLAY's beat */
+    key_leds(I, full);                     /* (the playhead, the blinks) */
 }
 
 int inst_data(inst *I, const uint8_t *p, uint32_t n)
@@ -242,7 +242,7 @@ void inst_release(inst *I)
 {
     seq_clock_out_stop(play_seq(&I->p));        /* (#286: before seq_stop, so one stop, not two) */
     seq_stop(play_seq(&I->p));
-    inst_clock_out(I);
+    clock_out(I);
     if (patch_now_ready(play_program(&I->p)))
         syx_flush(&I->imp, &I->p);              /* (an import that waits: written now, the notes cut) */
 }
