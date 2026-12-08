@@ -85,18 +85,24 @@ static int hr_check_all(const hr_pin *p, size_t n)
  * a band either way, so a change to the level, the chorus (#319) or aftertouch (#61), up or down, shows as a
  * measured difference and has to move these on purpose. Nothing saturates: velocity-127 chords held past the
  * filter attack peak 0.9 to 1.5 dB under the rails, with PG-8X's chorus wet path (#319). The engine's own soft
- * clip (past -2.85 dBFS) bends 0.2 to 1.0 % of their samples, whatever the module's gain.
+ * clip (past -2.85 dBFS) bends 0.2 to about 1.0 % of their samples, whatever the module's gain.
  */
 TT_TEST(headroom_soundtrack_velocity_127_chords_pinned)
 {
     /* Measured with the source lowpass (#299), which takes a little off the chords' top band and so off their
      * peaks and the knee, and with #151's top of the cutoff range, which these envelopes pass through. In
      * brackets: main b11c3cf (#299 alone, #388), then 8f9b933 before it. The third chord's knee band is re-centered
-     * on #151's figure and tight enough that #299's 0.951 does not pass: that move is #151's. */
+     * on #151's figure and tight enough that #299's 0.951 does not pass: that move is #151's. The decay and
+     * release refit (PG-8X's tau, 3..6 % longer) holds SOUNDTRACK's filter and amp envelopes near their tops
+     * longer (ENV1's decay 1616 to 1683 ms, ENV2's 7986 to 8410): its knee band is re-centered on that figure.
+     * PG-8X's attack shape (an RC toward 1.28 x the peak) and its attack times (the amp's 80 1884 to 2107 ms)
+     * move all three knees again (0.219, 0.474 and 1.149 %, peaks -1.39, -0.89 and -0.89 dBFS): re-centered.
+     * The filter envelope's ATTACK 127 at PG-8X's 38.84 s (it was clamped at 32 s, #437) moves them back down
+     * (0.207, 0.434 and 1.076 %): re-centered. */
     static const hr_pin c[] = {
-        { "C3 E3 G3 C4", { 48, 52, 55, 60 }, 4, 34, 127, 0, 0, -2.05, -0.95, 0.18, 0.21 },  /* peak -1.51 dBFS, knee 0.194 % (-1.51, 0.195; -1.51, 0.195) */
-        { "C2 C3 G5 G6", { 36, 48, 79, 91 }, 4, 34, 127, 0, 0, -1.5, -0.4, 0.37, 0.43 },    /* peak -0.96 dBFS, knee 0.394 % (-0.96, 0.397; -0.96, 0.398) */
-        { "C1 C2 C7 C8", { 24, 36, 96, 108 }, 4, 34, 127, 0, 0, -1.45, -0.35, 0.90, 0.945 }, /* peak -0.92 dBFS, knee 0.930 % (-0.90, 0.951; -0.89, 0.969) */
+        { "C3 E3 G3 C4", { 48, 52, 55, 60 }, 4, 34, 127, 0, 0, -2.05, -0.95, 0.19, 0.225 },  /* peak -1.49 dBFS, knee 0.207 % (before the attack range: -1.39, 0.219; before the attack shape: -1.51, 0.194; -1.51, 0.195; -1.51, 0.195) */
+        { "C2 C3 G5 G6", { 36, 48, 79, 91 }, 4, 34, 127, 0, 0, -1.5, -0.4, 0.405, 0.465 },    /* peak -0.93 dBFS, knee 0.434 % (before the attack range: -0.89, 0.474; before the attack shape: -0.96, 0.394; -0.96, 0.397; -0.96, 0.398) */
+        { "C1 C2 C7 C8", { 24, 36, 96, 108 }, 4, 34, 127, 0, 0, -1.45, -0.35, 1.05, 1.10 }, /* peak -0.89 dBFS, knee 1.076 % (before the attack range: -0.89, 1.149; before the attack shape: -0.90, 1.009; before the decay refit: -0.92, 0.930; -0.90, 0.951; -0.89, 0.969) */
     };
     TT_CHECK(hr_check_all(c, sizeof c / sizeof c[0]));
 }

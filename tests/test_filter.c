@@ -1877,16 +1877,17 @@ TT_TEST(sustain_changed_mid_decay_heads_there_at_once)
 }
 
 /*
- * The attack charges like PG-8X 2.0.13's (an RC toward 1.6 x the peak,
- * fitted within 0.4 % of level at bytes 60..127): level = 1.6 x peak x
- * (1 - e^(-t / tau)), stopping on the peak at t = tau x ln(1.6 / 0.6) =
- * 0.98 tau, which is the attack time. Fast at first, easing into the top.
+ * The attack charges like PG-8X 2.0.13's (an RC toward 1.28 x the peak,
+ * measured 2026-12-02: its t90 / t50 2.448..2.459 from byte 64 up): level =
+ * 1.28 x peak x (1 - e^(-t / tau)), stopping on the peak at t = tau x
+ * ln(1.28 / 0.28) = 1.52 tau, which is the attack time. Fast at first,
+ * easing into the top.
  */
-TT_TEST(attack_charges_toward_1_6_peak_and_stops_on_it)
+TT_TEST(attack_charges_toward_1_28_peak_and_stops_on_it)
 {
     fm_env_settings set = { 4800, 0, 0, FM_ENV_FULL, 0, 0 }; /* attack 4800 samples */
     fm_env e;
-    const double tau = 4800 / log(1.6 / 0.6);
+    const double tau = 4800 / log(1.28 / 0.28);
     uint32_t t, landed = 0;
     int32_t top = 0;
     int ok = 1;
@@ -1897,7 +1898,7 @@ TT_TEST(attack_charges_toward_1_6_peak_and_stops_on_it)
         if (e.level > top) top = e.level;
         if (!landed && e.stage != FM_ENV_ATTACK) landed = t;
         if (e.stage == FM_ENV_ATTACK && (t == 480 || t == 1200 || t == 2400 || t == 3600)) {
-            double want = 1.6 * (1 - exp(-(double)t / tau));
+            double want = 1.28 * (1 - exp(-(double)t / tau));
             double got = (double)e.level / FM_ENV_FULL;
             if (fabs(got - want) > 0.004) ok = 0;
             printf("    t %4u: level %.4f, RC %.4f\n", (unsigned)t, got, want);
@@ -2835,11 +2836,12 @@ static uint32_t golden_engine_hash(int step)
  * int16 floor, so within 1-2 LSB of the old render negated). All five retaken with the source
  * lowpass on the voices' sum (#299: every sample a 0.695 / 0.305 blend of itself and the one before
  * at this rate, 44.1 kHz, so every sample moves; the filter is unchanged, highpass_steps_0_to_3_are_bit_for_bit_what_they_were).
+ * All five retaken when the attack took PG-8X's shape, an RC toward 1.28 x the peak (the notes attack on it).
  */
 TT_TEST(default_patch_and_highpass_steps_render_what_they_did)
 {
-    static const uint32_t golden[5] = { 0x277C1DC1u, 0x0F8349BDu, 0xE144340Du, 0x622F4C25u,
-                                        0xC2C674BDu };
+    static const uint32_t golden[5] = { 0x0F11B655u, 0xAAFCCC3Du, 0x56BF3059u, 0x7E0BFC8Du,
+                                        0xEA8678CDu };
     int step, same = 1;
     for (step = -1; step < 4; step++) {
         uint32_t h = golden_engine_hash(step);
@@ -3178,7 +3180,7 @@ static void run_filter_tests(void)
     TT_RUN(env_retime_to_a_key_scaled_zero_lands_at_once);
     TT_RUN(exponential_release_stays_on_its_curve);
     TT_RUN(sustain_changed_mid_decay_heads_there_at_once);
-    TT_RUN(attack_charges_toward_1_6_peak_and_stops_on_it);
+    TT_RUN(attack_charges_toward_1_28_peak_and_stops_on_it);
     TT_RUN(env_long_quiet_attack_lands_on_time);
     TT_RUN(env_advance_attack_rises_to_a_soft_peak);
     TT_RUN(env_advance_quiet_long_attack_matches_stepping);

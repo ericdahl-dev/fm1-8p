@@ -357,8 +357,8 @@ times and sustain are not in the voices: the engine keeps one set for the
 amp envelopes and one for the filter envelopes, and every voice's
 envelope points at it (#19), so a setting change is written once and
 retimes only the envelopes that are running. Unison adds 49 bytes (8
-detune offsets and the 16 held keys). With the chorus (its 2 KiB delay
-line and a 256-byte right-side buffer) `fm_engine` is about 6.1 KiB (at
+detune offsets and the 16 held keys). With the chorus (its 4 KiB delay
+line and a 256-byte right-side buffer) `fm_engine` is about 8.8 KiB (at
 most `FM_ENGINE_BUDGET_32` bytes on the FM-1 and `FM_ENGINE_BUDGET_64` on
 x86-64: a base plus 4 bytes a param, in `engine/fm1_8p.h`), so static
 storage is recommended.

@@ -84,4 +84,84 @@ void ui_seq_step_key(ui *u, uint32_t k, int down, uint32_t ms);
 /* An event while SEQ view is open. */
 void ui_seq_event(ui *u, uint32_t ev, int32_t arg, uint32_t ms);
 
+/* ---- What SEQ view shows, a band at a time, top to bottom. Each answer is that band's text and its
+ * choices, decided here and tested on the desktop; the screen (firmware/fm1_8p/draw.c) paints it and
+ * decides none of it. The screen keeps the pixels, the colors, the fonts and what fits a width (which of
+ * two labels, whether a unit joins its number, which text size). A `const char *` is constant text; a
+ * `char []` is filled in the caller's struct, so it lasts as long as the struct does. Main loop only.
+ * The functions above that these are made of (ui_seq_step_text, ui_seq_column, ui_seq_clock_text ...) stay
+ * for their tests; the screen calls only these five, ui_seq_roll_fit / _take and the key LEDs. */
+
+/* The header. chip: SEQ, or REC while step record is armed. page: the SEQ page's name. transport, at the
+ * right: "07 112 INT", the step playing (-- when none), the tempo in whole BPM (-- under MIDI with no
+ * clock) and the clock (INT, MIDI, or WAIT while PLAY waits for it). playing: 1 while PLAY is on (a play
+ * mark), 0 a stop mark. */
+typedef struct {
+    const char *chip, *page;
+    char transport[20];
+    uint8_t playing;
+} ui_seq_header;
+void ui_seq_view_header(const ui *u, ui_seq_header *h);
+
+/* Step column i of the piano roll. lo and pps: the roll's range, its lowest pitch and px a semitone
+ * (ui_seq_roll_fit's; 3 px until it has fitted). in: 0 past the pattern's length (then no notes). note,
+ * n: the notes it shows (the pattern's own: read them before the next event); held 1 when they are a
+ * tie's, held on from the step that played them (drawn fainter), and joined 1 when the next step ties on
+ * (they run through the gap between the columns). playing 1 under the playhead. entry, entry_n: on a
+ * step taking notes (tapped, or REC's), the notes played for it so far, every one (ui's own: the same
+ * rule). A pointer is not to be read past its count: note is NULL on a column that shows none (n 0), and
+ * entry is NULL everywhere but on a step taking notes (there it is set before the first note too, with
+ * entry_n 0). cursor: the cursor's frame here, in px: 0 none, 1 the cursor, 2 on a step taking notes,
+ * which blinks (0 in its dark half). */
+typedef struct {
+    uint32_t lo, pps;
+    const uint8_t *note, *entry;
+    uint8_t n, entry_n, in, playing, held, joined, cursor;
+} ui_seq_roll_col;
+void ui_seq_view_column(const ui *u, uint32_t i, ui_seq_roll_col *c);
+
+/* The readout: the cursor step in words. num: its number for the LED window ("07"). notes: its notes by
+ * name, REST or TIE (ui_seq_step_text), and sounds 1 when it is a note step (0: a rest or a tie, dim).
+ * name: its chord's name when it has one (ui_seq_chord_name; "" none), which then goes over the notes.
+ * tie: on a tie "TIE > 7", the step it holds into; else "". And the last line, one of three (last): */
+enum {
+    UI_SEQ_LAST_HINT,                   /* text: what to do next, dim (word "") */
+    UI_SEQ_LAST_ENTRY,                  /* a tapped step or REC taking notes: word PLAY or REC, in the play
+                                         * color; text the notes played so far (live 1), or ITS NOTES (0) */
+    UI_SEQ_LAST_DETAIL                  /* the knob last turned in full (ui_seq_detail): word BEND, text
+                                         * "+52 % = +1.0 st"; live 0 dims both (ui_seq_active) */
+};
+typedef struct {
+    char num[3], tie[12];
+    char name[UI_SEQ_TEXT_LEN], notes[UI_SEQ_TEXT_LEN], text[UI_SEQ_TEXT_LEN];
+    const char *word;
+    uint8_t sounds, last, live;
+} ui_seq_readout;
+void ui_seq_view_readout(const ui *u, ui_seq_readout *r);
+
+/* Knob k's cell on the SEQ page shown. label: the knob's name (0: nothing on this knob). num and unit: its
+ * value (ui_seq_column; the screen joins them where both fit). focus: 1 on the knob last turned. live: 0
+ * for a value that can't change now (dimmed: a knob that waits, or ui_seq_active's 0). clocked: 1 when
+ * the MIDI clock has this knob (S1's TEMPO, #38); then label is the clock's, in the play color, and
+ * narrow is what to show in its place where label doesn't fit the cell (0 otherwise: label always shows). */
+typedef struct {
+    const char *label, *narrow;
+    char num[UI_VALUE_LEN], unit[UI_VALUE_LEN];
+    uint8_t clocked, focus, live;
+} ui_seq_cell;
+void ui_seq_view_cell(const ui *u, uint32_t k, ui_seq_cell *c);
+
+/* The footer, around the key strip (the keys themselves: ui_key_led). legend, over the strip: what the
+ * section buttons mean here. Under it one line. banner: the banner when one is up (ui_banner; "" none):
+ * it has the line, and left, right and tempo are "". Else left: the pattern ("PTN 11 NIGHT DRIVE*", its
+ * number alone while PLAY waits for the clock), and right, one of: WAITING FOR CLOCK; NEXT 12 while a
+ * pattern is queued; or the clock (INT, MIDI, MIDI NO CLOCK) with tempo beside it ("120 BPM", "123.5
+ * BPM"; "" with no clock). alert: 1 for the first two, which show in the play color; 0 dim. */
+typedef struct {
+    const char *legend, *banner;
+    char left[UI_SEQ_TEXT_LEN], right[UI_SEQ_TEXT_LEN], tempo[16];
+    uint8_t alert;
+} ui_seq_footer;
+void ui_seq_view_footer(const ui *u, ui_seq_footer *f);
+
 #endif

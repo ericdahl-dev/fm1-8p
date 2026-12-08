@@ -335,25 +335,38 @@ TT_TEST(an_idle_voices_envelope_is_caught_up_within_a_block_and_then_costs_nothi
 /* 11. a patch load leaves the voices idle, not silenced (firmware/play.c: all notes off, then the
  * params), so an idle voice's release takes the new patch's release time from the level it is at:
  * no jump, and no level left standing. A 50 ms release set 200 ms into the old 4 s one: a second on
- * the note starts as a voice's first; left alone it starts from 0.74 */
+ * the note starts as a voice's first; left alone it starts from 0.74.
+ * The level is read from the envelope itself: the output's pitch says the same only to within a
+ * few cents, since the oscillator keeps its phase from note to note and the period read off a
+ * fast-rising pitch moves with that phase (1.6 cents here with PG-8X's attack, #438; the same
+ * phase gives the same reading to the last digit) */
 TT_TEST(a_new_release_time_reaches_an_idle_voices_release)
 {
     double first, kept, again;
+    int v;
+    fm_env *f;
     ec_init(4);
     first = ec_strike(60, 100);
+    v = ec_voice(60);
+    TT_CHECK(v >= 0);
+    f = &ec_eng.voices[v < 0 ? 0 : v].filter_env;
     ec_run(2500);
     fm_engine_note_off(&ec_eng, 60);
     ec_run(1200);
     kept = ec_strike(60, 100);
+    TT_CHECK_EQ(ec_voice(60), v);
     ec_run(2500);
     fm_engine_note_off(&ec_eng, 60);
     ec_run(200);
     ec_set(FM_PARAM_FILTER_ENV_RELEASE_MS, 50);
     ec_run(1000);
+    TT_CHECK_EQ(fm_env_level(f), 0);
+    TT_CHECK_EQ(f->stage, FM_ENV_IDLE);
     again = ec_strike(60, 100);
-    if (fabs(again - first) > 1.0) printf("    first note %.2f cents; old release kept %.1f; new release %.2f\n", first, kept, again);
+    TT_CHECK_EQ(ec_voice(60), v);
+    if (fabs(again - first) > 3.0) printf("    first note %.2f cents; old release kept %.1f; new release %.2f\n", first, kept, again);
     TT_CHECK(kept > 800.0);
-    TT_CHECK_NEAR(again, first, 1.0);
+    TT_CHECK_NEAR(again, first, 3.0);
 }
 
 static int16_t ec_take[2][EC_RATE / 50 * 2];

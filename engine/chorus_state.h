@@ -21,9 +21,13 @@
  * +-124.0 so the sum never overflows int32.
  *
  * Memory: fixed, no allocation. The delay line is FM_CHORUS_DELAY_LEN
- * int16_t samples = 2048 bytes; the whole struct is about 2.1 KiB
- * (sizeof(fm_chorus) is 2092 on the desktop), and it lives inside
- * fm_engine. The line holds 23 ms at 44.1 kHz; the deepest mode (SLOW)
+ * int32_t samples = 4096 bytes; the whole struct is about 4.1 KiB
+ * (sizeof(fm_chorus) is 4140), and it lives inside fm_engine. A sample
+ * keeps 18 fraction bits (Q8.24 >> 6). As int16 with 14 (2048 bytes,
+ * before #433) the line's rounding left a floor near -95 dBFS at the
+ * output that did not fall with the signal: 30 to 40 dB under a quiet
+ * patch, and difference tones under a chord. The line holds 23 ms at
+ * 44.1 kHz; the deepest mode (SLOW)
  * needs 3.53 ms, so a mode's delays would be scaled down to fit only above
  * about 289 kHz, past the engine's 192 kHz maximum.
  */
@@ -59,7 +63,7 @@ typedef struct {
     uint8_t mode;       /* fm_chorus_mode */
     int32_t wet_k;      /* the wet path's 1-pole coefficient, Q16 (#312) */
     int32_t wet[4];     /* its two 1-poles a side, left then right, Q8.24 */
-    int16_t line[FM_CHORUS_DELAY_LEN]; /* Q8.24 >> 10: 1.0 = 16384 */
+    int32_t line[FM_CHORUS_DELAY_LEN]; /* Q8.24 >> 6: 1.0 = 2^18, within +-2.0 (#433) */
 } fm_chorus;
 
 #endif /* FM_CHORUS_STATE_H */
