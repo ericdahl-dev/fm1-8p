@@ -5,10 +5,10 @@
  *
  * Plain C99, fixed-point only, no hardware or OS code, no dynamic
  * allocation: the caller owns the fm_engine storage and fm_engine_init
- * sets up everything inside it. fm_engine is about 6.1 KiB (at most
+ * sets up everything inside it. fm_engine is about 8.8 KiB (at most
  * FM_ENGINE_BUDGET_32 bytes on 32-bit targets such as the FM-1 and Cortex-M,
  * FM_ENGINE_BUDGET_64 on 64-bit desktops, where the envelopes' settings
- * pointers take 8 bytes: see below the param list), about 40 % of it
+ * pointers take 8 bytes: see below the param list), 4 KiB of it
  * the chorus delay line and about 1 KiB the voices' filters, so static
  * storage is recommended; a task stack must have room for it on top of
  * its other use. See docs/fixed-point.md for the number formats.
@@ -65,8 +65,8 @@ typedef enum {
  * the chorus) must raise the base. The FM-1 build checks the 32-bit budget
  * (engine/engine.c), the host tests the 64-bit one (tests/test_chorus.c).
  */
-#define FM_ENGINE_BUDGET_BASE_32 6784u     /* +20: the chorus wet path (#312): its coefficient and four 1-pole states */
-#define FM_ENGINE_BUDGET_BASE_64 6952u     /* +20: the chorus wet path (#312), as on 32-bit */
+#define FM_ENGINE_BUDGET_BASE_32 8832u     /* +2048: the chorus delay line's samples are int32, not int16 (#433) */
+#define FM_ENGINE_BUDGET_BASE_64 9000u     /* +2048: the chorus delay line (#433), as on 32-bit */
 #define FM_ENGINE_BUDGET_32 (FM_ENGINE_BUDGET_BASE_32 + 4u * (unsigned)FM_PARAM_COUNT)
 #define FM_ENGINE_BUDGET_64 (FM_ENGINE_BUDGET_BASE_64 + 4u * (unsigned)FM_PARAM_COUNT)
 
@@ -130,7 +130,7 @@ typedef struct {
     int32_t glide_cur[FM_GLIDE_SETTINGS];
     int16_t glide_to[FM_GLIDE_SETTINGS];
     int32_t glide_k;
-    /* output stage, after the voices are mixed: about 2.1 KiB, almost
+    /* output stage, after the voices are mixed: about 4.1 KiB, almost
      * all of it the delay line (see chorus_state.h) */
     fm_chorus chorus;
 } fm_engine;
@@ -162,6 +162,19 @@ void fm_engine_note_off(fm_engine *e, uint8_t note);
  * holds). Others are ignored; the mod wheel comes in a later slice.
  */
 void fm_engine_controller(fm_engine *e, uint8_t controller, uint8_t value);
+
+/*
+ * A new patch has been loaded: call it once at the load, after the load's
+ * all notes off (controller 123) and with its params. The new patch's
+ * notes do not start from the last patch's envelopes: a voice that is not
+ * sounding has its filter envelope and envelope 2 back at 0 now, and a
+ * voice still sounding keeps its release, then starts them from 0 at its
+ * next note if it has gone idle by then (struck again while it still
+ * sounds it carries on, as any note). A param set alone, a knob turned,
+ * does not call it: an idle voice's envelopes then carry on, as PG-8X's
+ * do through a parameter change (#396).
+ */
+void fm_engine_patch_loaded(fm_engine *e);
 
 /*
  * MIDI pitch bend, 0..16383 (the 14-bit value; 8192 is center). Full

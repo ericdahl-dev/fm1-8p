@@ -189,9 +189,9 @@ static void footer(void)
     } else {
         ui_prog_number(play_prog(P), n);
         CV_TEXT(M, 2, 0, n, C_DIM);
-        CV_TEXT(M + TEXT_W(0, n) + 6, 2, 0, P->name, C_TEXT);
+        CV_TEXT(M + TEXT_W(0, n) + 6, 2, 0, patch_now_name_text(play_program(P)), C_TEXT);
         if (U->shown_edited)                    /* edited (visual.md) */
-            CV_TEXT(M + TEXT_W(0, n) + 6 + TEXT_W(0, P->name) + 2, 2, 0, "*", led_of(C_PLAY));
+            CV_TEXT(M + TEXT_W(0, n) + 6 + TEXT_W(0, patch_now_name_text(play_program(P))) + 2, 2, 0, "*", led_of(C_PLAY));
         CV_TEXT(240 - M - TEXT_W(0, v), 2, 0, v, C_DIM);
     }
     blit(0, 222, 240, 18);
@@ -434,7 +434,7 @@ static void play_part(uint32_t b, uint32_t part)
         CV_TEXT(M + 72 + TEXT_W(0, user ? "USER " : "PATCH"), 0, 0, n, C_DIM);
         if (play_edited(P))
             CV_TEXT(240 - M - TEXT_W(0, "EDITED"), 0, 0, "EDITED", C_PLAY);   /* (the PLAY accent) */
-        (void)dfont_draw(&DFONT_D20, M + 72, 22, P->name, C_TEXT, H->cv_rect);   /* the name in D20 (visual.md); a user slot's own */
+        (void)dfont_draw(&DFONT_D20, M + 72, 22, patch_now_name_text(play_program(P)), C_TEXT, H->cv_rect);   /* the name in D20 (visual.md); a user slot's own */
         blit(0, 28, 240, 50);
     } else if (b == UI_D_SLOT) {                /* rows 78..137: the art, drawn on a full redraw only */
         H->cv_begin(240, 60, C_BG);             /* the theme's art (skyline.py's PLAY) */
@@ -719,23 +719,6 @@ static void glo_part(uint32_t b, uint32_t part)
  * the 16-step strip in the slot (the piano roll comes with S5), the SEQ page's knobs in the columns,
  * and the pattern and tempo in the footer */
 #define C_SEQ (T->section[UI_SEC_SEQ])
-static void seq_tempo_text(char *s)
-{
-    uint32_t t = ui_seq_tempo_shown(U), n = 0; /* (#38: the clock's, when it runs the steps or they're stopped) */
-    char d[6];
-    uint32_t v = t / 10u;
-    do {
-        d[n++] = (char)('0' + v % 10u);
-        v /= 10u;
-    } while (v);
-    while (n)
-        *s++ = d[--n];
-    if (t % 10u)
-        *s++ = '.', *s++ = (char)('0' + t % 10u);
-    *s++ = ' ', *s++ = 'B', *s++ = 'P', *s++ = 'M';
-    *s = 0;
-}
-
 /* SEQ view (interaction.md 5, visual.md's piano roll): the header with the transport; rows 28..99 the
  * roll, a 14 x 72 canvas a step column; 100..155 the cursor step's readout; 156..187 the SEQ page's
  * four knob cells; 188..239 what the section buttons mean, the 27-key strip and the footer */
@@ -746,176 +729,120 @@ static uint32_t roll_todo, roll_parts;          /* the columns this slot band dr
 
 static void seq_header(void)
 {
-    const seq *sq = play_seq(P);
-    int32_t at = sq->want ? seq_step_now(sq) : -1;
-    char t[20];
-    uint32_t n = 0, bpm = ui_seq_tempo_shown(U) / 10u, i;
-    const char *src = seq_waiting(sq) ? "WAIT" : seq_clock_external(sq) ? "MIDI" : "INT";   /* (#38) */
-    char d[6];                                  /* (ui_seq_tempo_shown: three digits; room for more) */
-    t[n++] = at >= 0 ? (char)('0' + (uint32_t)(at + 1) / 10u) : '-';
-    t[n++] = at >= 0 ? (char)('0' + (uint32_t)(at + 1) % 10u) : '-';
-    t[n++] = ' ';
-    i = 0;
-    do {
-        d[i++] = (char)('0' + bpm % 10u);
-        bpm /= 10u;
-    } while (bpm);
-    if (ui_seq_no_clock(U))                     /* (MIDI with no clock: no tempo) */
-        d[0] = '-', d[1] = '-', i = 2;
-    while (i)
-        t[n++] = d[--i];
-    t[n++] = ' ';
-    for (i = 0; src[i]; i++)
-        t[n++] = src[i];
-    t[n] = 0;
-    head_right = t;
-    head_mark = sq->want ? 1 : 2;
-    header(U->seq_rec ? "REC" : "SEQ", C_SEQ, "", UI_SEQ_PAGE_NAME[U->seq_page], "", -1, 8);   /* (REC: step record) */
+    ui_seq_header h;                            /* (alive through header(): head_right points into it) */
+    ui_seq_view_header(U, &h);
+    head_right = h.transport;
+    head_mark = h.playing ? 1 : 2;
+    header(h.chip, C_SEQ, "", h.page, "", -1, 8);   /* (REC: step record) */
     head_right = 0;
 }
 
-/* the notes a tie at step i holds: the step before's, back to the step that played them */
-static const seq_step *tie_source(const seq *sq, uint32_t i)
+/* note's block in a column canvas: rows of rc->pps from the bottom; off the range a 1 px edge tick */
+static void roll_note(const ui_seq_roll_col *rc, int32_t x, int32_t w, uint32_t note, uint16_t c)
 {
-    uint32_t k, len = seq_length(sq);
-    for (k = 0; k < len; k++) {
-        i = (i + len - 1u) % len;
-        if (seq_get_step(sq, i)->kind != SEQ_TIE)
-            return seq_get_step(sq, i)->kind == SEQ_NOTES_ON ? seq_get_step(sq, i) : 0;
-    }
-    return 0;
-}
-
-/* note's block in a column canvas: rows of U->roll_pps from the bottom; off the range a 1 px edge tick */
-static void roll_note(int32_t x, int32_t w, uint32_t note, uint16_t c)
-{
-    const uint32_t pps = U->roll_pps ? U->roll_pps : 3u, rows = UI_ROLL_H / pps;   /* (0: not fitted yet) */
-    if (note < U->roll_lo)
+    const uint32_t pps = rc->pps, rows = UI_ROLL_H / pps;
+    if (note < rc->lo)
         H->cv_rect(x, (int32_t)UI_ROLL_H - 1, w, 1, c);
-    else if (note >= U->roll_lo + rows)
+    else if (note >= rc->lo + rows)
         H->cv_rect(x, 0, w, 1, c);
     else
-        H->cv_rect(x, (int32_t)((rows - 1u - (note - U->roll_lo)) * pps), w, (int32_t)pps, c);
+        H->cv_rect(x, (int32_t)((rows - 1u - (note - rc->lo)) * pps), w, (int32_t)pps, c);
 }
 
-/* step column i of the roll */
+/* step column i of the roll: what it shows is ui_seq_view_column's */
 static void roll_column(uint32_t i)
 {
-    const seq *sq = play_seq(P);
-    const seq_step *st = seq_get_step(sq, i), *src;
-    const uint32_t len = seq_length(sq), pps = U->roll_pps ? U->roll_pps : 3u, rows = UI_ROLL_H / pps;
-    int32_t at = sq->want ? seq_step_now(sq) : -1, playing = (int32_t)i == at;
-    uint16_t bg = i >= len ? C_WINDOW : i / 4u & 1u ? mix(C_BG, C_SURF, 160) : C_BG;
-    uint16_t on = playing ? C_TEXT : C_SEQ, tie = mix(bg, C_SEQ, 115);
-    uint32_t j, p;
+    ui_seq_roll_col rc;
+    uint32_t pps, rows, j, p;
+    uint16_t bg, on, tie;
     const int32_t ml = i == 0u ? ROLL_X0 : 0;   /* (the first and last columns clear the margins too) */
     const int32_t mr = i == SEQ_STEPS - 1u ? 240 - ROLL_X0 - (int32_t)SEQ_STEPS * ROLL_W : 0;
     const int32_t ox = ml;                      /* the column's x in its canvas */
+    ui_seq_view_column(U, i, &rc);
+    pps = rc.pps, rows = UI_ROLL_H / pps;
+    bg = !rc.in ? C_WINDOW : i / 4u & 1u ? mix(C_BG, C_SURF, 160) : C_BG;
+    on = rc.playing ? C_TEXT : C_SEQ, tie = mix(bg, C_SEQ, 115);
     H->cv_begin(ml + ROLL_W + mr, UI_ROLL_H, C_BG);
-    H->cv_rect(ox, 0, ROLL_W - 2, UI_ROLL_H, playing ? mix(bg, C_TEXT, 40) : bg);
-    for (p = U->roll_lo; p < U->roll_lo + rows; p++)    /* a line at every C */
+    H->cv_rect(ox, 0, ROLL_W - 2, UI_ROLL_H, rc.playing ? mix(bg, C_TEXT, 40) : bg);
+    for (p = rc.lo; p < rc.lo + rows; p++)      /* a line at every C */
         if (p % 12u == 0u)
-            H->cv_rect(ox, (int32_t)((rows - 1u - (p - U->roll_lo)) * pps + pps / 2u), ROLL_W, 1, C_LINE);
-    if (playing)
+            H->cv_rect(ox, (int32_t)((rows - 1u - (p - rc.lo)) * pps + pps / 2u), ROLL_W, 1, C_LINE);
+    if (rc.playing)
         H->cv_rect(ox + (ROLL_W - 2) / 2, 0, 1, UI_ROLL_H, C_TEXT);   /* the playhead's center line */
-    if (i < len) {
-        if (st->kind == SEQ_NOTES_ON) {
-            const seq_step *nx = i + 1u < len ? seq_get_step(sq, i + 1u) : 0;
-            for (j = 0; j < st->n; j++)         /* (tied on: through the gap) */
-                roll_note(ox, nx && nx->kind == SEQ_TIE ? ROLL_W : ROLL_W - 2, st->note[j], on);
-        } else if (st->kind == SEQ_TIE && (src = tie_source(sq, i)) != 0) {
-            const seq_step *nx = i + 1u < len ? seq_get_step(sq, i + 1u) : 0;
-            for (j = 0; j < src->n; j++)        /* the held notes run on, at 45 % */
-                roll_note(ox, nx && nx->kind == SEQ_TIE ? ROLL_W : ROLL_W - 2, src->note[j], tie);
-        }
-        if ((U->seq_armed || U->seq_rec) && i == U->seq_cursor)  /* armed or REC: the notes so far, 45 % */
-            for (j = 0; j < U->built_n; j++)
-                roll_note(ox, ROLL_W - 2, U->built[j], tie);
-    }
-    if (i == U->seq_cursor) {                   /* the cursor; armed, 2 px and blinking */
-        if (!U->seq_armed && !U->seq_rec)
-            frame(ox, 0, ROLL_W - 2, UI_ROLL_H, C_TEXT);
-        else if (!U->shown_blink)
-            frame(ox, 0, ROLL_W - 2, UI_ROLL_H, C_TEXT), frame(ox + 1, 1, ROLL_W - 4, UI_ROLL_H - 2, C_TEXT);
-    }
+    for (j = 0; j < rc.n; j++)                  /* its notes; a tie's held ones run on, at 45 % */
+        roll_note(&rc, ox, rc.joined ? ROLL_W : ROLL_W - 2, rc.note[j], rc.held ? tie : on);
+    for (j = 0; j < rc.entry_n; j++)            /* armed or REC: the notes so far, 45 % */
+        roll_note(&rc, ox, ROLL_W - 2, rc.entry[j], tie);
+    if (rc.cursor == 1u)                        /* the cursor; armed, 2 px and blinking */
+        frame(ox, 0, ROLL_W - 2, UI_ROLL_H, C_TEXT);
+    else if (rc.cursor == 2u)
+        frame(ox, 0, ROLL_W - 2, UI_ROLL_H, C_TEXT), frame(ox + 1, 1, ROLL_W - 4, UI_ROLL_H - 2, C_TEXT);
     blit(ROLL_X0 + (int32_t)i * ROLL_W - ml, ROLL_Y, ml + ROLL_W + mr, UI_ROLL_H);
 }
 
 /* rows 100..155: the cursor step's number in the LED window, its chord name (or its note, REST, TIE), its
- * notes, TIE > n; the last line: PLAY and the notes played for an armed step, else the hint */
+ * notes, TIE > n; the last line: PLAY and the notes played for an armed step, else the hint. What each
+ * says is ui_seq_view_readout's; which size fits is decided here */
 static void seq_readout(void)
 {
-    char t[UI_SEQ_TEXT_LEN], name[UI_SEQ_TEXT_LEN], num[3];
-    const seq *sq = play_seq(P);
-    const seq_step *st = seq_get_step(sq, U->seq_cursor);
+    ui_seq_readout r;
     const int32_t x = M + 72;
-    num[0] = (char)('0' + (U->seq_cursor + 1u) / 10u), num[1] = (char)('0' + (U->seq_cursor + 1u) % 10u), num[2] = 0;
+    ui_seq_view_readout(U, &r);
     H->cv_begin(240, 56, C_BG);
     H->cv_rect(M, 4, 64, 46, C_WINDOW);
     frame(M, 4, 64, 46, C_LINE);
-    seg7(M + (64 - 38) / 2, 9, num, led_of(C_SEQ), mix(C_WINDOW, led_of(C_SEQ), T->ghost));
-    ui_seq_step_text(U, U->seq_cursor, t);
-    name[0] = 0;
-    if (st->kind == SEQ_NOTES_ON)
-        ui_seq_chord_name(st->note, st->n, name);
-    if (*name) {                                /* a named chord: its name big, its notes under it */
-        d24(x, 2, name, C_TEXT);
-        CV_TEXT(x, 26, 0, t, sec_text(UI_SEC_SEQ));
-    } else if (d24_w(t) <= 240 - M - x) {       /* a note, REST or TIE big */
-        d24(x, 2, t, st->kind == SEQ_NOTES_ON ? C_TEXT : C_DIM);
+    seg7(M + (64 - 38) / 2, 9, r.num, led_of(C_SEQ), mix(C_WINDOW, led_of(C_SEQ), T->ghost));
+    if (*r.name) {                              /* a named chord: its name big, its notes under it */
+        d24(x, 2, r.name, C_TEXT);
+        CV_TEXT(x, 26, 0, r.notes, sec_text(UI_SEC_SEQ));
+    } else if (d24_w(r.notes) <= 240 - M - x) { /* a note, REST or TIE big */
+        d24(x, 2, r.notes, r.sounds ? C_TEXT : C_DIM);
     } else {
-        CV_TEXT(x, 10, 0, t, C_TEXT);
+        CV_TEXT(x, 10, 0, r.notes, C_TEXT);
     }
-    if (st->kind == SEQ_TIE) {                  /* TIE > n: the step it holds into is this one */
-        char tie[8] = "TIE > ";
-        uint32_t k = 6, n = U->seq_cursor + 1u;
-        if (n >= 10u)
-            tie[k++] = (char)('0' + n / 10u);
-        tie[k++] = (char)('0' + n % 10u), tie[k] = 0;
-        CV_TEXT(240 - M - TEXT_W(0, tie), 26, 0, tie, sec_text(UI_SEC_SEQ));
-    }
-    ui_seq_chord_text(U, t);
-    if (U->seq_armed || U->seq_rec) {           /* PLAY (a tapped step) or REC, and the notes so far */
-        const char *w = U->seq_rec ? "REC" : "PLAY";
-        CV_TEXT(x, 40, 0, w, led_of(C_PLAY));
-        CV_TEXT(x + TEXT_W(0, w) + 6, 40, 0, *t ? t : "ITS NOTES", *t ? C_TEXT : C_DIM);
-    } else if (U->focus < 4u && (ui_seq_detail(U, U->focus, t), *t)) {   /* S2 BEND: the semitones it gives */
-        CV_TEXT(x, 40, 0, "BEND", ui_seq_active(U, U->focus) ? sec_text(UI_SEC_SEQ) : C_DIM);
-        CV_TEXT(x + TEXT_W(0, "BEND") + 6, 40, 0, t, ui_seq_active(U, U->focus) ? C_TEXT : C_DIM);
+    if (*r.tie)                                 /* TIE > n: the step it holds into is this one */
+        CV_TEXT(240 - M - TEXT_W(0, r.tie), 26, 0, r.tie, sec_text(UI_SEC_SEQ));
+    if (r.last == UI_SEQ_LAST_ENTRY) {          /* PLAY (a tapped step) or REC, and the notes so far */
+        CV_TEXT(x, 40, 0, r.word, led_of(C_PLAY));
+        CV_TEXT(x + TEXT_W(0, r.word) + 6, 40, 0, r.text, r.live ? C_TEXT : C_DIM);
+    } else if (r.last == UI_SEQ_LAST_DETAIL) {  /* S2 BEND: the semitones it gives */
+        CV_TEXT(x, 40, 0, r.word, r.live ? sec_text(UI_SEC_SEQ) : C_DIM);
+        CV_TEXT(x + TEXT_W(0, r.word) + 6, 40, 0, r.text, r.live ? C_TEXT : C_DIM);
     } else {
-        CV_TEXT(x, 40, 0, "TAP STEP, THEN PLAY", C_DIM);
+        CV_TEXT(x, 40, 0, r.text, C_DIM);
     }
     blit(0, 100, 240, 56);
 }
 
-/* rows 156..187: the SEQ page's knob k, a compact cell: its label, its value */
+/* rows 156..187: the SEQ page's knob k, a compact cell: its label, its value (ui_seq_view_cell's; the
+ * label that fits and the unit joined where there's room are decided here) */
 static void seq_cell(uint32_t k)
 {
-    const ui_seq_slot *sl = &UI_SEQ_SLOTS[U->seq_page][k];
     const int32_t cx = k ? M - 2 + (int32_t)k * (COL_W + 2) : 0;
     const int32_t cw = (k == 3u ? 240 : M - 2 + (int32_t)(k + 1u) * (COL_W + 2)) - cx;
     const int32_t x = M + (int32_t)k * (COL_W + 2) - cx;
-    uint32_t act = k == U->focus;
-    char val[UI_VALUE_LEN * 2u], unit[UI_VALUE_LEN];
+    ui_seq_cell c;
+    char val[UI_VALUE_LEN * 2u];
+    uint32_t n, j;
+    ui_seq_view_cell(U, k, &c);
     H->cv_begin(cw, 32, C_BG);
-    H->cv_rect(x, 0, COL_W, 32, act ? C_SURFHI : C_SURF);
-    if (sl->label) {
-        if (U->seq_page == 0u && k == 0u && seq_clock_external(play_seq(P)))   /* TEMPO under the clock (#38) */
-            text_c(x, COL_W, 0, 0, TEXT_W(0, "MIDI CLK") <= COL_W - 2 ? "MIDI CLK" : "MIDI", led_of(C_PLAY));
+    H->cv_rect(x, 0, COL_W, 32, c.focus ? C_SURFHI : C_SURF);
+    if (c.label) {
+        if (c.clocked)                          /* TEMPO under the clock (#38) */
+            text_c(x, COL_W, 0, 0, TEXT_W(0, c.label) <= COL_W - 2 ? c.label : c.narrow, led_of(C_PLAY));
         else
-            text_c(x, COL_W, 0, 0, sl->label, act ? C_TEXT : C_DIM);
-        ui_seq_column(U, k, val, unit);
-        if (*unit && TEXT_W(0, val) + TEXT_W(0, unit) + 2 <= COL_W - 2) {
-            uint32_t n = 0, j;
-            while (val[n])
-                n++;
+            text_c(x, COL_W, 0, 0, c.label, c.focus ? C_TEXT : C_DIM);
+        for (n = 0; c.num[n]; n++)
+            val[n] = c.num[n];
+        val[n] = 0;
+        if (*c.unit && TEXT_W(0, val) + TEXT_W(0, c.unit) + 2 <= COL_W - 2) {
             val[n] = ' ';
-            for (j = 0; unit[j]; j++)
-                val[n + 1u + j] = unit[j];
+            for (j = 0; c.unit[j]; j++)
+                val[n + 1u + j] = c.unit[j];
             val[n + 1u + j] = 0;
         }
-        text_c(x, COL_W, 16, 0, val, sl->live && ui_seq_active(U, k) ? (act ? C_TEXT : C_DIM) : mix(C_SURF, C_DIM, 128));
-        if (act)
+        text_c(x, COL_W, 16, 0, val, c.live ? (c.focus ? C_TEXT : C_DIM) : mix(C_SURF, C_DIM, 128));
+        if (c.focus)
             frame(x, 0, COL_W, 32, C_SEQ);
     }
     blit(cx, 156, cw, 32);
@@ -926,41 +853,26 @@ static void seq_cell(uint32_t k)
  * banner */
 static void seq_bottom(void)
 {
-    char left[UI_SEQ_TEXT_LEN], right[UI_SEQ_TEXT_LEN], t[16];
-    const char *b = ui_banner(U);
+    ui_seq_footer f;
     uint32_t k;
     H->cv_begin(240, 52, C_BG);
-    CV_TEXT(M, 0, 0, U->seq_rec ? "SEL REST  ENV TIE  FX BACK" : "SEL REST  ENV TIE  LFO MOVE", C_DIM);
     for (k = 0; k < PLAY_KEYS; k++) {           /* 8 px a key, as the LEDs show */
         uint32_t led = ui_key_led(U, k, 0);
         int32_t x = ROLL_X0 + (int32_t)k * 8, white = ui_seq_step_of_key(k) >= 0;
         H->cv_rect(x, 18, 6, 10, led == UI_LED_LIT ? C_SEQ : led == UI_LED_GLOW ? mix(C_SURF, C_SEQ, 90) : C_SURF);
         H->cv_rect(x, 29, 6, 2, white ? C_SEQ : C_LINE);
     }
+    ui_seq_view_footer(U, &f);                  /* (after the keys: its look at the pattern can take in a new one) */
+    CV_TEXT(M, 0, 0, f.legend, C_DIM);
     H->cv_rect(0, 33, 240, 1, C_LINE);
     H->cv_rect(0, 34, 240, 18, C_SURF);
-    if (*b) {
-        text_c(0, 240, 35, 0, b, C_PLAY);
-    } else {
-        ui_seq_footer_text(U, left, right);
-        if (seq_waiting(play_seq(P)))
-            left[6] = 0;                        /* (waiting: the pattern's number alone, "PTN 11") */
-        CV_TEXT(M, 35, 0, left, C_TEXT);
-        if (seq_waiting(play_seq(P))) {         /* WAITING FOR CLOCK always shows (interaction.md 7) */
-            char c[UI_SEQ_TEXT_LEN];
-            ui_seq_clock_text(U, c);
-            CV_TEXT(240 - M - TEXT_W(0, c), 35, 0, c, led_of(C_PLAY));
-        } else if (*right) {
-            CV_TEXT(240 - M - TEXT_W(0, right), 35, 0, right, led_of(C_PLAY));
-        } else {                                /* the tempo and the clock: 120 BPM INT, or MIDI */
-            char c[UI_SEQ_TEXT_LEN];
-            ui_seq_clock_text(U, c);
-            CV_TEXT(240 - M - TEXT_W(0, c), 35, 0, c, C_DIM);
-            if (!ui_seq_no_clock(U)) {          /* (MIDI NO CLOCK: no tempo) */
-                seq_tempo_text(t);
-                CV_TEXT(240 - M - TEXT_W(0, c) - 6 - TEXT_W(0, t), 35, 0, t, C_DIM);
-            }
-        }
+    if (*f.banner) {
+        text_c(0, 240, 35, 0, f.banner, C_PLAY);
+    } else {                                    /* the pattern; at the right the clock, or what needs the eye */
+        CV_TEXT(M, 35, 0, f.left, C_TEXT);
+        CV_TEXT(240 - M - TEXT_W(0, f.right), 35, 0, f.right, f.alert ? led_of(C_PLAY) : C_DIM);
+        if (*f.tempo)
+            CV_TEXT(240 - M - TEXT_W(0, f.right) - 6 - TEXT_W(0, f.tempo), 35, 0, f.tempo, C_DIM);
     }
     blit(0, 188, 240, 52);
 }

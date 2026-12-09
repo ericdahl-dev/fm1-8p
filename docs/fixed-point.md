@@ -385,9 +385,9 @@ resonant 4-pole (24 dB/octave) lowpass.
   note can reach the soft clip's knee at +-2.0. Turning it on from off
   starts its lowpass from zero: the output steps by the 2 dB and the bass
   comes in over a few milliseconds.
-- **Envelope curves.** Attack charges like an RC toward 1.6 x the peak (as
-  PG-8X 2.0.13's, fitted within 0.4 % of level) and stops on the peak at the
-  attack time, 0.98 of its tau. It eases in first, as PG-8X's onset does (#274):
+- **Envelope curves.** Attack charges like an RC toward 1.28 x the peak (as
+  PG-8X 2.0.13's, measured from 0 and from a retake of a releasing voice) and
+  stops on the peak at the attack time, 1.52 of its tau. It eases in first, as PG-8X's onset does (#274):
   four 2-sample segments at 1/16, 1/8, 1/4 and 1/2 of the curve's slope, which
   add about 6 samples to the time to the peak. The amp attack is at least
   1.4 ms on every key, after key follow (at full by about 1.5 ms with the
@@ -404,8 +404,18 @@ resonant 4-pole (24 dB/octave) lowpass.
   once and does not come back if the level returns.
 - **Filter envelope.** A second `fm_env` ADSR, advanced every sample like the
   amp envelope; its amount is -16400 to +16400 linear cents (a JX-8P VCF ENV of 127 is 127 knob steps, 14609 linear cents; #253).
-  It starts where the amp envelope does: from 0 on an idle voice (whatever
-  level the last note left it at), from its level on a retrigger or a steal.
+  A note-on never starts it again from 0: it attacks from the level it is
+  at, on a retrigger, a steal and an idle voice alike, and on an idle voice
+  its release runs on (a count added a chunk, `fm_voice_idle_pass`, nothing
+  once it has ended), as PG-8X 2.0.13's does (#396). Envelope 2 under the
+  gate does the same. All sound off silences both, and a patch load
+  (`fm_engine_patch_loaded`, after the load's all notes off) puts them back
+  at 0 on every voice not sounding and marks the sounding ones, whose next
+  note starts them from 0 if the voice is idle by then: a new patch's notes
+  never start from the last patch's envelopes. A param set alone leaves
+  them running. A level carried on is on the pitch from the note's first
+  sample (the pitch envelope's source is set at the note's start, not at
+  its first control tick).
   On a steal the new note's key-tracked cutoff applies at once, as its pitch
   does.
 
@@ -613,9 +623,14 @@ Q8.24 come out, and each is saturated to int16 as before. The `chorus_mode` para
 
 How it works, per sample:
 
-- The input is written to one delay line of 1024 `int16_t` samples, in units
-  of Q8.24 >> 10 (1.0 = 16384), rounded, saturating at +-2.0. That keeps 14
-  fraction bits, one fewer than the int16 output, on the wet signal only.
+- The input is written to one delay line of 1024 `int32_t` samples, in units
+  of Q8.24 >> 6 (1.0 = 2^18), rounded, saturating at +-2.0. That keeps 18
+  fraction bits on the wet signal. As `int16_t` with 14 (Q8.24 >> 10, before
+  #433) the line's rounding left a floor near -95 dBFS at the output that
+  did not fall with the signal: 30 to 40 dB under a patch that sends the
+  chorus a low level, and difference tones under its chords.
+  `chorus_keeps_a_quiet_chords_wet_clean` holds the floor under a quiet
+  chord's wet below -115 dB re 1.0 (now -125.5; -101.8 with the int16 line).
   The chorus takes the mix after the mix gain, which peaks at 0.72 (every
   voice's two oscillators at full with lined-up peaks, 2.0 each, times
   `0.36 / voice_count`; see
@@ -632,7 +647,13 @@ How it works, per sample:
   arbitrary anyway; starting where PG-8X does lines our renders up with
   its, so the scorecard's short sections compare like with like. Delays are
   Q16.16 samples; each tap reads two neighbors and interpolates linearly
-  (Q0.15 fraction, 32-bit math).
+  (Q0.15 fraction, as before #433; the products are 64-bit, because two
+  samples can differ by 2^20 line units and that times the fraction reaches
+  2^35. The two weights sum to exactly 1.0. A 32-bit product would leave
+  the fraction 11 bits, and a tap error that grows with the level:
+  `chorus_taps_follow_the_swept_delay_on_a_loud_bright_input` holds a loud
+  5 kHz sine's taps more than 90 dB under the wet against a double-precision
+  model; they read 96.1 to 96.7 dB, and 74.4 to 74.5 with 11 bits).
 - Each output is the dry input plus its tap's wet path: the tap times 1.21,
   through two 1-poles at 4075 Hz (`y += k (x - y)`, k = 1 - e^-w worked out
   from its series in `fm_chorus_set_mode`, rounded steps). That is PG-8X
@@ -673,7 +694,8 @@ How it works, per sample:
   holds a 65 Hz sine at +4.5 dB or more through I and II (now +5.9 in
   both, with the wet path's 1.21; PG-8X +5.9).
 - Cost, per sample with the chorus on: one 64-bit multiply (the sweep), two
-  32-bit multiplies (the interpolations), six 32x32->64 multiplies for the
+  32x32->64 multiplies (the interpolations; 32-bit before #433, when the
+  line was int16), six 32x32->64 multiplies for the
   wet path (two gains, four 1-pole steps: about 2 points of a block on the
   FM-1, measured on fm1-emu's padded rows, #312), a few shifts, adds and
   masks, and four reads and one write of the delay line. The engine runs it over each
@@ -681,21 +703,22 @@ How it works, per sample:
   `fm_engine.mix_right`); with the chorus off it skips the call entirely and
   the block costs one check. Divisions run only when the mode is set.
 
-Memory: the delay line is 2048 bytes and the whole `fm_chorus` struct about
-2.1 KiB (2072 bytes on x86-64), inside `fm_engine`, plus the 256-byte
+Memory: the delay line is 4096 bytes (1024 `int32_t` samples, #433) and the whole
+`fm_chorus` struct about 4.1 KiB (4140 bytes), inside `fm_engine`, plus the 256-byte
 `mix_right` buffer. `mix_right` doubles as the voices' scratch: before the
 chorus writes it, each voice renders its oscillators' chunk there
 (`fm_voice_render_add` takes it as `osc`, `fm_osc_pair_render` fills it),
 which is safe because the chorus only writes it
 (`chorus_block_writes_right_without_reading_it`). With the voices' modulation sources and sums (the pitch envelope among them), their note velocities, their sync and
 cross-mod state, their filters (124 bytes each) and their mix envelope
-settings, that makes `fm_engine` about 6.1 KiB (at most
+settings, that makes `fm_engine` about 8.8 KiB (9040 bytes on a 32-bit build; at most
 `FM_ENGINE_BUDGET_32` bytes on the FM-1 and `FM_ENGINE_BUDGET_64` on x86-64:
 a base plus 4 bytes a param, in `engine/fm1_8p.h`), so
 static storage is recommended over a task stack. Nothing is allocated and
 the render path adds no stack arrays. The line holds 23 ms at 44.1 kHz; the
-deepest mode needs 9.0 ms, so above about 113 kHz a mode's center and sweep
-are scaled down together to fit (rate and shape are kept). At very low rates
+deepest mode (slow) needs 3.53 ms, so a mode's center and sweep would be
+scaled down together to fit (rate and shape kept) only above about 289 kHz,
+past the engine's 192 kHz maximum. At very low rates
 the center is raised so the nearest tap stays at least one sample back.
 Turning the chorus on from off starts from a silent line, so no stale audio
 plays. Switching between two "on" modes while sound is playing jumps the tap

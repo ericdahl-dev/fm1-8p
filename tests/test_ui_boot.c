@@ -118,9 +118,12 @@ TT_TEST(boot_progress_follows_the_banks)
     play_attach_store(&ui_p, &store_lib_a, &store_fake_io);
     play_attach_patterns(&ui_p, &plib);
     TT_CHECK_EQ(play_store_progress(&ui_p), 0u);
+    TT_CHECK(play_store_pending(&ui_p));
     TT_CHECK_EQ(PLAY_STORE_BANKS, 5u);                      /* user banks 1, 2, 5; patterns 3, 4 */
-    while (play_store_tick(&ui_p))
+    while (play_store_tick(&ui_p)) {
         TT_CHECK_EQ(play_store_progress(&ui_p), ++n);
+        TT_CHECK_EQ(play_store_pending(&ui_p), n < PLAY_STORE_BANKS);   /* the pattern banks too */
+    }
     TT_CHECK_EQ(n, PLAY_STORE_BANKS);
     TT_CHECK_EQ(play_store_progress(&ui_p), PLAY_STORE_BANKS);
 }

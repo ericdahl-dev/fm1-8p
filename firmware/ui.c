@@ -343,9 +343,26 @@ void ui_slot_bar(const ui_slot *sl, int32_t value, int32_t w, int32_t *a, int32_
     *b = value <= 0 || max <= 0 ? 0 : value >= max ? w : (2 * w * value + max) / (2 * max);
 }
 
+/* A choice's value as one of its own entries: an ENV KEY value between them (an old record from before
+ * the stops took PG-8X's per mille, 260, 520 and 780, or any value off the stops) is the entry of the
+ * position it shows as, (v + 130) / 260; any other value is left as it is. */
+static int32_t choice_value(const ui_slot *sl, int32_t value)
+{
+    uint32_t i;
+    for (i = 0; i < sl->n_order; i++)
+        if (sl->order[i] == value)
+            return value;
+    if (sl->id < FM_PARAM_COUNT && UI_DISPLAY[sl->id].kind == UI_SHOW_KEY_POS && value >= 0 && sl->n_order) {
+        i = ((uint32_t)value + 130u) / 260u;
+        return sl->order[i < sl->n_order ? i : sl->n_order - 1u];
+    }
+    return value;
+}
+
 uint32_t ui_choice_pos(const ui_slot *sl, int32_t value, uint32_t *n)
 {
     uint32_t i, pos = 0, seen = 0;
+    value = choice_value(sl, value);
     for (i = 0; i < sl->n_order; i++) {
         seen += sl->stops >> i & 1u;
         if (sl->order[i] == value && seen)
@@ -573,6 +590,8 @@ int32_t ui_time_at(uint32_t i) { return UI_TIMES[i < UI_TIME_COUNT ? i : UI_TIME
 static int32_t table_step(const uint16_t *t, int32_t n, int32_t v, int32_t clicks)
 {
     int32_t i = 0;
+    if (clicks > 0 && v > t[n - 1])             /* past the table's end (an attack to 38.84 s, #437): up keeps it */
+        return v;
     while (i < n - 1 && t[i + 1] <= v)          /* the last entry at or below v */
         i++;
     if (clicks < 0 && t[i] < v)                 /* between entries: that one is already a click down */
@@ -722,7 +741,8 @@ static void turn(ui *u, uint32_t k, int32_t clicks, uint32_t ms)
     if (!s || s->kind != UI_LIVE)
         return;
     if (s->order) {                             /* a choice: each click to the next stop, clamped */
-        int32_t v = ui_slot_value(u, s), max = s->how == UI_HOW_PLAIN ? fm_param_info_get(s->id)->max : 3;
+        int32_t v = choice_value(s, ui_slot_value(u, s));
+        int32_t max = s->how == UI_HOW_PLAIN ? fm_param_info_get(s->id)->max : 3;
         int32_t way = clicks > 0 ? 1 : -1, i = 0, j;
         while (i < (int32_t)s->n_order - 1 && s->order[i] != v)
             i++;
@@ -1018,6 +1038,8 @@ static int cc_pick(ui *u, const ui_slot *s, uint32_t i, uint32_t v)
         a = u->cc_last[i] < a ? u->cc_last[i] : a, b = u->cc_last[i] > b ? u->cc_last[i] : b;
     a = a ? a - 1u : 0u;
     b = b < 127u ? b + 1u : 127u;
+    if (b == 127u && cur > cc_value(s, 127u))    /* past what a CC reaches (an attack over 32 s, #437): its top */
+        cur = cc_value(s, 127u);
     if (cc_value(s, a) <= cur && cur <= cc_value(s, b)) {
         u->cc_picked[i / 32u] |= 1u << (i % 32u);
         return 1;
@@ -1058,6 +1080,7 @@ uint32_t ui_cc_scale(const ui *u, const ui_slot *s)
     int32_t v = ui_slot_value(u, s), lo, hi;
     uint32_t i, n;
     if (s->order) {
+        v = choice_value(s, v);                 /* (an ENV KEY off the stops: its position's) */
         int32_t at[16];
         n = cc_stops(s, at);
         for (i = 0; i + 1u < n && at[i] != v; i++)

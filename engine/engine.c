@@ -820,7 +820,7 @@ static fm_voice *find_note(fm_engine *e, uint8_t note)
 }
 
 /*
- * The voice a new note takes: an idle one if any, else the oldest
+ * The voice a new note takes (after find_last): an idle one if any, else the oldest
  * released one, else the oldest held one. "Oldest" is the longest since
  * its last note on or off (stamps compared as a wrapping difference).
  */
@@ -872,6 +872,25 @@ static void poly_play(fm_engine *e, fm_voice *v, uint8_t note, int32_t peak,
     fm_voice_age(v, ++e->stamp);
     fm_voice_note_on(v, &e->mod, note, voice_pitch(e, i, note), peak, velocity,
                      e->ticks + 1, e->sample_rate);
+}
+
+/*
+ * The idle voice whose last note was `note`, or null: a key played again
+ * gets its last voice back, as on PG-8X 2.0.13 (#164), unless another key
+ * has played that voice since. A voice never played, or idle through a
+ * voice-mode switch, has no last note (FM_VOICE_NO_NOTE). At most one voice
+ * has a given note (find_note), idle ones too.
+ */
+static fm_voice *find_last(fm_engine *e, uint8_t note)
+{
+    uint8_t i;
+    for (i = 0; i < e->voice_count; i++) {
+        fm_voice *v = &e->voices[i];
+        /* (find_note runs first and takes any sounding voice with `note`, so the
+         * FREE test never fails here; it stays as a defense) */
+        if (fm_voice_holding(v) == FM_VOICE_FREE && fm_voice_note(v) == note) return v;
+    }
+    return 0;
 }
 
 /* Drops `note` from the unison held-key list, if it is there. Returns
@@ -959,7 +978,8 @@ void fm_engine_note_on(fm_engine *e, uint8_t note, uint8_t velocity)
         int32_t peak = velocity_peak(e, velocity);
         fm_voice *v = find_note(e, note);
         if (!v) {
-            v = pick_voice(e);
+            v = find_last(e, note);
+            if (!v) v = pick_voice(e);
         }
         porta_start(e, (uint8_t)(v - e->voices), note);
         poly_play(e, v, note, peak, velocity);
@@ -1090,6 +1110,13 @@ static void advance_ticks(fm_engine *e, uint32_t n)
     e->tick_left -= n;
 }
 
+void fm_engine_patch_loaded(fm_engine *e)
+{
+    uint8_t i;
+    for (i = 0; i < e->voice_count; i++)
+        fm_voice_patch_loaded(&e->voices[i]);
+}
+
 void fm_engine_render(fm_engine *e, int16_t *out, uint32_t frames)
 {
     while (frames) {
@@ -1100,6 +1127,8 @@ void fm_engine_render(fm_engine *e, int16_t *out, uint32_t frames)
         for (k = 0; k < e->voice_count; k++)
             if (fm_voice_active(&e->voices[k]))
                 fm_voice_render_add(&e->voices[k], &e->mod, e->mix, e->mix_right, n);
+            else /* its envelopes' releases run on (#396) */
+                fm_voice_idle_pass(&e->voices[k], n);
         /* sum of the voices (Q8.24) times the mix gain (Q1.30), through the source lowpass (#299) */
         FM_FAR(fm_out_mix_block)(e->mix, n, e->mix_gain, e->source_lp_a, &e->source_lp);
         if (fm_chorus_is_on(&e->chorus)) {

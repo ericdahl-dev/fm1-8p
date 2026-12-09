@@ -53,7 +53,9 @@ MIX_DCO1, MIX_DCO2 = 28, 29
 HPF, VCF_FREQ, VCF_RES, VCF_ENV, VCF_KEY, VCF_ENV_MODE = 33, 34, 35, 37, 38, 40
 ENV1, ENV2 = 47, 52                         # each: attack, decay, sustain, release, key follow
 ENV1_KEY, ENV2_KEY = ENV1 + 4, ENV2 + 4
-KEY_FOLLOW_PERMILLE = 260                   # per ENV KEY position: PG-8X 2.0.13, 0.26 octave an octave
+# ENV KEY's positions as per mille of an octave of time an octave above C2: PG-8X 2.0.13's, measured
+# 2026-12-02 (one constant a position at every note, byte, envelope, decay and release; not 3 x the first)
+KEY_FOLLOW_PERMILLE = (0, 276, 549, 808)
 VCA_MODE = 58                               # 0..63 gate, 64..127 ENV-2
 DCO1_LFO, DCO2_LFO = 14, 21
 LFO_WF, LFO_DELAY, LFO_RATE = 44, 45, 46
@@ -343,7 +345,10 @@ def emit_c(tones, source="data/jx8p-factory-1-32.syx", sha256=""):
         out.append('    {"%s", {      /* %d */' % (t.name, n + 1))
         line = ""
         for f in FIELDS:
-            item = "[PATCH_%s] = V(%d)," % (f.name, e[f.name])
+            x = e[f.name]
+            assert (0 <= x <= 65535) if f.name in ATTACK_FIELDS else (-32768 <= x <= 32767), (t.name, f.name, x)
+            assert not 0xFFC0 <= (x + 32768) & 0xFFFF <= 0xFFCF, (t.name, f.name, x)   # never a ROM-address word
+            item = "[PATCH_%s] = V(%d)," % (f.name, x)
             if line and len(line) + 1 + len(item) > 100:
                 out.append(line)
                 line = ""
@@ -433,39 +438,68 @@ _LOW_DECAY_MS = (4, 4, 4, 4, 4, 5, 7, 12)
 _LOW_RELEASE_MS = (1, 1, 2, 3, 4, 5, 9, 13)
 
 
+# Byte 16 sits under the curve (PG-8X: 23.7 ms, the curve 28.4), where its own steps below end: its
+# measured tau, the same for decay and release
+_TAU_16_MS = 24
+
+
 def _tau_ms(v):
-    return rnd(9.884 * (2.6717 ** (v / 16) - 0.1327))
+    return _TAU_16_MS if v == 16 else rnd(9.854 * (2.6931 ** (v / 16) + 0.1883))
 
 
 def decay_ms(v):
-    """ENV DECAY, 0..127, as the engine's time constant tau in ms: 9.884 x (2.6717^(v / 16) - 0.1327),
-    fitted to PG-8X 2.0.13's t_20dB / ln 10 (within 7 % from 16 up): x2.67 per 16 steps, 127 about
-    24.6 s. Below 16, PG-8X's measured steps (_LOW_DECAY_MS)."""
+    """ENV DECAY, 0..127, as the engine's time constant tau in ms: 9.854 x (2.6931^(v / 16) + 0.1883),
+    fitted to PG-8X 2.0.13's tau read in the linear domain (ENV1 to DCO pitch, 2026-12-02; within 1.5 %,
+    or 1 ms, at every measured byte from 17 up; ENV1 and ENV2 alike): x2.69 per 16 steps, 127 about
+    25.6 s. 16 is PG-8X's measured 24 ms (_TAU_16_MS); below it, its measured steps (_LOW_DECAY_MS,
+    not remeasured)."""
     return _LOW_DECAY_MS[v >> 1] if v < 16 else _tau_ms(v)
 
 
 def release_ms(v):
-    """ENV RELEASE, 0..127: the same curve as decay_ms from 16 up; below it PG-8X's measured steps,
-    which go shorter than the decay's (_LOW_RELEASE_MS)."""
+    """ENV RELEASE, 0..127: the same curve as decay_ms from 16 up (measured the same from gate-off at 16,
+    40, 64, 88, 112 and 127); below it PG-8X's measured steps, which go shorter than the decay's
+    (_LOW_RELEASE_MS)."""
     return _LOW_RELEASE_MS[v >> 1] if v < 16 else _tau_ms(v)
 
 
-# Below 16 PG-8X's attack shortens to a few ms by 8 and under 2 ms below it (time to the peak in ms
-# for bytes 8..15, the same probe, 2026-11-11)
-_LOW_ATTACK_MS = {8: 3, 9: 4, 10: 6, 11: 8, 12: 11, 13: 14, 14: 18, 15: 23}
+# PG-8X 2.0.13's attack at the short end (2026-12-02, ENV1 to DCO pitch on C8, 1.5 ms frames): bytes 12..28 leave
+# the 1.28 curve (t90 / t50 2.48..2.74), so their time to the peak is each one's own RC fit, in ms; the bytes between
+# take the geometric mean's steps (a straight line in log time, as the curve above is), 29..31 toward the law at 32.
+# Below 12: its steps as measured 2026-11-11 (8..11), and 1 ms under 8
+_ATTACK_PEAK_MS_LOW = {12: 12.11, 16: 32.26, 20: 53.33, 24: 74.11, 28: 95.29}
+_LOW_ATTACK_MS = {8: 3, 9: 4, 10: 6, 11: 8}
+
+
+def _attack_law_ms(v):
+    return 14.6986 * (2.6985 ** (v / 16) + 0.2402)
 
 
 def attack_ms(v):
-    """ENV ATTACK, 0..127, as the engine's attack time in ms, the time to the peak of its RC charge
-    toward 1.6 x the peak: 14.1821 x (2.6607^(v / 16) - 0.4954), fitted to PG-8X 2.0.13 (within 4 %
-    from 40 up, 11 % at 16..32; x2.66 per 16 steps, as its decay and release), at most 32 s, the
-    range's end (the patch table's int16; PG-8X's 127 is 34 s). Below 8 it is 1 ms (PG-8X under
-    2 ms: a ramp, not a click, as GATE), 8..15 PG-8X's steps."""
+    """ENV ATTACK, 0..127, as the engine's attack time in ms: the time to the peak of its RC charge toward 1.28 x
+    the peak (engine/env.c), as PG-8X 2.0.13's, measured 2026-12-02 in the linear domain (ENV1 to DCO pitch, a fixed
+    note-on, from 0 and from a retake of a releasing voice). From 32 up 14.6986 x (2.6985^(v / 16) + 0.2402) ms:
+    PG-8X's t50 and t90 within 1.5 % from 56 up, 5 % at 32..48 (PG-8X's own curve at 48 is 1.26 x), to its 127,
+    38.84 s: past int16's 32767 ms, so the attack is carried as an unsigned 16-bit ms everywhere (the patch table,
+    the device table, the patch store; ATTACK_FIELDS, #437). 12..28 are PG-8X's own times to the peak (_ATTACK_PEAK_MS_LOW), log-interpolated between; 8..11 its
+    earlier-measured steps, and below 8 1 ms (PG-8X under 2 ms: a ramp, not a click, as GATE)."""
     if v < 8:
         return 1
-    if v < 16:
+    if v < 12:
         return _LOW_ATTACK_MS[v]
-    return min(32000, rnd(14.1821 * (2.6607 ** (v / 16) - 0.4954)))
+    if v < 32:
+        lo = v - (v - 12) % 4
+        hi = lo + 4
+        a = _ATTACK_PEAK_MS_LOW[lo]
+        b = _ATTACK_PEAK_MS_LOW[hi] if hi in _ATTACK_PEAK_MS_LOW else _attack_law_ms(32)
+        return rnd(a * (b / a) ** ((v - lo) / 4))
+    return rnd(_attack_law_ms(v))
+
+
+def key_follow_permille(v):
+    """ENV KEY, 0..127 (four positions), as the engine's key follow: per mille of an octave the times
+    shorten an octave above C2 (KEY_FOLLOW_PERMILLE)."""
+    return KEY_FOLLOW_PERMILLE[switch(v)]
 
 
 def env_mode(v):
@@ -608,14 +642,14 @@ def to_engine(tone):
     # the amp settings run ENV-2; VCA MODE GATE (0-63) makes the VCA the engine's gate (#63: up in
     # 1 ms, down on PG-8X's 0.6 ms), and envelope 2 then runs apart from it for what names it
     a, d, s, r = env(p, ENV2)
-    # ENV KEY (#60): the times shorten above C2, 260 per mille an ENV KEY position (PG-8X 2.0.13)
-    e["AMP_KEY_FOLLOW_PERMILLE"] = KEY_FOLLOW_PERMILLE * switch(p[ENV2_KEY])
+    # ENV KEY (#60): the times shorten above C2 by its position's share of an octave an octave (PG-8X 2.0.13)
+    e["AMP_KEY_FOLLOW_PERMILLE"] = key_follow_permille(p[ENV2_KEY])
     e.update(AMP_ATTACK_MS=a, AMP_DECAY_MS=d, AMP_SUSTAIN_PERMILLE=s, AMP_RELEASE_MS=r,
              AMP_GATE=1 if p[VCA_MODE] < 64 else 0)
     # the engine's envelope 1 runs ENV-1's own times (#59), and envelope 2 ENV-2's
     src, sign = env_mode(p[VCF_ENV_MODE])
     a, d, s, r = env(p, ENV1)
-    e["FILTER_ENV_KEY_FOLLOW_PERMILLE"] = KEY_FOLLOW_PERMILLE * switch(p[ENV1 + 4])
+    e["FILTER_ENV_KEY_FOLLOW_PERMILLE"] = key_follow_permille(p[ENV1 + 4])
     e.update(FILTER_ENV_ATTACK_MS=a, FILTER_ENV_DECAY_MS=d, FILTER_ENV_SUSTAIN_PERMILLE=s,
              FILTER_ENV_RELEASE_MS=r,
              FILTER_ENV_SOURCE=1 if src == ENV2 else 0,                   # as MIX ENV's
@@ -645,6 +679,13 @@ def to_engine(tone):
     return e
 
 
+# The attack times are unsigned 16-bit ms (PG-8X's ATTACK 127 is 38.84 s, past int16's 32767, #437): the patch
+# table, the device table and the patch store carry them so, and read them back with patch_value, JX8P_AT_U and
+# store_decode's unsigned read
+ATTACK_FIELDS = ("AMP_ATTACK_MS", "FILTER_ENV_ATTACK_MS")
+UNSIGNED_TABLES = ("JX8P_ATTACK_MS",)
+
+
 # The per-byte curves the device's converter (firmware/jx8p.c) reads from tables: (C name, the
 # function, what it gives). The rest of to_engine is switches and integer sums, written there again.
 DEVICE_TABLES = (
@@ -660,6 +701,7 @@ DEVICE_TABLES = (
     ("JX8P_LFO_RATE", lfo_rate_centihz, "LFO RATE as 1/100 Hz (lfo_rate_centihz)"),
     ("JX8P_LFO_PITCH", lfo_pitch_cents, "DCO LFO as vibrato cents (lfo_pitch_cents)"),
     ("JX8P_FINE", fine_cents, "DCO-2 FINE as cents (fine_cents)"),
+    ("JX8P_KEY_FOLLOW", key_follow_permille, "ENV KEY as the key follow per mille (key_follow_permille)"),
 )
 
 
@@ -676,14 +718,20 @@ def emit_jx8p_tables_h():
            "#define JX8P_BIAS 32768",
            "/* table t's value at byte i */",
            "#define JX8P_AT(t, i) ((int32_t)(t)[i] - JX8P_BIAS)",
+           "/* the same for a table of unsigned 16-bit values (the attack times, 0..65535 ms, #437) */",
+           "#define JX8P_AT_U(t, i) ((int32_t)(uint16_t)((t)[i] - JX8P_BIAS))",
            ""]
     for name, fn, what in DEVICE_TABLES:
         vals = [fn(v) for v in range(128)]
-        assert all(-32768 <= x <= 32767 for x in vals), name
+        if name in UNSIGNED_TABLES:
+            assert all(0 <= x <= 65535 for x in vals), name
+        else:
+            assert all(-32768 <= x <= 32767 for x in vals), name
+        assert not any(0xFFC0 <= (x + 32768) & 0xFFFF <= 0xFFCF for x in vals), name   # never a ROM-address word
         out.append("/* %s */" % what)
         out.append("static const uint16_t %s[128] = {" % name)
         for i in range(0, 128, 16):
-            out.append("    " + ", ".join(str(x + 32768) for x in vals[i:i + 16]) + ",")
+            out.append("    " + ", ".join(str((x + 32768) & 0xFFFF) for x in vals[i:i + 16]) + ",")
         out.append("};")
         out.append("")
     out.append("#endif")

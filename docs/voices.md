@@ -23,9 +23,28 @@ On a note on, in this order:
    the pedal, or releasing), it plays it again: its attack restarts from the
    current level, so there is no click and no second voice. So at most one
    voice ever has a given note.
-2. **Idle voice.** Otherwise an idle voice takes it: the one whose last note
-   on or off was longest ago (least recently used).
-3. **Steal.** Otherwise a sounding voice is stolen. The engine takes the
+2. **Its last voice.** Otherwise, if the voice that last played this note is
+   idle and no other note has played on it since, it gets that voice back, as
+   PG-8X 2.0.13 does ([#164](https://github.com/ericdahl-dev/fm1-8p/issues/164),
+   measured 2026-11-19). A voice keeps its oscillators' phase while idle, so a
+   key played again starts where it left off, as on PG-8X.
+3. **Idle voice.** Otherwise an idle voice takes it: the one whose last note
+   on or off was longest ago (least recently used). A voice never played
+   counts as the longest ago, so new notes use every voice before reusing one.
+   An idle voice's filter envelope and envelope 2 keep releasing, and its
+   next note, this key or another, attacks from where they then are, as on
+   PG-8X 2.0.13 ([#396](https://github.com/ericdahl-dev/fm1-8p/issues/396),
+   measured 2026-11-26): a tone with a short amp release and a long filter
+   release starts a note on a played voice as open as that release has left
+   it. All sound off starts them from 0 again, and so does loading a patch:
+   the new patch's first note on a voice starts both from 0, unless that
+   voice was still sounding at the load and is struck again before it has
+   gone quiet (then it carries on, as any note struck again). Turning a
+   knob does not: PG-8X carries the level on through a parameter change
+   (1308.7 cents against a first note's 27.4, the host stepping ENV-1's
+   times mid-render), and so do we. What PG-8X does on a program change is
+   not measured; starting from 0 is what the FM-1 did before #396.
+4. **Steal.** Otherwise a sounding voice is stolen. The engine takes the
    first non-empty group, and within it the voice whose last note on or off
    was longest ago:
    1. released voices (key up, in their release),
@@ -338,8 +357,8 @@ times and sustain are not in the voices: the engine keeps one set for the
 amp envelopes and one for the filter envelopes, and every voice's
 envelope points at it (#19), so a setting change is written once and
 retimes only the envelopes that are running. Unison adds 49 bytes (8
-detune offsets and the 16 held keys). With the chorus (its 2 KiB delay
-line and a 256-byte right-side buffer) `fm_engine` is about 6.1 KiB (at
+detune offsets and the 16 held keys). With the chorus (its 4 KiB delay
+line and a 256-byte right-side buffer) `fm_engine` is about 8.8 KiB (at
 most `FM_ENGINE_BUDGET_32` bytes on the FM-1 and `FM_ENGINE_BUDGET_64` on
 x86-64: a base plus 4 bytes a param, in `engine/fm1_8p.h`), so static
 storage is recommended.

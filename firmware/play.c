@@ -8,25 +8,18 @@
 
 static void load_stored(play *p);
 
-/* the program's name, at most STORE_NAME_LEN chars */
-static void set_name(play *p, const char *s)
-{
-    uint32_t i;
-    for (i = 0; i < STORE_NAME_LEN && s[i]; i++)
-        p->name[i] = s[i];
-    for (; i <= STORE_NAME_LEN; i++)
-        p->name[i] = 0;
-}
-
 const patch *play_patch(const play *p) { return p->patch; }
 
-uint32_t play_prog(const play *p) { return p->prog; }
+uint32_t play_prog(const play *p) { return patch_now_prog(&p->now); }
 
 void play_prog_name(const play *p, char *name)
 {
-    uint32_t i;
-    for (i = 0; i <= STORE_NAME_LEN; i++)
-        name[i] = p->name[i];
+    patch_now_name(&p->now, name);
+}
+
+patch_now *play_program(play *p)
+{
+    return &p->now;
 }
 
 #define PC_P 64u                        /* the P group's first PC, as before bank B */
@@ -64,23 +57,21 @@ int play_load_prog(play *p, uint32_t q)
         play_load_patch(p, q - PLAY_PROG_P);
         return 0;
     }
-    if (!p->lib || store_slot_read(p->lib, q, &s) != 0)
+    if (patch_now_slot_read(&p->now, q, &s) != 0)
         return -1;
     p->loading = 1;
     BARRIER();
     for (f = 0; f < FM_PARAM_COUNT; f++)
         p->stored[f] = s.v[f];
     load_stored(p);
-    p->prog = q;
-    p->prog_gone = 0;
-    set_name(p, s.name);
+    patch_now_set(&p->now, q, s.name);
     play_load_end(p);
     return 0;
 }
 
 void play_attach_store(play *p, store_lib *lib, const store_io *io)
 {
-    p->lib_attached = lib;
+    patch_now_attach(&p->now, lib, io);
     p->io = io;
 }
 
@@ -91,14 +82,8 @@ void play_attach_patterns(play *p, pat_lib *lib)
 
 uint32_t play_store_tick(play *p)
 {
-    if (p->lib_attached) {                      /* the user slots' banks: here, not in init (#185) */
-        store_lib_load_bank(p->lib_attached, p->io, p->store_bank);
+    if (patch_now_read_tick(&p->now)) {         /* the user slots' banks: here, not in init (#185) */
         p->store_read++;
-        if (++p->store_bank == STORE_USER_SLOTS / STORE_BANK_SLOTS) {
-            p->lib = p->lib_attached;
-            p->lib_attached = 0;
-            p->store_bank = 0;
-        }
         return 1;
     }
     if (p->plib_attached && p->io) {            /* the pattern slots', then slot 0 into the sequencer */
@@ -115,6 +100,11 @@ uint32_t play_store_tick(play *p)
     return 0;
 }
 
+uint32_t play_store_pending(const play *p)
+{
+    return patch_now_pending(&p->now) || (p->plib_attached && p->io);
+}
+
 uint32_t play_store_progress(const play *p)
 {
     return p->store_read;
@@ -127,11 +117,7 @@ pattern_now *play_patterns(play *p)
 
 int play_delete(play *p, uint32_t dest)
 {
-    if (!p->lib || !p->io || dest >= STORE_USER_SLOTS || store_slot_clear(p->lib, p->io, dest) != 0)
-        return -1;
-    if (dest == p->prog)                        /* what plays stays, no longer a saved patch */
-        p->prog_gone = 1;
-    return 0;
+    return patch_now_slot_clear(&p->now, dest);   /* what plays stays, no longer a saved patch */
 }
 
 uint32_t play_silent(const play *p)
@@ -159,31 +145,21 @@ int play_save(play *p, uint32_t dest, const store_patch *s)
 {
     uint32_t i;
     int same = 1;
-    if (!p->lib || !p->io || dest >= STORE_USER_SLOTS || store_slot_write(p->lib, p->io, dest, s) != 0)
+    if (patch_now_slot_write(&p->now, dest, s) != 0)
         return -1;
     for (i = 0; i < FM_PARAM_COUNT; i++)
         same &= (p->comparing ? p->edit[i] : p->target[i]) == s->v[i];
     if (same) {                                 /* what plays is what was saved: the slot's patch */
         for (i = 0; i < FM_PARAM_COUNT; i++)
             p->stored[i] = s->v[i];
-        p->prog = dest;
-        p->prog_gone = 0;
-        set_name(p, s->name);
+        patch_now_set(&p->now, dest, s->name);
     }
     return 0;
 }
 
 uint32_t play_prog_step(const play *p, uint32_t from, int32_t clicks)
 {
-    int32_t way = clicks > 0 ? 1 : -1;
-    uint32_t q = from, n;
-    for (; clicks; clicks -= way)
-        for (n = 0; n < PLAY_PROGS; n++) {      /* the next program that holds a patch */
-            q = (q + (way > 0 ? 1u : PLAY_PROGS - 1u)) % PLAY_PROGS;
-            if (q >= PLAY_PROG_P || (p->lib && store_slot_used(p->lib, q)))
-                break;
-        }
-    return q;
+    return patch_now_step(&p->now, from, clicks);
 }
 
 int play_init(play *p)
@@ -194,8 +170,6 @@ int play_init(play *p)
     p->last_note = -1;
     p->oct = 0;
     p->loading = p->loads = p->loads_seen = 0;
-    p->lib = 0;
-    p->lib_attached = 0;
     p->io = 0;
     p->sounding = 0;
     p->comparing = 0;
@@ -204,13 +178,11 @@ int play_init(play *p)
     p->plib = p->plib_attached = 0;
     p->store_bank = p->store_read = 0;
     pattern_init(&p->pat, &p->seq);
+    patch_now_init(&p->now, PLAY_PROG_P + PATCH_SOUNDTRACK, PATCHES[PATCH_SOUNDTRACK].name);   /* no slots */
     if (fm_engine_init(&p->engine, PLAY_FS, PLAY_VOICES) != FM_OK ||
         fm_engine_set_output_shift(&p->engine, FM_OUT_SHIFT_DEVICE) != FM_OK)   /* the module's gain (#342) */
         return -1;
     p->patch = &PATCHES[PATCH_SOUNDTRACK];
-    p->prog = PLAY_PROG_P + PATCH_SOUNDTRACK;
-    p->prog_gone = 0;
-    set_name(p, p->patch->name);
     patch_values(p->patch, p->stored);
     for (i = 0; i < FM_PARAM_COUNT; i++) {
         if (fm_engine_set_param(&p->engine, (uint16_t)i, p->stored[i]) != FM_OK)
@@ -358,9 +330,7 @@ void play_load_begin(play *p, uint32_t i)
     patch_values(t, p->stored);                 /* the stored patch is now this one */
     load_stored(p);
     p->patch = t;
-    p->prog = PLAY_PROG_P + i % PATCH_COUNT;
-    p->prog_gone = 0;
-    set_name(p, t->name);
+    patch_now_set(&p->now, PLAY_PROG_P + i % PATCH_COUNT, t->name);
 }
 
 void play_load_end(play *p)
@@ -414,6 +384,7 @@ void play_render(play *p, int32_t *out, uint32_t n)
         if (p->loads != p->loads_seen) {        /* a load: all notes off with its params, one block */
             p->loads_seen = p->loads;
             fm_engine_controller(&p->engine, 123, 0);   /* they release, on the new patch's times */
+            fm_engine_patch_loaded(&p->engine);         /* its notes start their envelopes from 0 (#396) */
         }
         apply_params(p);                        /* before the notes: a note played after a load sounds it */
     }
@@ -472,7 +443,7 @@ uint32_t play_edited(const play *p)
 {
     uint32_t i;
     const volatile int32_t *buf = p->comparing ? p->edit : p->target;   /* compare: the buffer kept */
-    if (p->prog_gone)
+    if (patch_now_gone(&p->now))
         return 1;
     for (i = 0; i < FM_PARAM_COUNT; i++)
         if (buf[i] != p->stored[i])
