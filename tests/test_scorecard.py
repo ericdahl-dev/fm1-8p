@@ -21,8 +21,8 @@ SR = 48000
 class MetricTest(unittest.TestCase):
     def setUp(self):
         import numpy as np
-        import scorecard
-        self.np, self.sc = np, scorecard
+        import scorecard_ruler
+        self.np, self.sc = np, scorecard_ruler   # the ruler alone (#447)
         t = np.arange(4 * SR) / SR
         self.tone = 0.25 * np.sin(2 * np.pi * 440 * t) + 0.1 * np.sin(2 * np.pi * 1320 * t)
 
@@ -275,7 +275,8 @@ class MetricTest(unittest.TestCase):
 
     # The report's line for it: each section's mean over the tones, in SECTIONS' order.
     def test_the_ruler_noise_line_is_each_sections_mean(self):
-        line = self.sc.noise_line([{"chord": 0.0, "v90": 1.0}, {"chord": 0.2, "v90": 0.5}])
+        import scorecard
+        line = scorecard.noise_line([{"chord": 0.0, "v90": 1.0}, {"chord": 0.2, "v90": 0.5}])
         self.assertEqual(line, "ruler noise (PG-8X against itself 10 ms later, dB): chord 0.10, v90 0.75")
 
     # A ring or cross-mod tone has no single pitch: the correlation lines up unrelated partials (WINDCHIMES
@@ -292,7 +293,8 @@ class MetricTest(unittest.TestCase):
     # osc2 restarts every osc1 cycle, so even the ring's product repeats at osc1's period: it has a pitch.
     def test_ring_and_cross_mod_tones_without_sync_are_the_inharmonic_ones(self):
         tree = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-        odd = self.sc.inharmonic_tones(tree)
+        import scorecard
+        odd = scorecard.inharmonic_tones(tree)
         self.assertIn(14, odd)       # WINDCHIMES: ring
         self.assertIn(13, odd)       # MUSIC BOX: ring
         self.assertNotIn(15, odd)    # E. BASS: ring with sync
@@ -312,7 +314,8 @@ class BeatPhaseTest(unittest.TestCase):
     def setUp(self):
         import numpy as np
         import scorecard
-        self.np, self.sc = np, scorecard
+        import scorecard_ruler
+        self.np, self.sc, self.run = np, scorecard_ruler, scorecard   # the ruler; the run's leads (#447)
 
     def pair(self, offset, f0=220.0, beat=0.3, seconds=13.0, decay_s=None):
         """A saw-like pair, DCO-2 `beat` Hz above DCO-1 and `offset` of a cycle ahead at the start;
@@ -335,7 +338,7 @@ class BeatPhaseTest(unittest.TestCase):
         ours = self.draws(0.0)
         pg = [self.pair(0.3, decay_s=8), self.pair(0.7, decay_s=8)]
         lead = [240, 1011]
-        late = [(np.concatenate([np.zeros((50 * t, 2)), x]), self.sc.lead_seconds(t)) for x, t in zip(pg, lead)]
+        late = [(np.concatenate([np.zeros((50 * t, 2)), x]), self.run.lead_seconds(t)) for x, t in zip(pg, lead)]
         self.assertEqual(self.sc.score_tone(ours, late), self.sc.score_tone(ours, pg))
         self.assertEqual(self.sc.ruler_noise(late), self.sc.ruler_noise(pg))
 
@@ -359,10 +362,10 @@ class BeatPhaseTest(unittest.TestCase):
     def test_draws_at_the_references_leads_meet_its_chorus_phases(self):
         import scorecard_cmd
         leads = [0, 232, 280, 468, 864, 973, 1011, 1077, 1215, 1291, 1694, 2354, 2535, 2714, 2806, 2825]
-        pg = [(self.engine(self.sc.lead_seconds(t), 0.37 + j / 16), self.sc.lead_seconds(t))
+        pg = [(self.engine(self.run.lead_seconds(t), 0.37 + j / 16), self.run.lead_seconds(t))
               for j, t in enumerate(leads)]
         plan = scorecard_cmd.draw_plan(leads)
-        L = self.sc.lead_seconds
+        L = self.run.lead_seconds
         ours = [(self.engine(L(t), o / 1000), L(t)) for t, o in plan]
         moved = [(self.engine(L(t), (o / 1000 + 0.31) % 1), L(t)) for t, o in plan]   # our offsets from elsewhere
         at_zero = [self.engine(0.0, o / 1000) for o in scorecard_cmd.OFFSETS_MILLI]
@@ -939,7 +942,7 @@ class BaseNoteTest(unittest.TestCase):
 
 
 class ScoreMidiTest(unittest.TestCase):
-    """The scorecard MIDI (tools/gate_midi.py score()) puts a note under every section scorecard.py reads."""
+    """The scorecard MIDI (tools/gate_midi.py score()) puts a note under every section the ruler (scorecard_ruler.py) reads."""
 
     def test_no_note_starts_before_pg8xs_start_up_burst_is_over(self):
         """PG-8X 2.0.13 bursts on a note in its render's first 0.2 s and glides its settings from
@@ -952,7 +955,7 @@ class ScoreMidiTest(unittest.TestCase):
         notes = gate_midi.score()
         want = {"chord": (60, 100), "v110": (67, 110), "v60": (72, 60), "v90": (71, 90), "v40": (69, 40),
                 "low": (36, 100), "high": (84, 100)}
-        src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "scorecard.py")).read()
+        src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "scorecard_ruler.py")).read()
         for name, (a, b) in {"chord": (0.55, 3.15), "v110": (4.38, 4.95), "v60": (5.18, 5.75), "v90": (5.98, 6.55),
                              "v40": (6.78, 7.35), "low": (8.05, 9.35), "high": (10.25, 11.25)}.items():
             self.assertIn(f'"{name}": ({a}, {b})', src)
@@ -1106,6 +1109,98 @@ class MainBaseTest(unittest.TestCase):
             self.assertEqual(e.exception.code, 2)
             self.assertIn("no rows", out.getvalue())
             self.assertEqual(len(open(hist).read().splitlines()), 1)
+
+
+@unittest.skipUnless(HAVE_NUMPY, "needs numpy and scipy (make check-scorecard): tools/scorecard_ruler.py imports them")
+class RulerTest(unittest.TestCase):
+    """The ruler (tools/scorecard_ruler.py, #447) apart from the run: what scores a tone, the schema and what
+    makes two rows comparable, in one module that a probe imports without the run."""
+    TOOLS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools")
+
+    def test_the_ruler_scores_a_tone_without_the_run(self):
+        import subprocess
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import numpy as np; import scorecard_ruler as r; "
+                "assert 'scorecard' not in sys.modules, 'the run came along'; "
+                "x = 0.25 * np.sin(2 * np.pi * 261.6 * np.arange(15 * r.SR) / r.SR); "
+                "s = r.score_tone(x, x); print(s['spectral_db_mean'], s['loudness_gap_lu'], r.SCHEMA)")
+        out = subprocess.run([sys.executable, "-B", "-c", code, self.TOOLS], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.split(), ["0.0", "0.0", "14"])
+
+    # A cached score holds while the ruler and the draws are the same: an edit to the run or the report
+    # (scorecard.py) keeps every cached score; an edit to the ruler, or to the render command and rate it
+    # reads (scorecard_cmd.py), discards them.
+    def test_a_run_edit_keeps_the_cache_key_and_a_ruler_edit_changes_it(self):
+        import shutil
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as t:
+            tools = os.path.join(t, "tools")
+            os.makedirs(tools)
+            for f in ("scorecard.py", "scorecard_ruler.py", "scorecard_cmd.py", "gate_midi.py"):
+                shutil.copy(os.path.join(self.TOOLS, f), tools)
+            wav = os.path.join(t, "a.wav")
+            with open(wav, "wb") as fh:
+                fh.write(b"RIFF draw bytes")
+            code = ("import sys; sys.path.insert(0, sys.argv[1]); import scorecard; "
+                    "print(scorecard.tone_key([sys.argv[2]], [sys.argv[2]], {'midi_sha256': 'x'}, True, [(0, 0)]))")
+
+            def key():
+                out = subprocess.run([sys.executable, "-B", "-c", code, tools, wav], capture_output=True, text=True)
+                self.assertEqual(out.returncode, 0, out.stderr)
+                return out.stdout.strip()
+            k0 = key()
+            with open(os.path.join(tools, "scorecard.py"), "a") as fh:
+                fh.write("\n# a report edit\n")
+            self.assertEqual(key(), k0)
+            with open(os.path.join(tools, "scorecard_cmd.py"), "a") as fh:
+                fh.write("\n# a render command edit\n")
+            k1 = key()
+            self.assertNotEqual(k1, k0)
+            with open(os.path.join(tools, "scorecard_ruler.py"), "a") as fh:
+                fh.write("\n# a ruler edit\n")
+            self.assertNotEqual(key(), k1)
+
+    # The ruler reads the draws' wav files and their leads itself, so all that turns a draw into a score is
+    # under the cache key: our draw (a D) at lead 0, PG-8X's (a C) 480 ticks (0.5 s) later.
+    def test_the_ruler_scores_the_draws_wav_files(self):
+        import tempfile
+        import numpy as np
+        import scorecard_ruler as r
+        from scipy.io import wavfile
+        n = np.arange(16 * r.SR) / r.SR
+        hiss = np.random.default_rng(447).normal(0, 2000, len(n))   # (PG-8X's draw alone hisses: its ruler noise)
+        x = np.round(8000 * np.sin(2 * np.pi * 261.6 * n) + hiss).astype(np.int16)
+        y = np.round(8000 * np.sin(2 * np.pi * 293.7 * n)).astype(np.int16)
+        with tempfile.TemporaryDirectory() as t:
+            ours, pg = os.path.join(t, "ours.wav"), os.path.join(t, "pg.wav")
+            wavfile.write(ours, r.SR, y)
+            wavfile.write(pg, r.SR, np.concatenate([np.zeros(r.SR // 2, np.int16), x]))
+            got = r.score_files([ours], [pg], [480], [(0, 0)], harmonic=True)
+            self.assertEqual(r.read_wav(ours).max(), y.max() / 32768.0)   # int16 full scale is 32768
+        a, c = y / 32768.0, x / 32768.0
+        b = np.concatenate([np.zeros(r.SR // 2), c])
+        want = {"score": r.score_tone([(a, 0.0)], [(b, 0.5)], harmonic=True), "ruler_noise_db": r.ruler_noise([(b, 0.5)])}
+        self.assertEqual(got, json.loads(json.dumps(want)))
+        self.assertEqual(r.lead_seconds(480), 0.5)
+
+    # Two rows compare when they are on one schema, against one reference, of one bank and one tone set.
+    def test_rows_compare_on_one_schema_reference_bank_and_tone_set(self):
+        import scorecard_ruler as r
+        row = {"schema": r.SCHEMA, "kind": "tone", "ref": "abc", "bank": "factory"}
+        self.assertTrue(r.comparable(row, "abc", "factory", None))
+        self.assertTrue(r.comparable({k: v for k, v in row.items() if k != "bank"}, "abc", "factory", None))
+        self.assertFalse(r.comparable(dict(row, schema=r.SCHEMA - 1), "abc", "factory", None))
+        self.assertFalse(r.comparable(dict(row, ref="abd"), "abc", "factory", None))
+        self.assertFalse(r.comparable(dict(row, bank="other"), "abc", "factory", None))
+        self.assertFalse(r.comparable(row, "abc", "factory", [2]))
+        self.assertTrue(r.comparable(dict(row, tones=[2, 5]), "abc", "factory", [5, 2, 2]))
+        self.assertFalse(r.comparable(dict(row, kind="param"), "abc", "factory", None))
+
+    # The reference's identity in a row, as it is today: the scorecard MIDI's sha, 12 digits.
+    def test_a_rows_reference_is_named_by_its_midis_sha(self):
+        import scorecard_ruler as r
+        self.assertEqual(r.ref_id({"midi_sha256": "0123456789abcdef", "selfnoise": 0}), "0123456789ab")
 
 
 if __name__ == "__main__":
