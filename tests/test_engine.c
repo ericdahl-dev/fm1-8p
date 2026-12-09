@@ -865,8 +865,63 @@ TT_TEST(gate_mode_runs_envelope_2_for_the_mix)
              got < FM_OSC_LEVEL_FULL / 2 + FM_OSC_LEVEL_FULL / 1000);
 }
 
+/* The notes a voice holds with its key down (#452), one bit per MIDI note: on 4 voices a 5th note takes the
+ * oldest held voice, so the oldest note drops out; a released note and one the pedal holds (key up) don't
+ * count; in unison only the newest held note sounds, and letting it go gives the voices back to the one
+ * before. */
+static int engine_held(uint8_t note)
+{
+    uint32_t m[4];
+    fm_engine_held_notes(&eng, m);
+    return (int)(m[note >> 5] >> (note & 31u) & 1u);
+}
+
+TT_TEST(held_notes_drop_a_stolen_note)
+{
+    TT_CHECK_EQ(fm_engine_init(&eng, RATE, 4), FM_OK);
+    fm_engine_note_on(&eng, 60, 100);
+    fm_engine_note_on(&eng, 62, 100);
+    fm_engine_note_on(&eng, 64, 100);
+    fm_engine_note_on(&eng, 65, 100);
+    TT_CHECK(engine_held(60) && engine_held(62) && engine_held(64) && engine_held(65));
+    fm_engine_note_on(&eng, 67, 100);           /* a 5th: steals the oldest held voice */
+    TT_CHECK(!engine_held(60));
+    TT_CHECK(engine_held(62) && engine_held(64) && engine_held(65) && engine_held(67));
+    TT_CHECK(!engine_held(61));
+}
+
+TT_TEST(held_notes_leave_out_released_and_pedal_held_notes)
+{
+    TT_CHECK_EQ(fm_engine_init(&eng, RATE, 4), FM_OK);
+    fm_engine_note_on(&eng, 60, 100);
+    fm_engine_note_off(&eng, 60);               /* releasing: its key is up */
+    TT_CHECK(!engine_held(60));
+    fm_engine_controller(&eng, 64, 127);
+    fm_engine_note_on(&eng, 62, 100);
+    fm_engine_note_off(&eng, 62);               /* the pedal holds it: still its key is up */
+    TT_CHECK(!engine_held(62));
+    fm_engine_note_on(&eng, 64, 100);
+    TT_CHECK(engine_held(64));
+}
+
+TT_TEST(held_notes_in_unison_are_the_newest_held_note)
+{
+    TT_CHECK_EQ(fm_engine_init(&eng, RATE, 4), FM_OK);
+    fm_engine_set_param(&eng, FM_PARAM_VOICE_MODE, FM_VOICE_MODE_UNISON);
+    fm_engine_note_on(&eng, 60, 100);
+    fm_engine_note_on(&eng, 64, 100);
+    TT_CHECK(engine_held(64));
+    TT_CHECK(!engine_held(60));
+    fm_engine_note_off(&eng, 64);               /* back to the one still held */
+    TT_CHECK(engine_held(60));
+    TT_CHECK(!engine_held(64));
+}
+
 static void run_engine_tests(void)
 {
+    TT_RUN(held_notes_drop_a_stolen_note);
+    TT_RUN(held_notes_leave_out_released_and_pedal_held_notes);
+    TT_RUN(held_notes_in_unison_are_the_newest_held_note);
     TT_RUN(output_makeup_is_6_db_below_the_knee);
     TT_RUN(output_soft_clip_is_monotonic_and_short_of_full_scale);
     TT_RUN(note_on_plays_saw_at_note_pitch);

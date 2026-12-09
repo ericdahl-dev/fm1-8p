@@ -46,6 +46,13 @@ typedef struct {
     patch_now now;                      /* main loop: the program playing and the user slots (#445) */
     const store_io *io;                 /* main loop: the flash (the pattern slots read from it) */
     volatile uint32_t sounding;         /* kind D, ISR writes after each block: the voices sounding */
+    /* #452: the notes a voice holds with its key down, as of the queue's events up to voiced_upto. Kind C, the
+     * ISR writes after each block (a seqlock: voiced_gen odd while it writes); main reads: play_key_voiced */
+    volatile uint32_t voiced[4];        /* kind C payload: bit n & 31 of [n >> 5], note n held */
+    volatile uint32_t voiced_upto;      /* kind C payload: the tail when it was taken */
+    volatile uint32_t voiced_gen;       /* kind C generation, ISR writes: odd while the record is written */
+    uint32_t key_on_at[PLAY_KEYS];      /* main loop: the queue index of each key's last note on */
+    uint8_t key_queued[PLAY_KEYS];      /* main loop: 1 when that note on was queued (not dropped) */
     uint32_t live_mod;                  /* ISR only: the last MIDI CC1 (#42: where a stop returns the mod) */
     /* compare (EDIT held): the edit buffer, kept while the stored patch sounds */
     int32_t edit[FM_PARAM_COUNT];
@@ -147,4 +154,8 @@ void play_compare_begin(play *p);
 void play_compare_end(play *p);
 /* audio interrupt: add n (<= PLAY_BLOCK) stereo frames, Q15 in int32, into out */
 void play_render(play *p, int32_t *out, uint32_t n);
+/* main loop (#452): key k's note has a voice. From its key down until the interrupt has published a block
+ * that applied its note on, 1 (its note sounds at that block); then whether a voice holds the note with its
+ * key down. A dropped note on (the queue full): 0. */
+int play_key_voiced(const play *p, uint32_t k);
 #endif

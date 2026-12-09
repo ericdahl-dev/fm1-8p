@@ -2868,11 +2868,50 @@ TT_TEST(ui_glo_fourth_page_has_program_change)
     TT_CHECK_EQ(ui_u.glo_page, 0u);
 }
 
-/* G33 KEY LEDS: a held key's LED is lit with it ON (the default), off with it OFF; the number jump's
+/* #452: with G33 KEY LEDS ON a held key is lit only while its note has a voice. Five keys on 4 voices: the
+ * 5th takes the oldest key's voice, and that key goes dark while it is still held. */
+static void ui_block(void)
+{
+    uint32_t i;
+    for (i = 0; i < 2 * PLAY_BLOCK; i++)
+        ui_out[i] = 0;
+    play_render(&ui_p, ui_out, PLAY_BLOCK);
+}
+
+static void ui_five_keys(void)
+{
+    uint32_t k;
+    for (k = 0; k < 5; k++) {
+        play_key_down(&ui_p, k, 100);
+        ui_block();
+    }
+}
+
+TT_TEST(ui_key_led_goes_dark_for_a_stolen_key)
+{
+    ui_setup();
+    ui_five_keys();
+    TT_CHECK_EQ(ui_key_led(&ui_u, 0, 1), (uint32_t)UI_LED_OFF);   /* held, its voice taken */
+    TT_CHECK_EQ(ui_key_led(&ui_u, 4, 1), (uint32_t)UI_LED_LIT);
+}
+
+/* #452 (Eric): in SEQ view, armed or in REC, a held key stays lit while held, voice or not (step entry) */
+TT_TEST(ui_key_led_seq_entry_keeps_a_held_key_lit)
+{
+    ui_setup();
+    ui_five_keys();
+    ui_u.state = UI_SEQ;
+    ui_u.seq_armed = 1;
+    TT_CHECK_EQ(ui_key_led(&ui_u, 0, 1), (uint32_t)UI_LED_LIT);
+}
+
+/* G33 KEY LEDS: a held key's LED is lit with it ON (the default) while its note has a voice, off with it OFF; the number jump's
  * keypad glow (SEL held) shows either way */
 TT_TEST(ui_key_leds_follow_g33)
 {
     ui_setup();
+    play_key_down(&ui_p, 4, 100);               /* (its note has a voice, #452) */
+    ui_block();
     TT_CHECK_EQ(ui_key_led(&ui_u, 4, 1), (uint32_t)UI_LED_LIT);
     TT_CHECK_EQ(ui_key_led(&ui_u, 4, 0), (uint32_t)UI_LED_OFF);
     ui_u.set.key_leds = 0;
@@ -3007,6 +3046,8 @@ static void run_ui_tests(void)
     TT_RUN(ui_program_change_out_on_a_panel_load);
     TT_RUN(ui_glo_fourth_page_has_program_change);
     TT_RUN(ui_key_leds_follow_g33);
+    TT_RUN(ui_key_led_goes_dark_for_a_stolen_key);
+    TT_RUN(ui_key_led_seq_entry_keeps_a_held_key_lit);
     TT_RUN(ui_unsensed_keys_play_at_the_fixed_velocity);
     TT_RUN(ui_midi_in_takes_its_channel);
     TT_RUN(ui_midi_out_is_on_its_channel);

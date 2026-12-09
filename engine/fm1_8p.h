@@ -196,6 +196,9 @@ int32_t fm_engine_get_param(const fm_engine *e, uint16_t id);
  * once its release reaches silence.
  */
 uint8_t fm_engine_active_voices(const fm_engine *e);
+/* The notes a voice holds with its key down (#452), one bit per MIDI note (bit n & 31 of mask[n >> 5]): a
+ * releasing voice, or one only the sustain pedal holds, is left out; its key is up. */
+void fm_engine_held_notes(const fm_engine *e, uint32_t mask[4]);
 
 /*
  * The output gain in doublings, 0..FM_OUT_SHIFT_MAX (FM_ERR_ARG past it):
