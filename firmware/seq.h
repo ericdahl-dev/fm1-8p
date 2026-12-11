@@ -18,6 +18,7 @@
 #include <stdint.h>
 #include "../engine/fm1_8p.h"
 #include "handoff_test.h"
+#include "seq_meter.h"
 
 #define SEQ_STEPS 16u                   /* a pattern's steps (32 / 64 later) */
 #define SEQ_NOTES 6u                    /* a step's notes: the voice count after #34; more are dropped */
@@ -35,11 +36,7 @@
 #define SEQ_OUT_M 16u                   /* #286: a followed clock's bytes, between two takes */
 #define SEQ_TRANSPOSE_MAX 24            /* transpose, semitones: -24..+24 (interaction.md, S3 PLAY) */
 #define SEQ_VEL_DEF 100u
-/* #38: external MIDI clock, 24 ticks a quarter note (6 a step), its times on the host's 24 MHz
- * counter (fm1-dock's ticks()) */
-#define SEQ_CLK_HZ 24000000u
-#define SEQ_CLK_PPQN 24u
-#define SEQ_CLK_HIST 25u                /* ticks kept for the tempo: a beat's worth of lengths */
+/* #38: external MIDI clock: SEQ_CLK_HZ, SEQ_CLK_PPQN and SEQ_CLK_HIST are seq_meter.h's */
 enum { SEQ_CLK_AUTO = 0, SEQ_CLK_INT = 1, SEQ_CLK_MIDI = 2 };
 
 /* What a step plays. */
@@ -141,28 +138,13 @@ typedef struct {
     /* #38, external MIDI clock. Main loop: the clock source (G13) and the clock as it comes in, each
      * tick stamped with the host's 24 MHz counter (SEQ_CLK_HZ) */
     uint8_t clk_src;                    /* SEQ_CLK_AUTO, _INT, _MIDI */
-    uint8_t clk_present;                /* ticks are coming (none for the time out: gone) */
     uint8_t clk_pending;                /* a start (1) or continue (2) waiting for its first tick */
     uint8_t clk_running;                /* the transport is the clock's (started by it) */
     uint8_t clk_armed;                  /* PLAY pressed with the clock in charge: waiting for a start */
     uint8_t clk_started;                /* a start has played since init (a continue has somewhere to go on) */
-    uint32_t clk_t[SEQ_CLK_HIST];       /* the last ticks' times, a ring (clk_n is the next slot) */
-    uint32_t clk_n;                     /* ticks since the clock appeared */
-    uint32_t clk_dt;                    /* a tick's length now, host counts (0: not measured yet) */
-    uint32_t clk_shown;                 /* the tick length, smoothed, Q4 (the rate's) */
-    uint32_t clk_view;                  /* smoothed again, Q4: the tempo shown */
+    seq_meter meter;                    /* the ticks measured: length, tempo shown, rate (#449) */
     uint32_t clk_pend_t;                /* when the pending start or continue came (AUTO drops it after
                                          * the clock's gone time with no tick) */
-    uint32_t clk_whole;                 /* clk_view in whole BPM, tenths, held: it moves only past
-                                         * CLK_HOLD of it, so a clock's jitter can't flip the digits */
-    int32_t clk_freq;                   /* the loop's integral, units a frame, Q4 */
-    uint32_t clk_win;                   /* ticks in the length's window (since a tempo change) */
-    uint32_t clk_target;                /* the units the latest tick should be at, from tick 0 */
-    uint32_t clk_k;                     /* ticks since the start's tick 0 (or the loop's last hard pull) */
-    uint32_t clk_far;                   /* ticks running the steps have been far off them */
-    uint32_t clk_late;                  /* the last tick came held up, and was taken when it was due (1;
-                                                 * 2: and more came bunched after it) */
-    uint32_t clk_raw;                   /* when the last tick came (clk_t has when it was taken) */
     /* main loop writes, interrupt reads: follow the clock at ext_inc units a frame, a start's
      * first tick at host time ext_t0. The payload of a followed start's ask (kind B); ext and ext_inc
      * are also read every block, and ext_inc moves with each tick (kind D): two kinds on one field */
