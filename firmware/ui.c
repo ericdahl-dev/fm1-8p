@@ -3,6 +3,7 @@
 #include "ui_save.h"
 #include "ui_seq.h"
 #include "ui_params.h"
+#include "text.h"
 
 const ui_slot *ui_page_slot(const ui *u, uint32_t k)
 {
@@ -22,23 +23,6 @@ static uint32_t cutoff_mhz(int32_t cents)
     uint32_t c = cents < 0 ? 0u : (uint32_t)cents, o = c / 1200u, r = c % 1200u, k = r / 100u;
     uint32_t v = SEMI[k] + (SEMI[k + 1u] - SEMI[k]) * (r % 100u) / 100u;
     return (v << o) >> 4;
-}
-
-static char *put_u(char *s, uint32_t v)        /* v in decimal */
-{
-    char d[10];
-    uint32_t n = 0;
-    do d[n++] = (char)('0' + v % 10u); while ((v /= 10u) != 0);
-    while (n)
-        *s++ = d[--n];
-    return s;
-}
-
-static char *put_str(char *s, const char *t)
-{
-    while (*t)
-        *s++ = *t++;
-    return s;
 }
 
 /* milli (1000 = 1.00 of the unit, under 1 000 000) to three significant digits: 440, 55.0, 8.18 */
@@ -79,7 +63,7 @@ static char *value_parts(uint16_t id, int32_t value, char *num, char *unit)
     case UI_SHOW_CUTOFF: {
         uint32_t mhz = cutoff_mhz(value);
         if (value >= FM_FILTER_OPEN_CENTS)
-            num = put_str(num, "OPEN"), u = "";
+            num = put_s(num, "OPEN"), u = "";
         else if (mhz >= 999500u)
             num = put_3(num, (mhz + 500u) / 1000u), u = "kHz";
         else
@@ -112,13 +96,13 @@ static char *value_parts(uint16_t id, int32_t value, char *num, char *unit)
         break;
     case UI_SHOW_NEG_NAME:                      /* (DCO-2's LFO depth at -1: DCO-1's) */
         if (value < 0)
-            num = put_str(num, d->names[0]), u = "";
+            num = put_s(num, d->names[0]), u = "";
         else
             num = put_u(num, p);
         break;
     case UI_SHOW_OFF_OR_N:
         if (value <= 0)
-            num = put_str(num, d->names[0]);
+            num = put_s(num, d->names[0]);
         else
             num = put_u(num, p);
         break;
@@ -127,12 +111,12 @@ static char *value_parts(uint16_t id, int32_t value, char *num, char *unit)
         if (k)
             num = put_u(num, k > 3u ? 3u : k);
         else
-            num = put_str(num, d->names[0]);
+            num = put_s(num, d->names[0]);
         break;
     }
     case UI_SHOW_MS_S:                          /* 999 ms, 1.25 s, 12.5 s; with a name, it at 0 */
         if (p == 0u && d->n)
-            num = put_str(num, d->names[0]), u = "";
+            num = put_s(num, d->names[0]), u = "";
         else if (p < 1000u)
             num = put_u(num, p), u = "ms";
         else
@@ -144,23 +128,23 @@ static char *value_parts(uint16_t id, int32_t value, char *num, char *unit)
     case UI_SHOW_NAMES:
     case UI_SHOW_NAMES_INNER_UNIT: {            /* held to the ends; HPF: Hz only between them */
         uint32_t i = value <= in->min ? 0u : value >= in->max ? d->n - 1u : (uint32_t)(value - in->min);
-        num = put_str(num, d->names[i]);
+        num = put_s(num, d->names[i]);
         if (d->kind == UI_SHOW_NAMES_INNER_UNIT && (value == in->min || value >= in->max))
             u = "";
         break;
     }
     case UI_SHOW_NONZERO:
-        num = put_str(num, d->names[value ? 1 : 0]);
+        num = put_s(num, d->names[value ? 1 : 0]);
         break;
     case UI_SHOW_MASK3:                         /* an ENV MODE: source | inverted << 1; X-MOD: sync | ring << 1 */
-        num = put_str(num, d->names[(uint32_t)value & 3u]);
+        num = put_s(num, d->names[(uint32_t)value & 3u]);
         break;
     default:                                    /* UI_SHOW_NONE */
         u = "";
         break;
     }
     *num = 0;
-    *put_str(unit, u) = 0;
+    *put_s(unit, u) = 0;
     return num;
 }
 
@@ -176,7 +160,7 @@ void ui_format(uint16_t id, int32_t value, char *s)
     if (*unit) {
         if (*unit != '\'')                     /* (feet: 8') */
             *s++ = ' ';
-        *put_str(s, unit) = 0;
+        *put_s(s, unit) = 0;
     }
 }
 
@@ -796,15 +780,15 @@ static void glo_read(const ui *u, uint32_t k, char *num, char *unit, int col)
     uint32_t v = ((const uint8_t *)&u->set)[in->offset];
     *unit = 0;
     if (g->kind != UI_LIVE)
-        *put_str(num, "--") = 0;
+        *put_s(num, "--") = 0;
     else if (g->names)
-        *put_str(num, (col && g->cols ? g->cols : g->names)[v - in->min]) = 0;
+        *put_s(num, (col && g->cols ? g->cols : g->names)[v - in->min]) = 0;
     else if (g->zero && v == in->min)
-        *put_str(num, g->zero) = 0;
+        *put_s(num, g->zero) = 0;
     else {
         *put_u(num, v) = 0;
         if (g->setting == 8u)                   /* G31: the velocity curve, in % */
-            *put_str(unit, "%") = 0;
+            *put_s(unit, "%") = 0;
     }
 }
 

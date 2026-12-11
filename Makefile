@@ -55,7 +55,7 @@ BENCH_SRC  = host/bench.c
 HOST_HDR   = $(wildcard host/*.h)
 CANARIES   = $(wildcard tests/canary/*.c)
 FW_SRC     = firmware/cpu_test.c firmware/dfont.c firmware/skyline.c firmware/play.c firmware/patch_now.c firmware/ui.c firmware/ui_map.c firmware/ui_settings.c firmware/seq.c firmware/seq_meter.c firmware/pattern_now.c firmware/pattern_store.c firmware/settings_store.c firmware/patches.c firmware/patch.c firmware/jx8p.c firmware/syx_import.c firmware/patch_store.c firmware/slot_bank.c firmware/ui_save.c firmware/ui_seq.c
-FW_HDR     = firmware/cpu_test.h firmware/play.h firmware/patch_now.h firmware/ui.h firmware/ui_params.h firmware/patches.h firmware/jx8p.h firmware/jx8p_tables.h firmware/syx_import.h firmware/patch_fields.h firmware/patch_store.h firmware/slot_bank.h firmware/patch_store_tags.h firmware/seq.h firmware/seq_meter.h firmware/pattern_now.h firmware/handoff_test.h firmware/pattern_store.h firmware/settings_store.h firmware/ui_save.h firmware/ui_seq.h firmware/skyline.h docs/ui/mockups/skyline_art.h
+FW_HDR     = firmware/cpu_test.h firmware/text.h firmware/play.h firmware/patch_now.h firmware/ui.h firmware/ui_params.h firmware/patches.h firmware/jx8p.h firmware/jx8p_tables.h firmware/syx_import.h firmware/patch_fields.h firmware/patch_store.h firmware/slot_bank.h firmware/patch_store_tags.h firmware/seq.h firmware/seq_meter.h firmware/pattern_now.h firmware/handoff_test.h firmware/pattern_store.h firmware/settings_store.h firmware/ui_save.h firmware/ui_seq.h firmware/skyline.h docs/ui/mockups/skyline_art.h
 
 ENGINE_OBJ = $(ENGINE_SRC:%.c=$(BUILD)/%.o)
 HOST_OBJ   = $(HOST_SRC:%.c=$(BUILD)/%.o)
