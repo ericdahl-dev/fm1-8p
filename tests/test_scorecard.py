@@ -1177,7 +1177,13 @@ class RulerTest(unittest.TestCase):
             wavfile.write(ours, r.SR, y)
             wavfile.write(pg, r.SR, np.concatenate([np.zeros(r.SR // 2, np.int16), x]))
             got = r.score_files([ours], [pg], [480], [(0, 0)], harmonic=True)
+            ring = r.score_files([ours], [pg], [480], [(0, 0)], harmonic=False)
             self.assertEqual(r.read_wav(ours).max(), y.max() / 32768.0)   # int16 full scale is 32768
+        # An inharmonic tone (a ring or cross-mod one) reports no pitch, as score_tone does; all else stays.
+        self.assertTrue(all(v is not None for v in got["score"]["pitch_cents"].values()))
+        self.assertEqual(ring["score"]["pitch_cents"], {"low": None, "high": None})
+        self.assertEqual(dict(ring["score"], pitch_cents=None), dict(got["score"], pitch_cents=None))
+        self.assertEqual(ring["ruler_noise_db"], got["ruler_noise_db"])
         a, c = y / 32768.0, x / 32768.0
         b = np.concatenate([np.zeros(r.SR // 2), c])
         want = {"score": r.score_tone([(a, 0.0)], [(b, 0.5)], harmonic=True), "ruler_noise_db": r.ruler_noise([(b, 0.5)])}
