@@ -51,6 +51,7 @@
 #include "test_seq.c"
 #include "test_seq_play.c"
 #include "test_seq_clock.c"
+#include "test_seq_meter.c"
 #include "test_play_patterns.c"
 #include "test_pattern_now.c"
 #include "test_svf.c"
@@ -106,6 +107,7 @@ int main(void)
     run_seq_tests();
     run_seq_play_tests();
     run_seq_clock_tests();
+    run_seq_meter_tests();
     run_play_patterns_tests();
     run_pattern_now_tests();
     run_patch_now_tests();
