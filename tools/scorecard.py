@@ -45,6 +45,11 @@ def append_rows(path, rows):
             fh.write(json.dumps(r, sort_keys=True) + "\n")
 
 
+# The match harness (outside this repo) still renders ours at 6 voices, so its param rows stay on the
+# 6-voice schema, s14, until it moves to 4; only the tone rows are on SCHEMA (s15, 4 voices, #466/#471).
+PARAM_SCHEMA = 14
+
+
 def param_row(commit, date, result):
     """One history row for one tone parameter, from the match harness's results/NAME.json: its status,
     the worst error per metric (where it is, the unit and tolerance) and the factory tones over tolerance."""
@@ -52,7 +57,7 @@ def param_row(commit, date, result):
     worst = {k: {"err": j.get("err"), "at": j.get("at"), "unit": units.get(k, {}).get("unit"),
                  "tol": units.get(k, {}).get("tol")} for k, j in result.get("judge", {}).items()}
     tones = list(result.get("tones_affected", []))
-    return {"schema": SCHEMA, "kind": "param", "commit": commit, "date": date, "param": result["name"],
+    return {"schema": PARAM_SCHEMA, "kind": "param", "commit": commit, "date": date, "param": result["name"],
             "group": result.get("group"), "status": result.get("status"), "worst_ratio": result.get("worst_ratio"),
             "worst": worst, "tones_over": len(tones), "tones": tones}
 

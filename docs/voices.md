@@ -12,7 +12,7 @@ Eric's decision on 2026-11-15, final. 6 voices are not being pursued. The device
 measurements behind it are in [device-test.md](device-test.md#results-13). The
 desktop render tool takes `-v VOICES` (default 6); the scorecard renders at
 the device's 4 (schema s15, #466), against PG-8X at 6, its fewest. The tones
-whose scorecard notes steal a voice at 4 are listed in the PR for #466. The
+whose scorecard notes steal a voice at 4 are listed in #471. The
 render tool plays one MIDI channel, `-c CHANNEL` (default: the channel of the
 first note on); the engine itself has no notion of channels.
 All voice state is in the caller's `fm_engine`; nothing is allocated.
@@ -288,7 +288,13 @@ comparisons don't move with the module gain.
 Each voice is scaled by `1 / voice_count`, then a fixed -8.83 dB: the
 -12 dB of #24 (a voice's two oscillators at full peak at 2.0, as they sum on
 PG-8X, and the chorus adds up to +5.9 dB to voices in phase) plus 3.17 dB,
-which puts a voice at PG-8X 2.0.13's level (#102). PG-8X was 3.2 dB louder on
+which puts a voice at PG-8X 2.0.13's level (#102). That match was made at 6
+voices, on both sides. At the device's 4 voices each voice plays 6/4 louder,
+20 log10(1.5) = 3.5 dB over PG-8X's level, and the scorecard (s15, at 4
+voices against PG-8X at its fewest, 6) reads it as about +3.5 LU of loudness
+gap on every tone. That is expected: it is the device's real level. Eric chose
+the scorecard at 4 voices (#466), so the device keeps 1 / voice_count, and
+the +3.5 LU must not be "fixed" by quieting the device. PG-8X was 3.2 dB louder on
 every path measured (one DCO or two, one note or six, filter, highpass, VCA
 modes), and it stays linear: a six-note two-DCO chord at 1 and at 6 notes
 keeps the same ratio and peaks at -0.5 dBFS. So the soft clip's knee moved

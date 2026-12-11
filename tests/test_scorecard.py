@@ -422,13 +422,18 @@ class RenderCommandTest(unittest.TestCase):
         self.assertEqual(cmd, [os.path.join("/t", "build", "fm1-8p-render"), "-r", "48000", "-t", "3000", "-v", "4",
                                "-s", "osc1_level_permille=1000", "a.mid", "b.wav"])
 
-    # #466: the scorecard renders at the device's 4 voices (firmware/play.h PLAY_VOICES), so each note
+    # #466: the scorecard renders at the device's voice count (firmware/play.h PLAY_VOICES), so each note
     # plays at the device's level (FM_MIX_GAIN_Q30 / voice count) and lands on the device's voices
-    def test_the_scorecard_renders_at_the_devices_four_voices(self):
+    def test_the_scorecard_renders_at_the_devices_voice_count(self):
+        import re
         import scorecard_cmd
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "firmware", "play.h")) as fh:
+            play = re.search(r"#define\s+PLAY_VOICES\s+(\d+)u?\b", fh.read())
+        self.assertIsNotNone(play, "firmware/play.h: no PLAY_VOICES")
         cmd = scorecard_cmd.render_command("/t", [], "a.mid", "b.wav", offset_milli=125)
         self.assertEqual(cmd.count("-v"), 1)
-        self.assertEqual(cmd[cmd.index("-v") + 1], "4")
+        self.assertEqual(cmd[cmd.index("-v") + 1], play.group(1))
+        self.assertEqual(play.group(1), "4")   # the device's 4 voices (Eric, 2026-11-15)
 
     # s12 (#382): each draw of ours is a render with DCO-2 started OFFSET thousandths of a cycle on (-o)
     def test_a_draw_renders_with_its_dco2_offset(self):
@@ -545,13 +550,20 @@ class HistoryTest(unittest.TestCase):
         self.assertTrue(after.startswith(before))
         self.assertEqual(len(after.splitlines()), 3)
 
+    # #471: the match harness (outside this repo) still renders ours at 6 voices, so its param rows stay
+    # on s14 while the tone rows move to s15 (4 voices): a 6-voice param row is never stamped 15
+    def test_a_param_row_stays_on_the_6_voice_schema_while_the_match_harness_renders_6(self):
+        row = self.sc.param_row("a254bee", "2026-11-12T23:00:00-05:00", {"name": "VCF_KEY"})
+        self.assertNotEqual(row["schema"], 15)
+        self.assertEqual(row["schema"], 14)
+
     def test_a_param_row_comes_from_a_match_result(self):
         result = {"name": "VCF_KEY", "group": "VCF", "status": "CURVE OFF", "worst_ratio": 14.6,
                   "metrics": [{"key": "track_84_re_36", "unit": "st", "tol": 1}],
                   "judge": {"track_84_re_36": {"err": -14.64, "at": 127, "ratio": 14.64, "n": 9}},
                   "tones_affected": ["PIANO 1", "PIANO 2"], "rows": [[0, 1, 2]]}
         row = self.sc.param_row("a254bee", "2026-11-12T23:00:00-05:00", result)
-        self.assertEqual((row["schema"], row["kind"], row["param"], row["group"]), (15, "param", "VCF_KEY", "VCF"))
+        self.assertEqual((row["schema"], row["kind"], row["param"], row["group"]), (14, "param", "VCF_KEY", "VCF"))
         self.assertEqual(row["status"], "CURVE OFF")
         self.assertEqual(row["worst"], {"track_84_re_36": {"err": -14.64, "at": 127, "unit": "st", "tol": 1}})
         self.assertEqual((row["tones_over"], row["tones"]), (2, ["PIANO 1", "PIANO 2"]))
