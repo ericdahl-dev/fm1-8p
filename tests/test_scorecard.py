@@ -419,14 +419,22 @@ class RenderCommandTest(unittest.TestCase):
         import scorecard_cmd
         cmd = scorecard_cmd.render_command("/t", ["-s", "osc1_level_permille=1000"], "a.mid", "b.wav")
         self.assertNotIn("-d", cmd)
-        self.assertEqual(cmd, [os.path.join("/t", "build", "fm1-8p-render"), "-r", "48000", "-t", "3000", "-v", "6",
+        self.assertEqual(cmd, [os.path.join("/t", "build", "fm1-8p-render"), "-r", "48000", "-t", "3000", "-v", "4",
                                "-s", "osc1_level_permille=1000", "a.mid", "b.wav"])
+
+    # #466: the scorecard renders at the device's 4 voices (firmware/play.h PLAY_VOICES), so each note
+    # plays at the device's level (FM_MIX_GAIN_Q30 / voice count) and lands on the device's voices
+    def test_the_scorecard_renders_at_the_devices_four_voices(self):
+        import scorecard_cmd
+        cmd = scorecard_cmd.render_command("/t", [], "a.mid", "b.wav", offset_milli=125)
+        self.assertEqual(cmd.count("-v"), 1)
+        self.assertEqual(cmd[cmd.index("-v") + 1], "4")
 
     # s12 (#382): each draw of ours is a render with DCO-2 started OFFSET thousandths of a cycle on (-o)
     def test_a_draw_renders_with_its_dco2_offset(self):
         import scorecard_cmd
         cmd = scorecard_cmd.render_command("/t", ["-s", "osc1_level_permille=1000"], "a.mid", "b.wav", offset_milli=375)
-        self.assertEqual(cmd, [os.path.join("/t", "build", "fm1-8p-render"), "-r", "48000", "-t", "3000", "-v", "6",
+        self.assertEqual(cmd, [os.path.join("/t", "build", "fm1-8p-render"), "-r", "48000", "-t", "3000", "-v", "4",
                                "-o", "375", "-s", "osc1_level_permille=1000", "a.mid", "b.wav"])
 
     # ours' draws: 8 offsets an eighth of a cycle apart, which cancel the cross term of a beat's first 7
@@ -482,7 +490,7 @@ class HistoryTest(unittest.TestCase):
     def test_a_tone_row_has_its_schema_commit_tone_and_metrics(self):
         score = {"loudness_gap_lu": -1.5, "spectral_db_mean": 12.0}
         row = self.sc.tone_row("a254bee", "2026-11-12T23:00:00-05:00", 25, "SYNC LEAD", score, "ref-1")
-        self.assertEqual(row["schema"], 14)
+        self.assertEqual(row["schema"], 15)   # s15: ours at 4 voices (#466), so no 6-voice row compares
         self.assertEqual(row["kind"], "tone")
         self.assertEqual((row["commit"], row["tone"], row["name"], row["ref"]), ("a254bee", 25, "SYNC LEAD", "ref-1"))
         self.assertEqual(row["loudness_gap_lu"], -1.5)
@@ -543,7 +551,7 @@ class HistoryTest(unittest.TestCase):
                   "judge": {"track_84_re_36": {"err": -14.64, "at": 127, "ratio": 14.64, "n": 9}},
                   "tones_affected": ["PIANO 1", "PIANO 2"], "rows": [[0, 1, 2]]}
         row = self.sc.param_row("a254bee", "2026-11-12T23:00:00-05:00", result)
-        self.assertEqual((row["schema"], row["kind"], row["param"], row["group"]), (14, "param", "VCF_KEY", "VCF"))
+        self.assertEqual((row["schema"], row["kind"], row["param"], row["group"]), (15, "param", "VCF_KEY", "VCF"))
         self.assertEqual(row["status"], "CURVE OFF")
         self.assertEqual(row["worst"], {"track_84_re_36": {"err": -14.64, "at": 127, "unit": "st", "tol": 1}})
         self.assertEqual((row["tones_over"], row["tones"]), (2, ["PIANO 1", "PIANO 2"]))
@@ -758,7 +766,7 @@ class RunTest(unittest.TestCase):
     def test_a_row_says_which_draws_it_was_scored_over(self):
         rows = self.sc.run(self.repo, "deadbee", self.ref, os.path.join(self.tmp.name, "hd.jsonl"),
                            work=os.path.join(self.tmp.name, "wd"))
-        self.assertEqual(rows[0]["schema"], 14)
+        self.assertEqual(rows[0]["schema"], 15)
         self.assertEqual(rows[0]["draws"], {"ours_leads_ticks": [0] * 8,
                                             "ours_offsets_milli": [0, 125, 250, 375, 500, 625, 750, 875],
                                             "pg_shifts_ticks": [0] * 8})
@@ -1125,7 +1133,7 @@ class RulerTest(unittest.TestCase):
                 "s = r.score_tone(x, x); print(s['spectral_db_mean'], s['loudness_gap_lu'], r.SCHEMA)")
         out = subprocess.run([sys.executable, "-B", "-c", code, self.TOOLS], capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(out.stdout.split(), ["0.0", "0.0", "14"])
+        self.assertEqual(out.stdout.split(), ["0.0", "0.0", "15"])
 
     # A cached score holds while the ruler and the draws are the same: an edit to the run or the report
     # (scorecard.py) keeps every cached score; an edit to the ruler, or to the render command and rate it

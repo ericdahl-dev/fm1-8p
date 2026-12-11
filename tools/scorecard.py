@@ -213,7 +213,7 @@ def inharmonic_tones(tree, bank=None):
 
 
 def render_tones(tree, work, bank=None, plan=None, tones=None):
-    """Renders the bank's tones with TREE's build/fm1-8p-render (48 kHz, 3 s tail, 6 voices), a draw for each
+    """Renders the bank's tones with TREE's build/fm1-8p-render (48 kHz, 3 s tail, 4 voices), a draw for each
     (lead ticks, DCO-2 offset) of PLAN (scorecard_cmd.draw_plan; default a one-draw reference's, s12's 8
     offsets at lead 0): the scorecard MIDI that late, DCO-2 that far on; yields (tone number, [wav path per
     draw]). With TONES (tone numbers), only those."""

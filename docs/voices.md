@@ -10,9 +10,11 @@ number formats are in [fixed-point.md](fixed-point.md).
 `FM_MAX_VOICES` (8). The FM-1 plays 4 voices (`PLAY_VOICES` in `firmware/play.h`):
 Eric's decision on 2026-11-15, final. 6 voices are not being pursued. The device
 measurements behind it are in [device-test.md](device-test.md#results-13). The
-desktop render tool takes `-v VOICES` (default 6)
-and plays one MIDI channel, `-c CHANNEL` (default: the channel of the first
-note on); the engine itself has no notion of channels.
+desktop render tool takes `-v VOICES` (default 6); the scorecard renders at
+the device's 4 (schema s15, #466), against PG-8X at 6, its fewest. The tones
+whose scorecard notes steal a voice at 4 are listed in the PR for #466. The
+render tool plays one MIDI channel, `-c CHANNEL` (default: the channel of the
+first note on); the engine itself has no notion of channels.
 All voice state is in the caller's `fm_engine`; nothing is allocated.
 
 ## Which voice a note gets
