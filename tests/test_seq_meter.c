@@ -103,9 +103,11 @@ TT_TEST(seq_meter_takes_a_slow_down_after_a_late_tick_at_once)
 }
 
 /* A start's tick 0 on a 120 BPM clock: the rate is a tick's units a frame, 100 x SEQ_CLK_HZ / length =
- * 2.4e9 / 500000 = 4800 (seq.c:604, set_rate 685-705), at any fs; on the next tick with the steps where
- * they should be (a tick is fs x 100 units, seq.c:602) it stays 4800; 20000 units behind it rises to 4807,
- * 20000 ahead it falls to 4793 (the probe's C, through seq's API). A tick held up leaves the rate (0). */
+ * 2.4e9 / 500000 = 4800 (seq.c:604, set_rate 685-705), at any fs, from the length measured, not the
+ * pattern's tempo (900 tenths here); on the next tick with the steps where they should be (a tick is
+ * fs x 100 units, seq.c:602) it stays 4800; 20000 units behind it rises to 4807, 20000 ahead it falls to
+ * 4793 (the probe's C, through seq's API). A tick held up leaves the rate (0) but is counted: the next,
+ * 500000 counts after it with the steps 5 ticks on, is 4800 again (the probe's C). */
 TT_TEST(seq_meter_follows_the_ticks_from_a_start)
 {
     uint32_t t;
@@ -113,7 +115,7 @@ TT_TEST(seq_meter_follows_the_ticks_from_a_start)
     seq_meter_init(&sm);
     t = sm_ticks(&sm, 1000u, 500000u, 30u) + 500000u;
     seq_meter_tick(&sm, t, &held);
-    TT_CHECK_EQ(seq_meter_start(&sm, 1200u, 44100u), 4800u);
+    TT_CHECK_EQ(seq_meter_start(&sm, 900u, 44100u), 4800u);
     t += 500000u;
     seq_meter_tick(&sm, t, &held);
     TT_CHECK_EQ(seq_meter_follow(&sm, t, t, 4410000u, 4800u, 44100u, held), 4800u);
@@ -123,9 +125,13 @@ TT_TEST(seq_meter_follows_the_ticks_from_a_start)
     t += 500000u;
     seq_meter_tick(&sm, t, &held);
     TT_CHECK_EQ(seq_meter_follow(&sm, t, t, 13230000u + 20000u, 4807u, 44100u, held), 4793u);
-    t = seq_meter_tick(&sm, t + 1000000u, &held);
+    t = seq_meter_tick(&sm, t + 1000000u, &held);       /* (taken a length on: t + 500000) */
     TT_CHECK(held);
-    TT_CHECK_EQ(seq_meter_follow(&sm, t, t, 17640000u, 4793u, 44100u, held), 0u);
+    TT_CHECK_EQ(seq_meter_follow(&sm, t, t + 500000u, 17640000u, 4793u, 44100u, held), 0u);
+    t -= 500000u;
+    t += 1500000u;
+    TT_CHECK_EQ(seq_meter_tick(&sm, t, &held), t);
+    TT_CHECK_EQ(seq_meter_follow(&sm, t, t, 22050000u, 4793u, 44100u, held), 4800u);
 }
 
 /* A clock that starts with the start has no length yet: the pattern's tempo stands in till a second tick
