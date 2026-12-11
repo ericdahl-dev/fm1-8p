@@ -174,6 +174,36 @@ TT_TEST(res_top_level_cut_holds_to_open)
 }
 
 /*
+ * Key tracking past open keeps the level cut too (#463). VCF FREQ 80 with VCF KEY 127 (the cutoff setting
+ * 11593, key track 1163, as tools/jx8p.py sets them) puts a C6's cutoff well past open. PG-8X 2.0.13 there
+ * at VCF RES 127: its passband (C6's harmonics 1..4, to 4.2 kHz) is -19.9 dB re RES 0, the resonance's
+ * level cut, -20 log10(1 + K) with K = 0.0508 exp(0.0406 x RES byte) (#463: 0.21 dB rms over RES 64..127).
+ * Ours within 0.5 dB of that law at 48 kHz. (Before #168 the filter faded to the input there: 0.0 dB, so
+ * user-bank tone K21, VCF ENV 124 and KEY 127 at RES 127, played 19.7 dB over PG-8X.)
+ */
+TT_TEST(res_top_key_tracked_past_open_keeps_the_level_cut)
+{
+    static const int32_t res[2] = { 0, 935 };
+    const double law = -20.0 * log10(1.0 + 0.0508 * exp(0.0406 * 127));
+    double pb[2];
+    int r, k;
+    for (r = 0; r < 2; r++) {
+        double p = 0;
+        rt_setup(&rt_eng, 48000, 11593, res[r]);
+        fm_engine_set_param(&rt_eng, FM_PARAM_FILTER_KEY_TRACK, 1163);
+        fm_engine_note_on(&rt_eng, 84, 100);
+        fm_engine_render(&rt_eng, rt_buf, RT_SKIP + RT_DFT_N);
+        for (k = 1; k <= 4; k++) {
+            double a = tone_amp(rt_buf + 2 * RT_SKIP, RT_DFT_N, 0, k * note_hz(84), 48000);
+            p += a * a;
+        }
+        pb[r] = 10.0 * log10(p + 1e-18);
+    }
+    printf("    C6, KEY 127 at FREQ 80, RES 127: passband %+.2f dB re RES 0, PG-8X's law %+.2f\n", pb[1] - pb[0], law);
+    TT_CHECK(fabs(pb[1] - pb[0] - law) < 0.5);
+}
+
+/*
  * At the FM-1's rate the top reads as PG-8X's with resonance: VCF FREQ 112 to 127 at VCF RES 16, 64, 96 and
  * 127 (resonance 290, 400, 795, 935), PG-8X rendered at 44.1 kHz. The passband within 0.5 dB, the peak's
  * height within 2 dB, and every pinned harmonic (1 to 19.9 kHz) within 3.5 dB. The open cutoff (14400, VCF
@@ -711,6 +741,7 @@ TT_TEST(res_top_steps_no_coefficient)
 static void run_res_top_tests(void)
 {
     TT_RUN(res_top_level_cut_holds_to_open);
+    TT_RUN(res_top_key_tracked_past_open_keeps_the_level_cut);
     TT_RUN(res_top_reads_as_pg8x_at_44k1);
     TT_RUN(res_top_reads_as_pg8x_at_48k);
     TT_RUN(res_top_reads_as_pg8x_between_the_rates);
