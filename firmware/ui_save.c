@@ -130,10 +130,7 @@ static int used_pattern(const play *p, uint32_t s, char *name)
 /* a pattern's 23 */
 static char *label_pattern(uint32_t slot, char *s)
 {
-    *s++ = (char)('1' + slot / 8u % 8u);
-    *s++ = (char)('1' + slot % 8u);
-    *s = 0;
-    return s;
+    return pattern_number(s, slot);
 }
 
 /* the name only: the pattern is the one SAVE opened on */

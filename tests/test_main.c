@@ -62,10 +62,12 @@
 #include "test_ui_format.c"
 #include "test_source_lp.c"
 #include "test_vcf_top.c"
+#include "test_res_top.c"
 #include "test_jx8p.c"
 #include "test_syx_import.c"
 #include "test_slot_bank.c"
 #include "test_patch_now.c"
+#include "test_text.c"
 
 int main(void)
 {
@@ -110,6 +112,7 @@ int main(void)
     run_play_patterns_tests();
     run_pattern_now_tests();
     run_patch_now_tests();
+    run_text_tests();
     run_svf_tests();
     run_porta_tests();
     run_dfont_tests();
@@ -118,6 +121,7 @@ int main(void)
     run_ui_format_tests();
     run_source_lp_tests();
     run_vcf_top_tests();
+    run_res_top_tests();
     run_jx8p_tests();
     run_syx_import_tests();
     run_slot_bank_tests();

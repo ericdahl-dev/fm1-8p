@@ -38,6 +38,10 @@ typedef struct {
     uint32_t edited;                    /* as pattern_edited */
 } pattern_seen;
 
+/* Slot q (0..PAT_SLOTS-1) as the panel numbers it, bank then slot, "11".."88", at s with a NUL after it;
+ * returns where the NUL is. Pure: no pattern_now needed. */
+char *pattern_number(char *s, uint32_t q);
+
 void pattern_init(pattern_now *n, seq *s);
 /* The slots are read: the running slot's pattern loads (slot 0 from init). */
 void pattern_attach(pattern_now *n, pat_lib *lib, const store_io *io);
