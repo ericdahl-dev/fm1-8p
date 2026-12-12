@@ -254,6 +254,20 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
 
+      - name: FM1-8P plays a pattern written with the panel keys in fm1-emu (#468, strict timing, report only)
+        continue-on-error: true
+        run: |
+          rc=0
+          tools/fm1-build.sh emu-pattern || rc=$?
+          {
+            echo "## FM1-8P in fm1-emu: a pattern written with the panel keys, played (#468, report only)"
+            echo
+            echo "8 steps written with REC (notes, a chord, a rest, a tie), the length set to 8, played 3 loops: each step on time at its pitch, the rest silent, the tie held."
+            echo
+            cat build/fm1/emu-pattern-report.md 2>/dev/null || echo "**No report: the run failed before it (see the log).**"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
       - name: Upload the synth
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
@@ -288,4 +302,8 @@ jobs:
             build/fm1/emu-save-report.md
             build/fm1/emu-save.log
             build/fm1/emu-save/log.txt
+            build/fm1/emu-pattern-report.md
+            build/fm1/emu-pattern.log
+            build/fm1/emu-pattern/log.txt
+            build/fm1/emu-pattern/panel.png
           if-no-files-found: warn

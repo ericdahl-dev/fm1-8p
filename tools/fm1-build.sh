@@ -26,6 +26,9 @@
 #              mode; fails on an overrun (build/fm1/emu-play-report.md)
 #   emu-save   #48: a chord held, SAVE tapped twice, released; fails unless the one flash write lands
 #              after the release in silence, with no gap while held (build/fm1/emu-save-report.md)
+#   emu-pattern #468: an 8-step pattern written with the panel keys (REC), played for 3 loops and
+#              stopped; fails unless each step sounds on time at its pitch, the rest is silent and the
+#              tie holds (build/fm1/emu-pattern-report.md)
 #   all        fetch, build, canaries
 #
 # Already have the inputs? Point at them; they are checked all the same:
@@ -550,6 +553,51 @@ run_emu_save() {
     [ "$emu_rc" -eq 0 ] && [ "$report_rc" -eq 0 ]
 }
 
+# emu-pattern (#468): a SEL tap skips the boot screen (it takes the first knob or button and does
+# nothing else with it, ui.c), then PRESETS turns 7 patches down, one click at a time (no fast turn),
+# from SOUNDTRACK (the boot patch, play.c) to ORGAN 2: an attack and release of 1 ms, so each step's
+# onset is sharp, and DCO-2 at level 0, so each note has one pitch (DCO-1 at 16', patches.c). SEQ
+# opens SEQ view and KNOB2 (S1 LENGTH) turns the length from 16 to 8, then REC
+# arms step record and the 8 steps are written, one press a step 400 ms apart from FIRST: C4, E4, the
+# chord C4 E4 G4, a rest (SEL), G4, a tie (ENV), A4, C5 (keys 14 + k, k = 0 for F3). PLAY starts the
+# pattern (and disarms REC) and stops it 3 loops later, at STOP. On a fresh flash image, so the pattern
+# is the default: 120.0 BPM, a step a 16th, gate 50 %.
+EMU_PATTERN_MS=10500 EMU_PATTERN_FIRST=2000 EMU_PATTERN_PLAY=6000 EMU_PATTERN_STOP=9100
+EMU_PATTERN_KEYS="850:3,900:3^,1000:e6:-1,1030:e6:-1,1060:e6:-1,1090:e6:-1,1120:e6:-1,1150:e6:-1,1180:e6:-1,1250:11,1300:11^,\
+1400:e3:-1,1430:e3:-1,1460:e3:-1,1490:e3:-1,1520:e3:-1,1550:e3:-1,1580:e3:-1,1610:e3:-1,1700:13,1750:13^,\
+2000:21,2150:21^,2400:25,2550:25^,2800:21,2800:25,2800:28,2950:21^,2950:25^,2950:28^,\
+3200:3,3250:3^,3600:28,3750:28^,4000:4,4050:4^,4400:30,4550:30^,4800:33,4950:33^,\
+6000:12,6050:12^,9100:12,9150:12^"
+
+# run_emu_pattern: plays $OUT/fm1-8p.fwsc (built when missing) on a fresh flash image and checks the
+# loops with tools/emu_pattern.py.
+run_emu_pattern() {
+    check_inputs || return 1
+    fetch_emu || return 1
+    ulimit -n 8192 2>/dev/null || true
+    mkdir -p "$OUT" || return 1
+    if [ ! -f "$OUT/fm1-8p.fwsc" ]; then
+        build_module fm1_8p fm1-8p "FM1-8P" || return 1
+    fi
+    rm -f "$OUT/emu-pattern.flash"
+    emu_rc=0
+    (cd "$FM1_DOCK" && FM1_STRICT=1 FM1_LIVE=$FM1_LIVE "$PYTHON" tools/dock.py emu \
+        --fwsc "$OUT/fm1-8p.fwsc" --ms "$EMU_PATTERN_MS" --keys "$EMU_PATTERN_KEYS" \
+        --flash "$OUT/emu-pattern.flash" --out "$OUT/emu-pattern") >"$OUT/emu-pattern.log" 2>&1 || emu_rc=$?
+    cat "$OUT/emu-pattern.log"
+    report_rc=0
+    "$PYTHON" "$ROOT/tools/emu_pattern.py" "$OUT/emu-pattern/log.txt" "$OUT/emu-pattern/audio.wav" \
+        "$EMU_PATTERN_FIRST" "$EMU_PATTERN_PLAY" "$EMU_PATTERN_STOP" >"$OUT/emu-pattern-report.md" 2>&1 || report_rc=1
+    if ! verify_sha256 "$FM1_LIVE" "$FM1_LIVE_SHA256" 2>/dev/null; then
+        printf '\nNote: run with an unpinned fm1-live (%s).\n' "$FM1_LIVE" >>"$OUT/emu-pattern-report.md"
+    fi
+    if [ "$emu_rc" -ne 0 ]; then
+        printf '\n**The emulator run failed (exit %s).**\n' "$emu_rc" >>"$OUT/emu-pattern-report.md"
+    fi
+    cat "$OUT/emu-pattern-report.md"
+    [ "$emu_rc" -eq 0 ] && [ "$report_rc" -eq 0 ]
+}
+
 [ -n "${FM1_BUILD_LIB:-}" ] && return 0       # sourced by tests/test_fm1_build.sh
 
 set -eu
@@ -575,6 +623,7 @@ case "${1:-}" in
     emu-seq)  run_emu fm1_8p_cpu_seq emu-seq ;;
     emu-play) run_emu_play ;;
     emu-save) run_emu_save ;;
+    emu-pattern) run_emu_pattern ;;
     all)      fetch_fm1_dock; fetch_toolchain; fetch_sdk; build_firmware; run_canaries ;;
     *)        sed -n '2,/^$/s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac
