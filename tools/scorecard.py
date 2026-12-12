@@ -45,6 +45,11 @@ def append_rows(path, rows):
             fh.write(json.dumps(r, sort_keys=True) + "\n")
 
 
+# The match harness (outside this repo) still renders ours at 6 voices, so its param rows stay on the
+# 6-voice schema, s14, until it moves to 4; only the tone rows are on SCHEMA (s15, 4 voices, #466/#471).
+PARAM_SCHEMA = 14
+
+
 def param_row(commit, date, result):
     """One history row for one tone parameter, from the match harness's results/NAME.json: its status,
     the worst error per metric (where it is, the unit and tolerance) and the factory tones over tolerance."""
@@ -52,7 +57,7 @@ def param_row(commit, date, result):
     worst = {k: {"err": j.get("err"), "at": j.get("at"), "unit": units.get(k, {}).get("unit"),
                  "tol": units.get(k, {}).get("tol")} for k, j in result.get("judge", {}).items()}
     tones = list(result.get("tones_affected", []))
-    return {"schema": SCHEMA, "kind": "param", "commit": commit, "date": date, "param": result["name"],
+    return {"schema": PARAM_SCHEMA, "kind": "param", "commit": commit, "date": date, "param": result["name"],
             "group": result.get("group"), "status": result.get("status"), "worst_ratio": result.get("worst_ratio"),
             "worst": worst, "tones_over": len(tones), "tones": tones}
 
@@ -213,7 +218,7 @@ def inharmonic_tones(tree, bank=None):
 
 
 def render_tones(tree, work, bank=None, plan=None, tones=None):
-    """Renders the bank's tones with TREE's build/fm1-8p-render (48 kHz, 3 s tail, 6 voices), a draw for each
+    """Renders the bank's tones with TREE's build/fm1-8p-render (48 kHz, 3 s tail, 4 voices), a draw for each
     (lead ticks, DCO-2 offset) of PLAN (scorecard_cmd.draw_plan; default a one-draw reference's, s12's 8
     offsets at lead 0): the scorecard MIDI that late, DCO-2 that far on; yields (tone number, [wav path per
     draw]). With TONES (tone numbers), only those."""
