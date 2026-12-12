@@ -2,7 +2,7 @@
 """#468's check of a pattern built with the panel keys on fm1-emu and played (tools/fm1-build.sh
 emu-pattern).
 
-The run writes PLAN's 8 steps with step record (REC: the keys sound as they are written), sets the
+The run turns to ORGAN 2, writes PLAN's 8 steps with step record (REC: the keys sound as they are written), sets the
 length to 8, presses PLAY at PLAY ms and again (stop) at STOP ms. This checks the audio of the loops:
 each sounding step starts where the tempo puts it (STEP_MS apart, within TOL_MS) at its pitch, the
 rest is silent, the tie holds the step before it without a new onset, the loop repeats, and the log
@@ -11,7 +11,7 @@ is taken between audio blocks, so a start can be late by a block.
 
 usage: emu_pattern.py LOG WAV FIRST_KEY_MS PLAY_MS STOP_MS     (exit 1 with what failed)
 Log times are the host's ms; the audio starts later (the boot), so the first written key's onset, at
-FIRST_KEY, ties the two clocks together."""
+FIRST_KEY, ties the two clocks together. The patch is ORGAN 2 (see SOUNDS_AT)."""
 import math
 import re
 import struct
@@ -22,8 +22,9 @@ import wave
 C4, E4, G4, A4, C5 = 261.63, 329.63, 392.00, 440.00, 523.25
 PLAN = [("note", (C4,)), ("note", (E4,)), ("chord", (C4, E4, G4)), ("rest", ()),
         ("note", (G4,)), ("tie", ()), ("note", (A4,)), ("note", (C5,))]
-SOUNDS_AT = 0.5                         # the patch (ORGAN 1) sounds a key an octave below its name: fm1-emu
-                                        # measured C4's key at 131 Hz, typed and played back alike (#468)
+SOUNDS_AT = 0.5                         # the patch, ORGAN 2, sounds a key an octave below its name: its DCO-1
+                                        # is at 16' (patches.c OSC1_OCTAVE -1: 16' is -1, 8' 0, docs/patches.md) and its
+                                        # DCO-2 at level 0
 NOTES = sorted({hz[0] * SOUNDS_AT for kind, hz in PLAN if kind == "note"})
 STEP_MS = 125                           # a 16th at 120.0 BPM (firmware/seq.h SEQ_TEMPO_DEF, SEQ_PPQ)
 LOOP_MS = STEP_MS * len(PLAN)
@@ -35,6 +36,7 @@ RISE = 4                                # ... when it is this many times the pea
 REFRACTORY_MS = 40                      # one onset per note: none again this soon
 CENTS = 50                              # a step's pitch within this of the plan's (one of NOTES)
 PITCH_FROM_MS, PITCH_TO_MS = 10, 50     # the window after an onset the pitch is read from
+MIN_SCORE = 0.5                         # a note's best period must repeat at least this well (1 = exactly)
 
 
 def _left(path):
@@ -76,6 +78,8 @@ def _which(s, fs, at, cands):
         den = math.sqrt(sum(v * v for v in a) * sum(v * v for v in b)) or 1.0
         score[f] = sum(p * q for p, q in zip(a, b)) / den
     top = max(score.values())
+    if top < MIN_SCORE:
+        return None
     return max(f for f in cands if score[f] >= top - 0.03)
 
 
@@ -97,7 +101,7 @@ def check(log_text, wav_path, first_key_ms, play_ms, stop_ms):
         bad.append("%s overruns: the module fell behind real time" % m.group(1))
     fs, s = _left(wav_path)
     env = _peaks(s, fs)
-    key = next((i for i, v in enumerate(env) if v > ONSET), None)
+    key = next(iter(_onsets(env)), None)
     if key is None:
         return bad + ["no onset: the written keys never sounded"]
 

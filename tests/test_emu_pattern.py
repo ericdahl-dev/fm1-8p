@@ -17,7 +17,7 @@ import emu_pattern as ep  # noqa: E402
 
 FS = 44100
 OFFSET_MS = 400                         # audio starts this long after the log's clock (the host's boot)
-FIRST_KEY, PLAY, STOP = 2000, 6000, 9200
+FIRST_KEY, PLAY, STOP = 2000, 6000, 9100    # (tools/fm1-build.sh EMU_PATTERN_*)
 
 
 def log(overruns=0, ready=True, fault=False):

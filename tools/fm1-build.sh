@@ -553,15 +553,17 @@ run_emu_save() {
     [ "$emu_rc" -eq 0 ] && [ "$report_rc" -eq 0 ]
 }
 
-# emu-pattern (#468): PRESETS turns 8 patches down, from SOUNDTRACK (the boot patch) to ORGAN 1 (an
-# attack and release of 1 ms, so each step's onset is sharp), one click at a time (no fast turn). SEQ
+# emu-pattern (#468): a SEL tap skips the boot screen (it takes the first knob or button and does
+# nothing else with it, ui.c), then PRESETS turns 7 patches down, one click at a time (no fast turn),
+# from SOUNDTRACK (the boot patch, play.c) to ORGAN 2: an attack and release of 1 ms, so each step's
+# onset is sharp, and DCO-2 at level 0, so each note has one pitch (DCO-1 at 16', patches.c). SEQ
 # opens SEQ view and KNOB2 (S1 LENGTH) turns the length from 16 to 8, then REC
 # arms step record and the 8 steps are written, one press a step 400 ms apart from FIRST: C4, E4, the
 # chord C4 E4 G4, a rest (SEL), G4, a tie (ENV), A4, C5 (keys 14 + k, k = 0 for F3). PLAY starts the
 # pattern (and disarms REC) and stops it 3 loops later, at STOP. On a fresh flash image, so the pattern
 # is the default: 120.0 BPM, a step a 16th, gate 50 %.
 EMU_PATTERN_MS=10500 EMU_PATTERN_FIRST=2000 EMU_PATTERN_PLAY=6000 EMU_PATTERN_STOP=9100
-EMU_PATTERN_KEYS="850:e6:-1,880:e6:-1,910:e6:-1,940:e6:-1,970:e6:-1,1000:e6:-1,1030:e6:-1,1060:e6:-1,1150:11,1200:11^,\
+EMU_PATTERN_KEYS="850:3,900:3^,1000:e6:-1,1030:e6:-1,1060:e6:-1,1090:e6:-1,1120:e6:-1,1150:e6:-1,1180:e6:-1,1250:11,1300:11^,\
 1300:e3:-1,1330:e3:-1,1360:e3:-1,1390:e3:-1,1420:e3:-1,1450:e3:-1,1480:e3:-1,1510:e3:-1,1600:13,1650:13^,\
 2000:21,2150:21^,2400:25,2550:25^,2800:21,2800:25,2800:28,2950:21^,2950:25^,2950:28^,\
 3200:3,3250:3^,3600:28,3750:28^,4000:4,4050:4^,4400:30,4550:30^,4800:33,4950:33^,\
