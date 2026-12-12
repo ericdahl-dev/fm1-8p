@@ -2,12 +2,12 @@
 """#468's check of a pattern built with the panel keys on fm1-emu and played (tools/fm1-build.sh
 emu-pattern).
 
-The run turns to ORGAN 2, writes PLAN's 8 steps with step record (REC: the keys sound as they are written), sets the
-length to 8, presses PLAY at PLAY ms and again (stop) at STOP ms. This checks the audio of the loops:
-each sounding step starts where the tempo puts it (STEP_MS apart, within TOL_MS) at its pitch, the
-rest is silent, the tie holds the step before it without a new onset, the loop repeats, and the log
-shows the module ready, 0 overruns and no FAULT. Tolerances, not exact samples: a key or PLAY press
-is taken between audio blocks, so a start can be late by a block.
+The run turns to ORGAN 2, sets the length to 8, writes PLAN's 8 steps with step record (REC: the keys
+sound as they are written), presses PLAY at PLAY ms and again (stop) at STOP ms. This checks the audio
+of the loops: each sounding step starts where the tempo puts it (STEP_MS apart, within TOL_MS) at its
+pitch, the rest is silent, the tie holds the step before it without a new onset, the loop repeats, and
+the log shows the module ready, 0 overruns and no FAULT. Tolerances, not exact samples: a key or PLAY
+press is taken between audio blocks, so a start can be late by a block.
 
 usage: emu_pattern.py LOG WAV FIRST_KEY_MS PLAY_MS STOP_MS     (exit 1 with what failed)
 Log times are the host's ms; the audio starts later (the boot), so the first written key's onset, at

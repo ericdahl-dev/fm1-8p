@@ -113,6 +113,14 @@ class CheckTest(unittest.TestCase):
         bad = self.check(notes(plan))
         self.assertTrue(any("rest" in b for b in bad), bad)
 
+    def test_a_step_with_no_clear_pitch_fails(self):  # (noise at step 1: no plan pitch repeats well)
+        import random
+        rng = random.Random(468)
+        hz = tuple(rng.uniform(700.0, 3000.0) for _ in range(24))
+        plan = [("note", hz) if i == 0 else s for i, s in enumerate(ep.PLAN)]
+        bad = self.check(notes(plan))
+        self.assertTrue(any("step 1" in b and "no pitch" in b for b in bad), bad)
+
     def test_one_loop_only_fails(self):
         bad = self.check(notes(ep.PLAN, loops=1))
         self.assertTrue(any("loop" in b for b in bad), bad)
