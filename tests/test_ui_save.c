@@ -1468,6 +1468,54 @@ TT_TEST(save_open_is_one_look_through_a_takeover)
     }
 }
 
+/* #413: after a SAVE, the new stored value is the knob's stop, not the old one. An off-table LFO RATE
+ * (7.00 Hz, set by an edit) saved to A11 is returned to by a click up and back; SOUNDTRACK's 5.85 Hz, no
+ * longer stored, is passed by (6.05 -> 5.70). */
+TT_TEST(save_the_saved_value_becomes_the_knobs_stop)
+{
+    save_setup();
+    ui_event(&ui_u, UI_EV_BTN_DOWN | UI_BTN_LFO, 0, 100);
+    play_set_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ, 700);
+    TT_CHECK(!ui_rate_on_table(700));
+    save_tap(UI_BTN_SAVE, 1000);
+    save_tap(UI_BTN_SAVE, 2000);
+    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVED A11") == 0);
+    TT_CHECK(!play_edited(&ui_p));
+    TT_CHECK(ui_page_slot(&ui_u, 2)->id == FM_PARAM_LFO_RATE_CENTIHZ);   /* still the LFO page */
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB3, 1, 3100);
+    TT_CHECK(play_get_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ) > 700);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB3, -1, 3200);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ), 700);
+    TT_CHECK(!play_edited(&ui_p));
+    play_set_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ, 605);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB3, -1, 3300);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ), 570);
+}
+
+/* After a program change the stop follows the new patch: a factory tone whose LFO RATE is off the table
+ * and not 5.85 Hz is returned to; 5.85 Hz is passed by. */
+TT_TEST(save_a_program_change_moves_the_knobs_stop)
+{
+    uint32_t i;
+    int32_t r = 0;
+    save_setup();
+    for (i = 0; i < PATCH_COUNT; i++) {
+        play_load_patch(&ui_p, i);
+        r = play_get_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ);
+        if (r != 585 && r > 64 && !ui_rate_on_table(r))
+            break;
+    }
+    TT_CHECK(i < PATCH_COUNT);
+    ui_event(&ui_u, UI_EV_BTN_DOWN | UI_BTN_LFO, 0, 100);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB3, 1, 200);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB3, -1, 300);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ), r);
+    TT_CHECK(!play_edited(&ui_p));
+    play_set_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ, 605);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB3, -1, 400);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ), 570);
+}
+
 static void run_ui_save_tests(void)
 {
     TT_RUN(save_of_a_patch_follows_a_program_change_while_open);
@@ -1528,4 +1576,7 @@ static void run_ui_save_tests(void)
     TT_RUN(save_in_seq_view_picks_pattern_slots);
     TT_RUN(save_in_seq_view_waits_for_the_stop);
     TT_RUN(save_in_seq_view_keeps_its_own_draft);
+    TT_RUN(save_the_saved_value_becomes_the_knobs_stop);
+    TT_RUN(save_a_program_change_moves_the_knobs_stop);
 }
+

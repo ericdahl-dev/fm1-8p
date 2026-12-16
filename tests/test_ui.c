@@ -1543,6 +1543,107 @@ TT_TEST(ui_rate_table_steps_about_6_percent)
     }
 }
 
+/* 1 when v is an entry of the LFO rate table */
+static int ui_rate_on_table(int32_t v)
+{
+    uint32_t i;
+    for (i = 0; i < ui_rate_count(); i++)
+        if (ui_rate_at(i) == v)
+            return 1;
+    return 0;
+}
+
+/* #413: a knob turned one click and back returns to the stored patch's value, though it sits between
+ * the table's entries (SOUNDTRACK's LFO RATE, 5.85 Hz, between 5.70 and 6.05), and the patch is no longer
+ * edited. The stored value is a stop of its own, both ways. */
+TT_TEST(ui_a_table_knob_one_click_and_back_returns_to_the_stored_value)
+{
+    ui_setup();
+    ui_event(&ui_u, UI_EV_BTN_DOWN | UI_BTN_LFO, 0, 0);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ), 585);
+    TT_CHECK(!ui_rate_on_table(585));
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB3, 1, 100);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ), 605);
+    TT_CHECK(play_edited(&ui_p));
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB3, -1, 200);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ), 585);
+    TT_CHECK(!play_edited(&ui_p));
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB3, -1, 300);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ), 570);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB3, 1, 400);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ), 585);
+    TT_CHECK(!play_edited(&ui_p));
+}
+
+/* Turning past the stored value stops on it once on the way (640 -> 605 -> 585 -> 570), and a fast turn
+ * there and back (four entries a click) lands on it too. */
+TT_TEST(ui_a_table_knob_stops_on_the_stored_value_when_passing_it)
+{
+    ui_setup();
+    ui_event(&ui_u, UI_EV_BTN_DOWN | UI_BTN_LFO, 0, 0);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB3, 2, 100);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ), 640);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB3, -1, 200);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB3, -1, 300);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ), 585);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB3, -1, 400);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ), 570);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB3, 1, 500);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB3, 3, 600);       /* fast: 12 entries up */
+    TT_CHECK(play_get_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ) > 585);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB3, -3, 700);      /* and 12 back */
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ), 585);
+    TT_CHECK(!play_edited(&ui_p));
+}
+
+/* The time knobs too: SOUNDTRACK's filter decay, 1683 ms, between two entries of the time table; and its
+ * filter attack, 38846 ms, past the table's end (#437), which a click down and back up returns to. */
+TT_TEST(ui_a_time_knob_one_click_and_back_returns_to_the_stored_value)
+{
+    uint32_t enc;
+    ui_setup();
+    enc = ui_goto(FM_PARAM_FILTER_ENV_DECAY_MS);
+    TT_CHECK(enc != 0u);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_ENV_DECAY_MS), 1683);
+    TT_CHECK(ui_time_step(1683, 1) != 1683 && ui_time_step(ui_time_step(1683, 1), -1) != 1683);
+    ui_event(&ui_u, UI_EV_ENC | enc, 1, 100);
+    ui_event(&ui_u, UI_EV_ENC | enc, -1, 200);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_ENV_DECAY_MS), 1683);
+    enc = ui_goto(FM_PARAM_FILTER_ENV_ATTACK_MS);
+    TT_CHECK(enc != 0u);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_ENV_ATTACK_MS), 38846);
+    ui_event(&ui_u, UI_EV_ENC | enc, -1, 300);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_ENV_ATTACK_MS), 32000);
+    ui_event(&ui_u, UI_EV_ENC | enc, 1, 400);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_FILTER_ENV_ATTACK_MS), 38846);
+    TT_CHECK(!play_edited(&ui_p));
+}
+
+/* Only the stored patch's value is a stop, not whatever the parameter held before the turn. A CC lands on
+ * the table's entries (cc_value), so it never leaves an off-table value; an edit that does (here 7.00 Hz,
+ * between 6.80 and 7.20, not stored) is stepped off by table entries both ways. And a CC that moves the
+ * value away still leaves the stored 5.85 Hz as the stop. */
+TT_TEST(ui_only_the_stored_value_is_a_stop)
+{
+    uint32_t cc;
+    ui_setup();
+    ui_event(&ui_u, UI_EV_BTN_DOWN | UI_BTN_LFO, 0, 0);
+    TT_CHECK(!ui_rate_on_table(700));
+    play_set_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ, 700);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB3, 1, 100);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB3, -1, 200);
+    TT_CHECK(play_get_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ) != 700);
+    TT_CHECK(ui_rate_on_table(play_get_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ)));
+    ui_u.set.cc_map = UI_CC_MAP_JX;
+    cc = ui_cc_of(UI_CC_MAP_JX, 73);
+    TT_CHECK(cc != UI_CC_NONE);
+    TT_CHECK(ui_cc(&ui_u, cc, 64, 300));
+    TT_CHECK(ui_rate_on_table(play_get_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ)));
+    play_set_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ, 605);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB3, -1, 400);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ), 585);
+}
+
 /* 08 DETUNE is the unison spread: inactive in POLY (interaction.md 3, 0x). */
 TT_TEST(ui_detune_is_inactive_in_poly)
 {
@@ -3056,6 +3157,10 @@ static void run_ui_tests(void)
     TT_RUN(ui_voice_turn_redraws_detune);
     TT_RUN(ui_detune_is_inactive_in_poly);
     TT_RUN(ui_rate_table_steps_about_6_percent);
+    TT_RUN(ui_a_table_knob_one_click_and_back_returns_to_the_stored_value);
+    TT_RUN(ui_a_table_knob_stops_on_the_stored_value_when_passing_it);
+    TT_RUN(ui_a_time_knob_one_click_and_back_returns_to_the_stored_value);
+    TT_RUN(ui_only_the_stored_value_is_a_stop);
     TT_RUN(ui_lfo_ring_and_page);
     TT_RUN(ui_env_turn_redraws_the_adsr);
     TT_RUN(ui_time_bar_follows_the_table);
