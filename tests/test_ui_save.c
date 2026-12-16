@@ -1492,6 +1492,28 @@ TT_TEST(save_the_saved_value_becomes_the_knobs_stop)
     TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ), 570);
 }
 
+/* A user slot's load sets the stop too: 7.00 Hz saved to A11, another tone loaded, then A11 loaded again
+ * (the program the panel and PC load) is returned to by a click up and back. */
+TT_TEST(save_a_user_slot_load_sets_the_knobs_stop)
+{
+    save_setup();
+    ui_event(&ui_u, UI_EV_BTN_DOWN | UI_BTN_LFO, 0, 100);
+    play_set_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ, 700);
+    save_tap(UI_BTN_SAVE, 1000);
+    save_tap(UI_BTN_SAVE, 2000);
+    TT_CHECK(strcmp(ui_banner(&ui_u), "SAVED A11") == 0);
+    play_load_patch(&ui_p, 0);
+    TT_CHECK(play_get_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ) != 700);
+    TT_CHECK_EQ(play_load_prog(&ui_p, 0), 0);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ), 700);
+    TT_CHECK(ui_page_slot(&ui_u, 2)->id == FM_PARAM_LFO_RATE_CENTIHZ);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB3, -1, 3100);
+    TT_CHECK(play_get_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ) < 700);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB3, 1, 3200);
+    TT_CHECK_EQ(play_get_param(&ui_p, FM_PARAM_LFO_RATE_CENTIHZ), 700);
+    TT_CHECK(!play_edited(&ui_p));
+}
+
 /* After a program change the stop follows the new patch: a factory tone whose LFO RATE is off the table
  * and not 5.85 Hz is returned to; 5.85 Hz is passed by. */
 TT_TEST(save_a_program_change_moves_the_knobs_stop)
@@ -1578,5 +1600,6 @@ static void run_ui_save_tests(void)
     TT_RUN(save_in_seq_view_keeps_its_own_draft);
     TT_RUN(save_the_saved_value_becomes_the_knobs_stop);
     TT_RUN(save_a_program_change_moves_the_knobs_stop);
+    TT_RUN(save_a_user_slot_load_sets_the_knobs_stop);
 }
 

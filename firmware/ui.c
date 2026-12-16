@@ -594,6 +594,8 @@ static int32_t table_step_stop(const uint16_t *t, int32_t n, int32_t v, int32_t 
         int32_t next = table_step(t, n, v, way);
         if (way > 0 ? stop > v && (stop < next || next == v) : stop < v && (stop > next || next == v))
             next = stop;
+        if (next == v)                          /* at an end: the rest of the turn changes nothing */
+            break;
         v = next;
     }
     return v;
