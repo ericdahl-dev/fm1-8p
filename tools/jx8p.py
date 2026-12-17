@@ -13,10 +13,35 @@ import re
 import sys
 from collections import namedtuple
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import params  # noqa: E402  (tools/params.py: the param list)
-import cutoff_curve  # noqa: E402  (tools/cutoff_curve.py: VCF FREQ's curve)
-import res_top  # noqa: E402  (tools/res_top.py: the resonant top's tables, #168)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # (tools/ for the other modules' bare imports)
+
+
+def _sibling(name):
+    """tools/<name>.py from this file's own folder (#434). Under its plain name the first time, so the rest of
+    the process (`import params`) shares it. When sys.modules already holds one from another tree (a
+    harness loading two trees' jx8p.py in one process), this tree's own is loaded apart, under a name tied
+    to its folder, rather than reusing the other tree's."""
+    import importlib.util
+    here = os.path.dirname(os.path.abspath(__file__))
+    for key in (name, "%s@%s" % (name, here)):
+        mod = sys.modules.get(key)
+        if mod is not None and os.path.dirname(os.path.abspath(getattr(mod, "__file__", "") or "")) == here:
+            return mod
+    key = name if name not in sys.modules else "%s@%s" % (name, here)
+    spec = importlib.util.spec_from_file_location(key, os.path.join(here, name + ".py"))
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[key] = mod
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:                       # (as import does: no half-run module left for a retry)
+        sys.modules.pop(key, None)
+        raise
+    return mod
+
+
+params = _sibling("params")  # (tools/params.py: the param list)
+cutoff_curve = _sibling("cutoff_curve")  # (tools/cutoff_curve.py: VCF FREQ's curve)
+res_top = _sibling("res_top")  # (tools/res_top.py: the resonant top's tables, #168)
 
 Tone = namedtuple("Tone", "name params")   # params: the 59 data bytes, PG-800 / SysEx numbering
 
