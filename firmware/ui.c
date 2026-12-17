@@ -362,8 +362,9 @@ void ui_init(ui *u, play *p)
     uint32_t i;
     u->p = p;
     u->state = UI_PLAY;
-    /* PICKUP starts over here, not at the first CC: the boot's patch restore is a load, and it would
-     * leave cc_loads matching and the slots' last CCs unset (#386) */
+    /* PICKUP starts over here, not at the first CC: a load before it (PRESETS, a program change) made
+     * cc_loads match, so the slots' last CCs stayed 0 from the static, or stale from before a module
+     * switch (#386) */
     u->cc_loads = p->loads;
     for (i = 0; i < sizeof u->cc_picked / sizeof u->cc_picked[0]; i++)
         u->cc_picked[i] = 0;

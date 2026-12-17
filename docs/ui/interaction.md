@@ -1196,7 +1196,7 @@ that does something glows, unless it is lit for its own reason.
   - With G24 = JUMP, the value is set at once.
   - With G24 = PICKUP, an incoming CC is ignored until it crosses or lands on
     the current value, within one CC step. After that it follows. The pickup
-    state resets for every parameter when a patch loads.
+    state resets for every parameter when a patch loads and when the module starts.
   - A value that is ignored still shows on the screen as `CC 52: 20 (PICKUP)`
     in the banner.
 - **Choice parameters** (WAVE, MODE, CHORUS, HPF) split 0..127 into equal
@@ -1251,7 +1251,7 @@ CC first.
   byte in a patch. The knob itself still turns to 1200. A depth goes out as its byte (the byte at or
   below it). A depth over 599 goes out as 127, and with PICKUP a CC at 127 takes it over and plays
   599, as with an attack over 32 s. CC 0 is 0 cents. DCO-2's "as DCO-1" (-1) goes out as 0, and with
-  PICKUP a CC at 0 takes it over.
+  PICKUP a CC at 0 (or within a step of it) takes it over.
 - **Smoothing:** a CC takes the knobs' path, so it lands on the same value a knob would, with the
   same (for now, no) smoothing.
 - **G11's channel** (or any, with G11 ALL), as for notes.

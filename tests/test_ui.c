@@ -2237,16 +2237,16 @@ TT_TEST(ui_cc_send_lfo_depth_as_its_jx_byte)
     TT_CHECK_EQ(ui_cc_scale(&ui_u, k), 0u);
 }
 
-/* PICKUP (G24) after boot: the module starts with its ui zeroed (a static) and restores the patch, a
- * load, before any CC. The first CC on a knob is still judged from nothing before it: a CC far from
- * the value is ignored, not taken as if a CC at 0 had come first. */
+/* PICKUP (G24) from the module's start: its ui starts zeroed (a static), and a patch can load (a
+ * PRESETS turn, a program change) before any CC. The first CC on a knob is still judged from nothing
+ * before it: a CC far from the value is ignored, not taken as if a CC at 0 had come first. */
 TT_TEST(ui_cc_pickup_after_boot_and_its_patch_load)
 {
     int32_t mid;
     memset(&ui_u, 0, sizeof ui_u);                            /* as the module's static U */
     ui_setup();
     ui_u.set.cc_map = UI_CC_MAP_JX;
-    play_load_patch(&ui_p, 0);                                /* the boot's restore */
+    play_load_patch(&ui_p, 0);                                /* a load before any CC */
     ui_cc(&ui_u, 52, 64, 50);                                 /* (JUMP: CC 64's cutoff) */
     mid = play_get_param(&ui_p, FM_PARAM_FILTER_CUTOFF_CENTS);
     ui_u.set.ext_cc = 1;
