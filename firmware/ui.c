@@ -4,6 +4,7 @@
 #include "ui_seq.h"
 #include "ui_params.h"
 #include "text.h"
+#include "jx8p.h"
 
 const ui_slot *ui_page_slot(const ui *u, uint32_t k)
 {
@@ -361,7 +362,14 @@ void ui_init(ui *u, play *p)
     uint32_t i;
     u->p = p;
     u->state = UI_PLAY;
-    u->cc_loads = p->loads + 1u;              /* (the first CC starts the pickup over) */
+    /* PICKUP starts over here, not at the first CC: a load before it (PRESETS, a program change) made
+     * cc_loads match, so the slots' last CCs stayed 0 from the static, or stale from before a module
+     * switch (#386) */
+    u->cc_loads = p->loads;
+    for (i = 0; i < sizeof u->cc_picked / sizeof u->cc_picked[0]; i++)
+        u->cc_picked[i] = 0;
+    for (i = 0; i < UI_PAGES * 4u; i++)
+        u->cc_last[i] = 0xFFu;
     for (i = 0; i < sizeof u->cc_out / sizeof u->cc_out[0]; i++)
         u->cc_out[i] = 0;
     u->cc_out_ms = 0;
@@ -1007,12 +1015,22 @@ static uint32_t cc_stops(const ui_slot *s, int32_t *at)
     return n;
 }
 
-/* the value CC value v gives slot s (not a choice): along its table, or across its range (a SIZE:
- * its size, 0 up) */
+/* 1 for an LFO DEPTH (DCO-1's or DCO-2's): its CC takes the JX-8P byte law, as a patch byte (#386) */
+static int cc_jx_lfo(const ui_slot *s)
+{
+    return s->id == FM_PARAM_LFO_PITCH_CENTS || s->id == FM_PARAM_LFO_PITCH_OSC2_CENTS;
+}
+
+/* the value CC value v gives slot s (not a choice): along its table, an LFO DEPTH's JX-8P byte, or
+ * across its range (a SIZE: its size, 0 up) */
 static int32_t cc_value(const ui_slot *s, uint32_t v)
 {
-    const fm_param_info *in = fm_param_info_get(s->id);
-    int32_t lo = s->how == UI_HOW_SIZE ? 0 : in->min;
+    const fm_param_info *in;
+    int32_t lo;
+    if (cc_jx_lfo(s))
+        return jx8p_lfo_pitch_cents(v);
+    in = fm_param_info_get(s->id);
+    lo = s->how == UI_HOW_SIZE ? 0 : in->min;
     if (s->how == UI_HOW_TIME)
         return UI_TIMES[(v * (UI_TIME_COUNT - 1u) + 63u) / 127u];
     if (s->how == UI_HOW_RATE)
@@ -1042,6 +1060,8 @@ static int cc_pick(ui *u, const ui_slot *s, uint32_t i, uint32_t v)
     b = b < 127u ? b + 1u : 127u;
     if (b == 127u && cur > cc_value(s, 127u))    /* past what a CC reaches (an attack over 32 s, #437): its top */
         cur = cc_value(s, 127u);
+    if (a == 0u && cur < cc_value(s, 0u))        /* below it (DCO-2's LFO DEPTH "as DCO-1", -1, #386): its bottom */
+        cur = cc_value(s, 0u);
     if (cc_value(s, a) <= cur && cur <= cc_value(s, b)) {
         u->cc_picked[i / 32u] |= 1u << (i % 32u);
         return 1;
@@ -1076,7 +1096,7 @@ static void cc_ignored(ui *u, uint32_t cc, uint32_t v, uint32_t ms)
 }
 
 /* slot s's value on the CC scale, 0..127: the inverse of what ui_cc sets (a choice: its band's middle;
- * a time or rate: its table entry, the one at or below) */
+ * a time or rate: its table entry, the one at or below; an LFO DEPTH: its JX-8P byte, #386) */
 uint32_t ui_cc_scale(const ui *u, const ui_slot *s)
 {
     int32_t v = ui_slot_value(u, s), lo, hi;
@@ -1096,6 +1116,8 @@ uint32_t ui_cc_scale(const ui *u, const ui_slot *s)
             ;
         return (i * 127u + (n - 1u) / 2u) / (n - 1u);
     }
+    if (cc_jx_lfo(s))
+        return jx8p_lfo_pitch_byte(v);
     lo = s->how == UI_HOW_SIZE ? 0 : fm_param_info_get(s->id)->min;
     hi = fm_param_info_get(s->id)->max;
     v = v < lo ? lo : v > hi ? hi : v;

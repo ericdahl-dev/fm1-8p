@@ -1,5 +1,6 @@
 """Tests for tools/gate_cases.py and tools/gate_midi.py, the no-sound gate's clips (#140)."""
 import os
+import re
 import sys
 import unittest
 
@@ -79,6 +80,43 @@ class DeviceClipTest(unittest.TestCase):
     def test_only_the_twins_take_the_device_gain(self):
         dev = sorted(n for n, (_, a) in self.cases.items() if "-d" in a)
         self.assertEqual(dev, ["tone-17-4v-v100-chord-dev", "tone-17-4v-v127-wide-dev", "unison-4v-dev"])
+
+
+def engine_waves():
+    """The waveforms engine/osc.h's fm_wave lists before FM_WAVE_COUNT, in order."""
+    with open(os.path.join(ROOT, "engine", "osc.h")) as f:
+        m = re.search(r"typedef enum \{(.*?)\} fm_wave;", f.read(), re.S)
+    if m is None:
+        raise AssertionError("engine/osc.h: no 'typedef enum { ... } fm_wave;' to read the waves from")
+    body = m.group(1)
+    body = re.sub(r"/\*.*?\*/", "", body, flags=re.S)
+    names = re.findall(r"\b(FM_WAVE_\w+)", body)
+    return names[:names.index("FM_WAVE_COUNT")]
+
+
+class PairMatrixTest(unittest.TestCase):
+    """The ring and sync matrix plays every pair of the engine's waves (#426: it had left out SPIKE, wave 4),
+    each with the ring, sync and both, at three level pairs."""
+
+    def test_every_pair_of_the_engines_waves_is_played(self):
+        import gate_cases
+        waves = engine_waves()
+        n = len(waves)
+        self.assertIn("FM_WAVE_SPIKE", waves)
+        pairs = {}
+        for _, _, args in gate_cases.pair_matrix():
+            sets = dict(a.split("=", 1) for a in args[1::2])
+            key = (int(sets["osc1_wave"]), int(sets["osc2_wave"]))
+            pairs.setdefault(key, set()).add((sets["osc_ring"], sets["osc_sync"], sets["osc1_level_permille"],
+                                              sets["osc2_level_permille"]))
+        self.assertEqual(set(pairs), {(a, b) for a in range(n) for b in range(n)})
+        for key, combos in pairs.items():
+            self.assertEqual(len(combos), 9, key)
+
+    def test_the_clip_names_are_unique(self):
+        import gate_cases
+        names = [name for name, _, _ in gate_cases.cases(ROOT)]
+        self.assertEqual(len(names), len(set(names)))
 
 
 if __name__ == "__main__":
