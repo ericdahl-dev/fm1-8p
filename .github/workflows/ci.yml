@@ -254,13 +254,12 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
 
-      - name: FM1-8P plays a pattern written with the panel keys in fm1-emu (#468, strict timing, report only)
-        continue-on-error: true
+      - name: FM1-8P plays a pattern written with the panel keys in fm1-emu (#468, strict timing; a gate since #474)
         run: |
           rc=0
           tools/fm1-build.sh emu-pattern || rc=$?
           {
-            echo "## FM1-8P in fm1-emu: a pattern written with the panel keys, played (#468, report only)"
+            echo "## FM1-8P in fm1-emu: a pattern written with the panel keys, played (#468; a gate since #474)"
             echo
             echo "8 steps written with REC (notes, a chord, a rest, a tie), the length set to 8, played 3 loops: each step on time at its pitch, the rest silent, the tie held."
             echo

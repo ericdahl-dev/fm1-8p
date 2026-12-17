@@ -136,5 +136,23 @@ class CheckTest(unittest.TestCase):
         self.assertTrue(any("never started" in b for b in self.check(good, log(ready=False))))
 
 
+class CiGateTest(unittest.TestCase):
+    """CI's emu-pattern step gates (#474): it passed in 30 CI runs in a row with 0 overruns after
+    #473, so a failure now turns CI red instead of only being reported."""
+
+    def step(self):
+        with open(os.path.join(ROOT, ".github", "workflows", "ci.yml")) as f:
+            steps = f.read().split("\n      - name: ")
+        found = [s for s in steps if "tools/fm1-build.sh emu-pattern" in s]
+        self.assertEqual(len(found), 1, "one CI step runs emu-pattern")
+        return found[0]
+
+    def test_a_failure_fails_ci(self):
+        self.assertNotIn("continue-on-error", self.step())
+
+    def test_it_is_not_called_report_only(self):
+        self.assertNotIn("report only", self.step())
+
+
 if __name__ == "__main__":
     unittest.main()
