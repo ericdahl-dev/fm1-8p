@@ -20,9 +20,9 @@ def _dirs(tree):
 
 def render_key(tree, root, midi, cc, env):
     """The key `tree`'s renders are kept by: its sources, the case list it was rendered by (root's
-    tools/gate_cases.py), every MIDI file of the run (the folder `midi`), the host compiler (`cc`: its
-    version line) and what `env` gives make for it: CC and CFLAGS (the Makefile's ?=, so unset is not
-    empty). ValueError for no source or no MIDI; OSError for a file it can't read."""
+    tools/gate_cases.py), every MIDI file of the run (the folder `midi`), the host compiler (`cc`:
+    host_cc()'s version line, path and hash) and what `env` gives make for it: CC and CFLAGS (the
+    Makefile's ?=, so unset is not empty). ValueError for no source or no MIDI; OSError for a file it can't read."""
     have, toggles = _dirs(tree)
     toggles.update({n: "set: " + env[n] if n in env else "unset" for n in ("CC", "CFLAGS")})   # (no value is "unset")
     names = sorted(os.listdir(midi))

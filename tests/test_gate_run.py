@@ -119,6 +119,21 @@ class HostCcTest(unittest.TestCase):
         a = R.host_cc({"PATH": one})
         self.assertNotEqual(R.host_cc({"PATH": two}), a)
 
+    def test_cc_with_flags_is_known_by_its_first_word(self):
+        cc = os.path.join(self.d, "cc")
+        write(cc, '#!/bin/sh\n[ "$1" = -m64 ] && echo "cc version 1, 64-bit" || echo "cc version 1"\n')
+        os.chmod(cc, 0o755)
+        a = R.host_cc({"CC": cc + " -m64"})
+        self.assertIn(R.G.binary_identity(cc), a)
+        self.assertNotEqual(a, R.host_cc({"CC": cc}))
+
+    def test_a_linked_compiler_is_known_by_what_it_links_to(self):
+        real, link = self.cc("gcc"), os.path.join(self.d, "cc")
+        os.symlink(real, link)
+        a = R.host_cc({"CC": link})
+        self.cc("gcc", "# rebuilt\n")
+        self.assertNotEqual(R.host_cc({"CC": link}), a)
+
     def test_it_still_names_the_version_line(self):
         self.assertIn("cc version 1", R.host_cc({"CC": self.cc("cc")}))
 
