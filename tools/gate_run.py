@@ -144,9 +144,16 @@ def clip_records(base, head):
 
 
 def host_cc(env):
-    """The host compiler's version line: CC as make takes it (the Makefile's CC ?= cc)."""
+    """The host compiler: CC as make takes it (the Makefile's CC ?= cc), found on env's PATH, by its version
+    line and the binary itself (another cc, or one rebuilt, with the same version line is another compiler:
+    #322). OSError when it is not there or can't be read."""
     import shlex
-    return G.tool_version(shlex.split(env.get("CC") or "cc") + ["--version"])
+    import shutil
+    argv = shlex.split(env.get("CC") or "cc")
+    path = shutil.which(argv[0], path=env.get("PATH")) if argv else None
+    if path is None:
+        raise OSError(f"{argv[0] if argv else 'CC'}: no such compiler")
+    return f"{G.tool_version([path] + argv[1:] + ['--version'])}; {G.binary_identity(path)}"
 
 
 def _put(path, records, mode="w"):

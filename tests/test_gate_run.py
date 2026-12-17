@@ -90,6 +90,43 @@ class RenderKeyTest(unittest.TestCase):
             self.key()
 
 
+class HostCcTest(unittest.TestCase):
+    """The host compiler a render key names: its version line and the binary itself (#322)."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d)
+
+    def cc(self, name, extra=""):
+        path = os.path.join(self.d, name)
+        write(path, "#!/bin/sh\necho 'cc version 1'\n" + extra)
+        os.chmod(path, 0o755)
+        return path
+
+    def test_a_rebuilt_compiler_of_the_same_version_is_another_compiler(self):
+        cc = self.cc("cc")
+        a = R.host_cc({"CC": cc})
+        self.cc("cc", "# rebuilt\n")
+        self.assertNotEqual(R.host_cc({"CC": cc}), a)
+
+    def test_another_compiler_on_the_path_with_the_same_version_is_another_compiler(self):
+        one, two = os.path.join(self.d, "one"), os.path.join(self.d, "two")
+        for folder, extra in ((one, ""), (two, "# another\n")):
+            os.makedirs(folder)
+            path = os.path.join(folder, "cc")
+            write(path, "#!/bin/sh\necho 'cc version 1'\n" + extra)
+            os.chmod(path, 0o755)
+        a = R.host_cc({"PATH": one})
+        self.assertNotEqual(R.host_cc({"PATH": two}), a)
+
+    def test_it_still_names_the_version_line(self):
+        self.assertIn("cc version 1", R.host_cc({"CC": self.cc("cc")}))
+
+    def test_a_compiler_that_is_not_there_stops_it(self):
+        with self.assertRaises(OSError):
+            R.host_cc({"CC": os.path.join(self.d, "missing-cc")})
+
+
 class CpuKeyTest(unittest.TestCase):
     """A tree's CPU rows' key: its sources, gate_cpu.sh, the pad, the Python that stages, reads and judges
     the rows, the toggles (their defaults, gate_cpu.sh's) and the FM-1 tools' identity."""
