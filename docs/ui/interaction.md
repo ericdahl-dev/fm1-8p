@@ -1224,7 +1224,7 @@ STANDARD. Send uses Kiwi's numbers (cutoff goes out as 23). The table lists a pa
 CC first.
 
 - **Values in STANDARD:** a CC goes straight across the knob's range, as in JX (Eric), not on
-  Kiwi's own value scales. A Kiwi editor's coarse tune (0-48), fine tune (0-100) and choice values
+  Kiwi's own value scales. The two LFO DEPTHs follow the JX-8P byte law in both maps (below). A Kiwi editor's coarse tune (0-48), fine tune (0-100) and choice values
   (ranges, waves, ENV sources, KEY MODE, chorus, bend range) land approximately, not exactly.
 - **Kiwi CCs with no parameter here:** 2 breath, 6 and 38 NRPN, 32 bank select LSB (0 and 32 are
   bank select), 41-44 LFO 2 and 3 rate and delay, 45 internal clock, 46 patch tempo, 47-54 matrix
@@ -1246,6 +1246,12 @@ CC first.
 - **Scaling:** a CC goes straight across its knob's range. Times and rates follow their tables (0
   the first entry, 127 the last). A choice splits 0..127 into equal bands, one per knob position. A
   depth set by size (ENV DEPTH) takes its size, and its ENV MODE keeps the sign.
+- **LFO DEPTH** (14 and 26, #386, Eric 2026-12-17): a CC follows the JX-8P byte law, as a patch byte
+  does: 4.72 cents a step, 127 = 599 cents. So a controller's knob plays the same vibrato as the same
+  byte in a patch. The knob itself still turns to 1200. A depth goes out as its byte (the byte at or
+  below it). A depth over 599 goes out as 127, and with PICKUP a CC at 127 takes it over and plays
+  599, as with an attack over 32 s. CC 0 is 0 cents. DCO-2's "as DCO-1" (-1) goes out as 0, and with
+  PICKUP a CC at 0 takes it over.
 - **Smoothing:** a CC takes the knobs' path, so it lands on the same value a knob would, with the
   same (for now, no) smoothing.
 - **G11's channel** (or any, with G11 ALL), as for notes.

@@ -362,7 +362,13 @@ void ui_init(ui *u, play *p)
     uint32_t i;
     u->p = p;
     u->state = UI_PLAY;
-    u->cc_loads = p->loads + 1u;              /* (the first CC starts the pickup over) */
+    /* PICKUP starts over here, not at the first CC: the boot's patch restore is a load, and it would
+     * leave cc_loads matching and the slots' last CCs unset (#386) */
+    u->cc_loads = p->loads;
+    for (i = 0; i < sizeof u->cc_picked / sizeof u->cc_picked[0]; i++)
+        u->cc_picked[i] = 0;
+    for (i = 0; i < UI_PAGES * 4u; i++)
+        u->cc_last[i] = 0xFFu;
     for (i = 0; i < sizeof u->cc_out / sizeof u->cc_out[0]; i++)
         u->cc_out[i] = 0;
     u->cc_out_ms = 0;
@@ -1000,10 +1006,12 @@ static int cc_jx_lfo(const ui_slot *s)
  * across its range (a SIZE: its size, 0 up) */
 static int32_t cc_value(const ui_slot *s, uint32_t v)
 {
-    const fm_param_info *in = fm_param_info_get(s->id);
+    const fm_param_info *in;
+    int32_t lo;
     if (cc_jx_lfo(s))
         return jx8p_lfo_pitch_cents(v);
-    int32_t lo = s->how == UI_HOW_SIZE ? 0 : in->min;
+    in = fm_param_info_get(s->id);
+    lo = s->how == UI_HOW_SIZE ? 0 : in->min;
     if (s->how == UI_HOW_TIME)
         return UI_TIMES[(v * (UI_TIME_COUNT - 1u) + 63u) / 127u];
     if (s->how == UI_HOW_RATE)
@@ -1033,6 +1041,8 @@ static int cc_pick(ui *u, const ui_slot *s, uint32_t i, uint32_t v)
     b = b < 127u ? b + 1u : 127u;
     if (b == 127u && cur > cc_value(s, 127u))    /* past what a CC reaches (an attack over 32 s, #437): its top */
         cur = cc_value(s, 127u);
+    if (a == 0u && cur < cc_value(s, 0u))        /* below it (DCO-2's LFO DEPTH "as DCO-1", -1, #386): its bottom */
+        cur = cc_value(s, 0u);
     if (cc_value(s, a) <= cur && cur <= cc_value(s, b)) {
         u->cc_picked[i / 32u] |= 1u << (i % 32u);
         return 1;
