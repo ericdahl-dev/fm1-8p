@@ -65,8 +65,10 @@ typedef enum {
  * the chorus) must raise the base. The FM-1 build checks the 32-bit budget
  * (engine/engine.c), the host tests the 64-bit one (tests/test_chorus.c).
  */
-#define FM_ENGINE_BUDGET_BASE_32 9024u     /* +192: each voice's sub-audio rolloff, 24 bytes x 8 (#464) */
-#define FM_ENGINE_BUDGET_BASE_64 9192u     /* +192: the sub-audio rolloff (#464), as on 32-bit */
+/* +2048: the chorus delay line's samples are int32, not int16 (#433); +192: each voice's sub-audio
+ * rolloff, 24 bytes x 8 (#464) */
+#define FM_ENGINE_BUDGET_BASE_32 9024u
+#define FM_ENGINE_BUDGET_BASE_64 9192u     /* +2048: the chorus delay line (#433); +192: the rolloff (#464) */
 #define FM_ENGINE_BUDGET_32 (FM_ENGINE_BUDGET_BASE_32 + 4u * (unsigned)FM_PARAM_COUNT)
 #define FM_ENGINE_BUDGET_64 (FM_ENGINE_BUDGET_BASE_64 + 4u * (unsigned)FM_PARAM_COUNT)
 

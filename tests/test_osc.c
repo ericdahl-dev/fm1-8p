@@ -178,7 +178,7 @@ static int held_peak(int32_t wave, int32_t width)
  * symmetric about 50 %, and at 50 % it is the square's shape at the saw's level. The widths have no PG-8X side:
  * PG-8X's pulse has one fixed width (about 1.4 %), at 2.0 x its saw's peak (ours at 1 %: 0.901, and 1.007
  * before the rolloff), a gap that is not the rolloff's. */
-TT_TEST(pulse_peaks_at_the_saw_level_at_every_width)
+TT_TEST(square_peaks_at_pg8x_ratio_to_the_saw_and_pulse_stays_near_it)
 {
     static const int32_t widths[] = { 1, 10, 25, 50, 75, 90, 99 };
     double saw = held_peak(FM_WAVE_SAW, 50), sq = held_peak(FM_WAVE_SQUARE, 50);
@@ -2008,10 +2008,10 @@ TT_TEST(xmod_adds_sidebands)
  * is at most 0.1716 ((r - 1)(2 - r) / r at r = sqrt 2, r being osc2's pitch over osc1's); full cross-mod
  * bends osc2 within the cycle and moves its mean further (1.32 at worst here). The spike (#150) peaks at about
  * twice the square's at the same level. Full level is KNEE_LSB (the soft clip's knee, #102): past it the clip
- * bends the peak toward full scale, short of the rails. Each voice's sub-audio rolloff (#464) lets the saws'
+ * bends the peak toward its hold (SOFT_CLIP_HOLD), short of the rails. Each voice's sub-audio rolloff (#464) lets the saws'
  * cross-mod reach the soft clip too (they held at the knee before), and takes enough off the spike's and the
  * synced cases' peaks that, over the whole sweep, fewer samples pass the knee than before, without sync and
- * with: no sample reaches full scale, and both counts are pinned.
+ * with: no sample reaches the hold, and both counts are pinned.
  */
 /* #464: rolloff raises crest to PG's; Eric 12-16 accepted soft-clip use (option A). Samples past the knee in
  * full cross-mod without sync: 10898 (main before the rolloff: 15486), pinned within 3 %. */
@@ -2048,8 +2048,9 @@ TT_TEST(max_xmod_and_sync_stay_in_range)
         fm_engine_set_param(&eng, FM_PARAM_OSC_XMOD, 1000);
         fm_engine_note_on(&eng, notes[n], 127);
         fm_engine_render(&eng, buf, 2000);
-        /* one voice at full level, like the noise test */
-        TT_CHECK(peak_abs(buf, 0, 2000) < BELOW_FULL_SCALE);
+        /* one voice at full level, like the noise test: none reaches the soft clip's hold, the spike
+         * included (28826 at most here; 28647 before the rolloff) */
+        TT_CHECK(peak_abs(buf, 0, 2000) < SOFT_CLIP_HOLD);
         knee[sy] += past_knee(buf, 0, 2000);
         fm_engine_note_off(&eng, notes[n]);
         fm_engine_render(&eng, buf, 2000);
@@ -3184,7 +3185,7 @@ static void run_osc_tests(void)
     TT_RUN(square_ignores_pulse_width);
     TT_RUN(square_and_pulse_are_two_level_waves);
     TT_RUN(pulse_width_outside_its_range_is_clamped);
-    TT_RUN(pulse_peaks_at_the_saw_level_at_every_width);
+    TT_RUN(square_peaks_at_pg8x_ratio_to_the_saw_and_pulse_stays_near_it);
     TT_RUN(octave_and_fine_tune_shift_pitch);
     TT_RUN(both_levels_full_sum_the_oscillators);
     TT_RUN(a_level_scales_its_oscillator);

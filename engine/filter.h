@@ -176,6 +176,10 @@ void fm_filter_set_highpass(fm_filter *f, uint8_t step, int32_t rate_cents);
  * corner this far under the sample rate keeps its DC null. Its state lives on across notes, as PG-8X's
  * (#464's DC steps); all sound off clears it (fm_filter_clear). Every voice runs it on every sample
  * (Q8.24 in and out), on the wire as well, so it sits outside fm_filter_process.
+ * Precondition: |x| <= 2^28 (16.0). Each stage's lowpass stays within its input's peak, so the first
+ * stage's x - lp is within 2^29 and its output within 2^29, the second's within 2^30: no int32 overflows,
+ * and (x - lp) g, under 2^60, fits the int64. The output is then within 2^30 (64.0), at most twice its
+ * input's peak a stage (a step against the state it left). The oscillator pair peaks at 4.0 (2^26).
  */
 static FM_BOTH int32_t fm_filter_rolloff(fm_filter *f, int32_t x)
 {

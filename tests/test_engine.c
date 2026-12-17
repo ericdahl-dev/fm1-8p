@@ -224,6 +224,23 @@ TT_TEST(block_size_does_not_change_output)
 }
 
 /*
+ * The output's soft clip holds at SOFT_CLIP_HOLD (31642, and -31643 going down) at the engine's own level,
+ * however far past full scale its input goes, so "no sample reaches the hold" (the bound tests, #464) is a
+ * check a sample can fail, where "under full scale" was not.
+ */
+#include "../engine/output.h"
+TT_TEST(soft_clip_holds_short_of_the_rails)
+{
+    static const int32_t in[4] = { 1 << 26, 1 << 28, -(1 << 26), -(1 << 28) };
+    int16_t out[8];
+    fm_out_block(out, in, NULL, 4, 0);
+    TT_CHECK_EQ(out[0], SOFT_CLIP_HOLD);
+    TT_CHECK_EQ(out[2], SOFT_CLIP_HOLD);
+    TT_CHECK_EQ(out[4], -SOFT_CLIP_HOLD - 1);
+    TT_CHECK_EQ(out[6], -SOFT_CLIP_HOLD - 1);
+}
+
+/*
  * Division by zero does not trap on the FM-1's CPU (it returns garbage),
  * so every divisor must be non-zero by construction. Here the desktop
  * would trap (SIGFPE) on any division by zero, and the output must stay
@@ -248,7 +265,7 @@ TT_TEST(extreme_settings_stay_bounded_and_release)
             fm_engine_set_param(&eng, FM_PARAM_AMP_RELEASE_MS, 0);
             fm_engine_note_on(&eng, notes[n], 127);
             fm_engine_render(&eng, buf, 2000);
-            TT_CHECK(peak_abs(buf, 0, 2000) < BELOW_FULL_SCALE);
+            TT_CHECK(peak_abs(buf, 0, 2000) < SOFT_CLIP_HOLD);
             knee += past_knee(buf, 0, 2000);
             fm_engine_note_off(&eng, notes[n]);
             fm_engine_render(&eng, buf, 2000);
@@ -691,7 +708,7 @@ TT_TEST(raising_sustain_mid_decay_does_not_overflow)
     fm_engine_set_param(&eng, FM_PARAM_AMP_SUSTAIN, 1000);
     fm_engine_render(&eng, buf, 4410);
     TT_CHECK(peak_abs(buf, 2000, 4410) > 7500); /* -12 dB mix gain */
-    TT_CHECK(peak_abs(buf, 0, 4410) < BELOW_FULL_SCALE);
+    TT_CHECK(peak_abs(buf, 0, 4410) < SOFT_CLIP_HOLD);
     /* #464: rolloff raises crest to PG's; Eric 12-16 accepted soft-clip use (option A) */
     printf("    sustain raised: %u samples past the knee\n", (unsigned)past_knee(buf, 0, 4410));
     TT_CHECK(past_knee(buf, 0, 4410) >= KNEE_PIN_SUSTAIN_LO && past_knee(buf, 0, 4410) <= KNEE_PIN_SUSTAIN_HI);
@@ -916,6 +933,7 @@ static void run_engine_tests(void)
     TT_RUN(output_shift_makes_the_output_louder_and_clamps_it);
     TT_RUN(all_notes_off_controller_releases_the_note);
     TT_RUN(block_size_does_not_change_output);
+    TT_RUN(soft_clip_holds_short_of_the_rails);
     TT_RUN(extreme_settings_stay_bounded_and_release);
     TT_RUN(uninitialized_engine_is_silent_and_does_not_divide_by_zero);
     TT_RUN(raising_sustain_mid_decay_does_not_overflow);

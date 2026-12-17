@@ -16,10 +16,11 @@
 static int16_t ro_buf[2 * (RO_SETTLE + RO_SPAN)];
 static fm_engine ro_eng;
 
-/* The ring probe held on `note` with DCO-2 `cents` sharp, at highpass `step`, after RO_SETTLE. */
-static const int16_t *ro_ring(uint8_t note, int32_t cents, int32_t step)
+/* The ring probe held on `note` with DCO-2 `cents` sharp, at highpass `step`, after RO_SETTLE, at `rate`
+ * (RO_RATE or below: ro_buf holds RO_SETTLE + RO_SPAN frames). */
+static const int16_t *ro_ring_at(uint8_t note, int32_t cents, int32_t step, uint32_t rate)
 {
-    fm_engine_init(&ro_eng, RO_RATE, 4);
+    fm_engine_init(&ro_eng, rate, 4);
     fm_engine_set_param(&ro_eng, FM_PARAM_OSC1_WAVE, FM_WAVE_SQUARE);
     fm_engine_set_param(&ro_eng, FM_PARAM_OSC2_WAVE, FM_WAVE_SQUARE);
     fm_engine_set_param(&ro_eng, FM_PARAM_OSC_RING, 1);
@@ -33,12 +34,22 @@ static const int16_t *ro_ring(uint8_t note, int32_t cents, int32_t step)
     return ro_buf + 2 * RO_SETTLE;
 }
 
-/* The beat line over the sum line, dB, of the ring probe. */
-static double ro_beat_db(uint8_t note, int32_t cents, int32_t step)
+static const int16_t *ro_ring(uint8_t note, int32_t cents, int32_t step)
+{
+    return ro_ring_at(note, cents, step, RO_RATE);
+}
+
+/* The beat line over the sum line, dB, of the ring probe at `rate`. */
+static double ro_beat_db_at(uint8_t note, int32_t cents, int32_t step, uint32_t rate)
 {
     double f1 = note_hz(note), f2 = f1 * pow(2.0, cents / 1200.0);
-    const int16_t *x = ro_ring(note, cents, step);
-    return 20.0 * log10(tone_amp(x, RO_SPAN, 0, f2 - f1, RO_RATE) / tone_amp(x, RO_SPAN, 0, f2 + f1, RO_RATE));
+    const int16_t *x = ro_ring_at(note, cents, step, rate);
+    return 20.0 * log10(tone_amp(x, RO_SPAN, 0, f2 - f1, rate) / tone_amp(x, RO_SPAN, 0, f2 + f1, rate));
+}
+
+static double ro_beat_db(uint8_t note, int32_t cents, int32_t step)
+{
+    return ro_beat_db_at(note, cents, step, RO_RATE);
 }
 
 /* One point of PG-8X's table: the note and DCO-2 cents that play its beat here, its beat, and PG-8X's dB. */
@@ -98,9 +109,83 @@ TT_TEST(rolloff_dc_settles_to_nothing)
     TT_CHECK(dc < 1e-4);
 }
 
+/*
+ * The corners come from the sample rate, so the slope holds at 44.1 kHz too: the flat position at the 3.6 Hz
+ * beat (PG-8X -11.57 dB at 48 kHz; the response is in Hz, not in samples) and the boost's at 1.06 Hz
+ * (PG-8X -7.15), within 1 dB as at 48 kHz.
+ */
+TT_TEST(rolloff_slope_holds_at_44k1)
+{
+    double flat = ro_beat_db_at(48, 47, 0, 44100), boost = ro_beat_db_at(60, 7, 4, 44100);
+    printf("    44.1 kHz: flat, beat 3.60 Hz: %+.2f dB (PG-8X -11.57); boost, beat 1.06 Hz: %+.2f dB (PG-8X -7.15)\n",
+           flat, boost);
+    TT_CHECK(fabs(flat - -11.57) < 1.0);
+    TT_CHECK(fabs(boost - -7.15) < 1.0);
+}
+
+/* At the bass boost (step 4) the slower pair (0.53 and 3.68 Hz) takes the DC off too, inside RO_SETTLE. */
+TT_TEST(rolloff_dc_settles_at_the_boost)
+{
+    double dc = tone_amp(ro_ring(48, 0, 4), RO_SPAN, 0, 0.0, RO_RATE) / 2.0 / 32768.0;
+    printf("    boost, ring at one pitch: DC %.6f of full scale\n", dc);
+    TT_CHECK(dc < 1e-4);
+}
+
+/*
+ * The rolloff's state: a low note with DC (a 10 % pulse on note 24) held for a second loads it. `loaded` 0
+ * holds the same note with DCO-1 at level 0, so the oscillators' phases match and only the rolloff's input
+ * differs (it then sits at 0). Then DCO-1 back at full, CC 120 if `all_off`, and note 36 for RO_NEXT frames.
+ */
+#define RO_NEXT 4800u
+static int16_t ro_next_a[2 * RO_NEXT], ro_next_b[2 * RO_NEXT];
+static void ro_after_low_note(int16_t *out, int loaded, int all_off)
+{
+    fm_engine_init(&ro_eng, RO_RATE, 1);
+    fm_engine_set_param(&ro_eng, FM_PARAM_OSC1_WAVE, FM_WAVE_PULSE);
+    fm_engine_set_param(&ro_eng, FM_PARAM_OSC1_PULSE_WIDTH_PCT, 10);
+    fm_engine_set_param(&ro_eng, FM_PARAM_AMP_GATE, 1);
+    fm_engine_set_param(&ro_eng, FM_PARAM_OSC1_LEVEL, loaded ? 1000 : 0);
+    fm_engine_note_on(&ro_eng, 24, 100);
+    fm_engine_render(&ro_eng, ro_buf, RO_RATE);
+    fm_engine_set_param(&ro_eng, FM_PARAM_OSC1_LEVEL, 1000);
+    if (all_off) fm_engine_controller(&ro_eng, 120, 0);
+    fm_engine_note_on(&ro_eng, 36, 100);
+    fm_engine_render(&ro_eng, out, RO_NEXT);
+}
+
+/* All sound off clears the rolloff's state: after it, the next note renders as if the low note had left
+ * nothing in it, sample for sample. */
+TT_TEST(rolloff_state_clears_on_all_sound_off)
+{
+    ro_after_low_note(ro_next_a, 1, 1);
+    ro_after_low_note(ro_next_b, 0, 1);
+    TT_CHECK(peak_abs(ro_next_a, 0, RO_NEXT) > 1000);
+    TT_CHECK(memcmp(ro_next_a, ro_next_b, sizeof ro_next_a) == 0);
+}
+
+/* Without it, the state carries into the next note on the voice, as PG-8X's does: the low note's DC, held
+ * by the rolloff, decays through the next note's first 50 ms (1555 LSB apart in the first 10 ms, 395 at 20 to
+ * 30 ms, 16 at 50 to 60). Read from 20 ms on: the first 10 ms differ without the rolloff too (911 LSB before
+ * it, the source lowpass and the attack's first samples; nothing from 10 ms on). */
+TT_TEST(rolloff_state_carries_into_the_next_note)
+{
+    int worst = 0;
+    size_t i;
+    ro_after_low_note(ro_next_a, 1, 0);
+    ro_after_low_note(ro_next_b, 0, 0);
+    for (i = 2 * 960; i < 2 * 1920; i++)
+        if (abs(ro_next_a[i] - ro_next_b[i]) > worst) worst = abs(ro_next_a[i] - ro_next_b[i]);
+    printf("    next note at 20 to 40 ms, loaded against not: largest difference %d LSB\n", worst);
+    TT_CHECK(worst > 100);
+}
+
 static void run_rolloff_tests(void)
 {
     TT_RUN(rolloff_flat_beat_falls_as_pg8x);
     TT_RUN(rolloff_boost_beat_falls_as_pg8x);
     TT_RUN(rolloff_dc_settles_to_nothing);
+    TT_RUN(rolloff_slope_holds_at_44k1);
+    TT_RUN(rolloff_dc_settles_at_the_boost);
+    TT_RUN(rolloff_state_clears_on_all_sound_off);
+    TT_RUN(rolloff_state_carries_into_the_next_note);
 }

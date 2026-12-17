@@ -156,7 +156,10 @@ static size_t past_knee(const int16_t *stereo, size_t from, size_t to)
     return n;
 }
 
-/* "Below full scale": no sample at or over int16's rails. */
-#define BELOW_FULL_SCALE 32767
+/* Where the output's soft clip holds (engine/output.c, at the engine's own level, shift 0): 31642 going up,
+ * -31643 going down, so no sample ever reaches int16's rails. A peak under it: the clip bent the sample but
+ * did not flatten it (#464). */
+#define SOFT_CLIP_HOLD 31642
+
 
 #endif /* ANALYSIS_H */
