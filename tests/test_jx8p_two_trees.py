@@ -75,6 +75,27 @@ class TwoTreesTest(unittest.TestCase):
         got = self.probe(a, a)
         self.assertEqual(got[0], got[1])
 
+    def test_a_sibling_that_fails_to_load_fails_again_on_a_retry(self):
+        # a half-run sibling isn't left behind for a retry (in a harness or a REPL) to pick up silently
+        a = tree_copy(self.base, "a")
+        with open(os.path.join(a, "tools", "params.py"), "a") as f:
+            f.write('\nraise RuntimeError("434")\n')
+        probe = textwrap.dedent('''
+            import importlib.util, os, sys
+            got = []
+            for attempt in (1, 2):
+                spec = importlib.util.spec_from_file_location("jx8p_under_test", os.path.join(sys.argv[1], "tools", "jx8p.py"))
+                try:
+                    spec.loader.exec_module(importlib.util.module_from_spec(spec))
+                    got.append("loaded")
+                except RuntimeError:
+                    got.append("raised")
+            print(" ".join(got))
+        ''')
+        run = subprocess.run([sys.executable, "-B", "-c", probe, a], capture_output=True, text=True, cwd=self.base)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout.split(), ["raised", "raised"])
+
 
 if __name__ == "__main__":
     unittest.main()

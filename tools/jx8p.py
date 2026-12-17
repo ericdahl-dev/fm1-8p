@@ -13,7 +13,7 @@ import re
 import sys
 from collections import namedtuple
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # (tools/ for the other modules' bare imports)
 
 
 def _sibling(name):
@@ -31,7 +31,11 @@ def _sibling(name):
     spec = importlib.util.spec_from_file_location(key, os.path.join(here, name + ".py"))
     mod = importlib.util.module_from_spec(spec)
     sys.modules[key] = mod
-    spec.loader.exec_module(mod)
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:                       # (as import does: no half-run module left for a retry)
+        sys.modules.pop(key, None)
+        raise
     return mod
 
 
