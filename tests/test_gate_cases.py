@@ -1,5 +1,6 @@
 """Tests for tools/gate_cases.py and tools/gate_midi.py, the no-sound gate's clips (#140)."""
 import os
+import re
 import sys
 import unittest
 
@@ -81,15 +82,13 @@ class DeviceClipTest(unittest.TestCase):
         self.assertEqual(dev, ["tone-17-4v-v100-chord-dev", "tone-17-4v-v127-wide-dev", "unison-4v-dev"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 def engine_waves():
     """The waveforms engine/osc.h's fm_wave lists before FM_WAVE_COUNT, in order."""
-    import re
     with open(os.path.join(ROOT, "engine", "osc.h")) as f:
-        body = re.search(r"typedef enum \{(.*?)\} fm_wave;", f.read(), re.S).group(1)
+        m = re.search(r"typedef enum \{(.*?)\} fm_wave;", f.read(), re.S)
+    if m is None:
+        raise AssertionError("engine/osc.h: no 'typedef enum { ... } fm_wave;' to read the waves from")
+    body = m.group(1)
     body = re.sub(r"/\*.*?\*/", "", body, flags=re.S)
     names = re.findall(r"\b(FM_WAVE_\w+)", body)
     return names[:names.index("FM_WAVE_COUNT")]
@@ -101,10 +100,11 @@ class PairMatrixTest(unittest.TestCase):
 
     def test_every_pair_of_the_engines_waves_is_played(self):
         import gate_cases
-        n = len(engine_waves())
-        self.assertIn("FM_WAVE_SPIKE", engine_waves())
+        waves = engine_waves()
+        n = len(waves)
+        self.assertIn("FM_WAVE_SPIKE", waves)
         pairs = {}
-        for name, mid, args in gate_cases.pair_matrix():
+        for _, _, args in gate_cases.pair_matrix():
             sets = dict(a.split("=", 1) for a in args[1::2])
             key = (int(sets["osc1_wave"]), int(sets["osc2_wave"]))
             pairs.setdefault(key, set()).add((sets["osc_ring"], sets["osc_sync"], sets["osc1_level_permille"],
@@ -117,3 +117,7 @@ class PairMatrixTest(unittest.TestCase):
         import gate_cases
         names = [name for name, _, _ in gate_cases.cases(ROOT)]
         self.assertEqual(len(names), len(set(names)))
+
+
+if __name__ == "__main__":
+    unittest.main()
