@@ -98,11 +98,13 @@ TT_TEST(headroom_soundtrack_velocity_127_chords_pinned)
      * PG-8X's attack shape (an RC toward 1.28 x the peak) and its attack times (the amp's 80 1884 to 2107 ms)
      * move all three knees again (0.219, 0.474 and 1.149 %, peaks -1.39, -0.89 and -0.89 dBFS): re-centered.
      * The filter envelope's ATTACK 127 at PG-8X's 38.84 s (it was clamped at 32 s, #437) moves them back down
-     * (0.207, 0.434 and 1.076 %): re-centered. */
+     * (0.207, 0.434 and 1.076 %): re-centered. Each voice's sub-audio rolloff (#464, PG-8X's 12 dB/oct below
+     * about 10 Hz) takes the low notes' DC and sub-audio part off the sum (0.203, 0.409 and 0.997 %, peaks -1.48,
+     * -0.96 and -0.93 dBFS): the third knee is re-centered; the band is our own pin, not a PG-8X figure. */
     static const hr_pin c[] = {
-        { "C3 E3 G3 C4", { 48, 52, 55, 60 }, 4, 34, 127, 0, 0, -2.05, -0.95, 0.19, 0.225 },  /* peak -1.49 dBFS, knee 0.207 % (before the attack range: -1.39, 0.219; before the attack shape: -1.51, 0.194; -1.51, 0.195; -1.51, 0.195) */
-        { "C2 C3 G5 G6", { 36, 48, 79, 91 }, 4, 34, 127, 0, 0, -1.5, -0.4, 0.405, 0.465 },    /* peak -0.93 dBFS, knee 0.434 % (before the attack range: -0.89, 0.474; before the attack shape: -0.96, 0.394; -0.96, 0.397; -0.96, 0.398) */
-        { "C1 C2 C7 C8", { 24, 36, 96, 108 }, 4, 34, 127, 0, 0, -1.45, -0.35, 1.05, 1.10 }, /* peak -0.89 dBFS, knee 1.076 % (before the attack range: -0.89, 1.149; before the attack shape: -0.90, 1.009; before the decay refit: -0.92, 0.930; -0.90, 0.951; -0.89, 0.969) */
+        { "C3 E3 G3 C4", { 48, 52, 55, 60 }, 4, 34, 127, 0, 0, -2.05, -0.95, 0.19, 0.225 },  /* peak -1.48 dBFS, knee 0.203 % (before the rolloff: -1.49, 0.207; before the attack range: -1.39, 0.219; before the attack shape: -1.51, 0.194; -1.51, 0.195; -1.51, 0.195) */
+        { "C2 C3 G5 G6", { 36, 48, 79, 91 }, 4, 34, 127, 0, 0, -1.5, -0.4, 0.405, 0.465 },    /* peak -0.96 dBFS, knee 0.409 % (before the rolloff: -0.93, 0.434; before the attack range: -0.89, 0.474; before the attack shape: -0.96, 0.394; -0.96, 0.397; -0.96, 0.398) */
+        { "C1 C2 C7 C8", { 24, 36, 96, 108 }, 4, 34, 127, 0, 0, -1.45, -0.35, 0.97, 1.02 }, /* peak -0.93 dBFS, knee 0.997 % (before the rolloff: -0.89, 1.076; before the attack range: -0.89, 1.149; before the attack shape: -0.90, 1.009; before the decay refit: -0.92, 0.930; -0.90, 0.951; -0.89, 0.969) */
     };
     TT_CHECK(hr_check_all(c, sizeof c / sizeof c[0]));
 }

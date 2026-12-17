@@ -44,8 +44,11 @@ static uint32_t ch_hash(const int16_t *s, size_t count)
  * blend of itself and the one before at this rate, 44.1 kHz, so every sample
  * of the phrase moves). Retaken with the attack charging toward 1.28 x the
  * peak, PG-8X's (measured 2026-12-02; the phrase's notes attack on it).
+ * Retaken with each voice's sub-audio rolloff, PG-8X's 12 dB/oct below
+ * about 10 Hz (#464: two one-pole highpasses ahead of the filter, so every
+ * sample of the phrase moves a little).
  */
-#define CH_GOLDEN_HASH 0x152F0FF5u
+#define CH_GOLDEN_HASH 0x4C219B1Du
 
 /*
  * set_mode: set chorus_mode to `mode` before the phrase. was_on: first

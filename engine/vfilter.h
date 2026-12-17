@@ -154,7 +154,13 @@ static inline int fm_vfilter_is_wire(const fm_vfilter *vf)
 /* One sample through the filter (Q8.24). */
 static inline int32_t fm_vfilter_run(fm_vfilter *vf, int32_t in)
 {
-    return fm_filter_run(&vf->f, in);
+    return fm_filter_run(&vf->f, fm_filter_rolloff(&vf->f, in));
+}
+
+/* The sub-audio rolloff alone (fm_filter_rolloff): the voice's fast path, where the rest is a wire. */
+static inline int32_t fm_vfilter_rolloff(fm_vfilter *vf, int32_t in)
+{
+    return fm_filter_rolloff(&vf->f, in);
 }
 
 #endif /* FM_VFILTER_H */

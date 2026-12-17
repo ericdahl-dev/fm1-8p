@@ -489,9 +489,10 @@ static int render_plain(fm_voice *v, const fm_voice_mod *m, int32_t *mix,
     if (osc_chunk_safe(v) && frames) {
         /* the note plays the whole chunk: the oscillators all at once */
         FM_FAR(fm_osc_pair_render)(&v->osc, osc, frames);
-        for (i = 0; i < frames; i++)
-            mix[i] += (int32_t)(((int64_t)osc[i] * fm_env_step(&v->amp_env)) >> 30);
-        last = osc[frames - 1];
+        for (i = 0; i < frames; i++) {
+            last = fm_vfilter_rolloff(&v->vf, osc[i]);
+            mix[i] += (int32_t)(((int64_t)last * fm_env_step(&v->amp_env)) >> 30);
+        }
     } else for (i = 0; i < frames; i++) {
         int32_t level;
         if (v->amp_env.stage == FM_ENV_IDLE) break; /* the release ended */
@@ -500,7 +501,7 @@ static int render_plain(fm_voice *v, const fm_voice_mod *m, int32_t *mix,
          * within the filter's hold (+-8.0), sync and cross-mod included
          * (extreme_osc_settings_stay_bounded_and_release,
          * max_xmod_and_sync_stay_in_range) */
-        last = FM_FAR(fm_osc_pair_next)(&v->osc);
+        last = fm_vfilter_rolloff(&v->vf, FM_FAR(fm_osc_pair_next)(&v->osc));
         /* Q8.24 * Q1.30 -> Q8.24 */
         mix[i] += (int32_t)(((int64_t)last * level) >> 30);
     }

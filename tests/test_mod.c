@@ -292,9 +292,11 @@ static int retrigger_at(uint8_t again, int *level)
     int jump;
     fm_engine_init(&mod_eng, MOD_RATE, 1);
     fm_engine_set_param(&mod_eng, FM_PARAM_AMP_VELOCITY, 100);
-    /* one voice peaks at the knee (KNEE_LSB), so a 20 ms attack keeps the
-     * start under CLICK_LSB too. Note 2 (9 Hz): its saw changes by about 7 LSB per
-     * sample and does not wrap inside the 4500 frames checked */
+    /* osc1 at half level: at full, the sub-audio rolloff (#464) lifts this 9 Hz saw's peak into the output's
+     * soft clip (the voice peaked at the knee, KNEE_LSB, without it), which would bend the loud note's level
+     * and so the ratio read below. A 20 ms attack keeps the start under CLICK_LSB. Note 2 (9 Hz): its saw
+     * changes by a few LSB per sample and does not wrap inside the 4500 frames checked */
+    fm_engine_set_param(&mod_eng, FM_PARAM_OSC1_LEVEL, 500);
     fm_engine_set_param(&mod_eng, FM_PARAM_AMP_ATTACK_MS, 20);
     fm_engine_set_param(&mod_eng, FM_PARAM_AMP_DECAY_MS, 50);
     fm_engine_note_on(&mod_eng, 2, 127);
@@ -612,7 +614,8 @@ TT_TEST(block_size_does_not_change_pitch_env_output)
 }
 
 /* A pulse note, its LFO routed to pulse width only at `pct` for 9000
- * frames, then back to 0: 20000 frames in blocks of `block`. */
+ * frames, then back to 0: PW_FRAMES in blocks of `block`. */
+#define PW_FRAMES (10000u + 3u * MOD_RATE / 2u)
 static void pw_only_on_and_off(int16_t *out, int32_t pct, uint32_t block)
 {
     fm_engine_init(&mod_eng, MOD_RATE, 1);
@@ -624,20 +627,23 @@ static void pw_only_on_and_off(int16_t *out, int32_t pct, uint32_t block)
     fm_engine_set_param(&mod_eng, FM_PARAM_LFO_PW_PCT, pct);
     render_in_blocks(out + 2 * 1000, 9000, block);
     fm_engine_set_param(&mod_eng, FM_PARAM_LFO_PW_PCT, 0);
-    render_in_blocks(out + 2 * 10000, 10000, block);
+    render_in_blocks(out + 2 * 10000, PW_FRAMES - 10000, block);
 }
 
 /* With only the pulse width routed, the LFO still ticks the voices (in
  * step, whatever the block size) and, once the depth is back at 0, the
- * offset clears: the tail matches a note never modulated. */
+ * offset clears: the tail matches a note never modulated. The tail is read
+ * from 1 s after the depth goes back: the sub-audio rolloff (#464) keeps
+ * the modulated pulse's history (its moving DC) for about 0.8 s here, as
+ * PG-8X's does; a width offset that never cleared would differ for good. */
 TT_TEST(pulse_width_alone_ticks_the_voices_and_clears)
 {
-    size_t bytes = 20000u * 4, tail = 10100;
+    size_t bytes = PW_FRAMES * 4, tail = 10000 + MOD_RATE;
     pw_only_on_and_off(mod_ref, 0, 4096);
     pw_only_on_and_off(mod_buf, 25, 4096);
     TT_CHECK(memcmp(mod_ref + 2 * 1000, mod_buf + 2 * 1000, 9000u * 4) != 0);
     TT_CHECK(memcmp(mod_ref + 2 * tail, mod_buf + 2 * tail,
-                    (20000u - tail) * 4) == 0);
+                    (PW_FRAMES - tail) * 4) == 0);
     pw_only_on_and_off(mod_ref, 25, 1);
     TT_CHECK(memcmp(mod_ref, mod_buf, bytes) == 0);
 }

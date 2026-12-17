@@ -14,6 +14,7 @@ void fm_vfilter_reset(fm_vfilter *vf, int32_t rate_cents)
     vf->cutoff = INT32_MIN;
     vf->key = 0;
     vf->phase = 0;
+    fm_filter_set_highpass(&vf->f, 0, rate_cents); /* the rolloff's corners at this rate */
 }
 
 void fm_vfilter_set_base(fm_vfilter *vf, int32_t linear_cents)

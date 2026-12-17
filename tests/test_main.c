@@ -68,6 +68,7 @@
 #include "test_slot_bank.c"
 #include "test_patch_now.c"
 #include "test_text.c"
+#include "test_rolloff.c"
 
 int main(void)
 {
@@ -125,5 +126,6 @@ int main(void)
     run_jx8p_tests();
     run_syx_import_tests();
     run_slot_bank_tests();
+    run_rolloff_tests();
     return tt_report();
 }
