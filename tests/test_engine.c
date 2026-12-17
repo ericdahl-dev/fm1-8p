@@ -1,6 +1,7 @@
 #include <stdlib.h>
 /* Engine behavior tests, through the public interface only. */
 #include "../engine/fm1_8p.h"
+#include "../engine/output.h"
 
 #define RATE 44100u
 
@@ -228,7 +229,6 @@ TT_TEST(block_size_does_not_change_output)
  * however far past full scale its input goes, so "no sample reaches the hold" (the bound tests, #464) is a
  * check a sample can fail, where "under full scale" was not.
  */
-#include "../engine/output.h"
 TT_TEST(soft_clip_holds_short_of_the_rails)
 {
     static const int32_t in[4] = { 1 << 26, 1 << 28, -(1 << 26), -(1 << 28) };

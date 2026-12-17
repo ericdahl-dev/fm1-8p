@@ -110,17 +110,21 @@ TT_TEST(rolloff_dc_settles_to_nothing)
 }
 
 /*
- * The corners come from the sample rate, so the slope holds at 44.1 kHz too: the flat position at the 3.6 Hz
- * beat (PG-8X -11.57 dB at 48 kHz; the response is in Hz, not in samples) and the boost's at 1.06 Hz
- * (PG-8X -7.15), within 1 dB as at 48 kHz.
+ * The corners come from the sample rate, so the slope holds at 44.1 kHz too: at the same probe, within 0.1 dB of
+ * 48 kHz's (the response is in Hz, not in samples), at the flat position's 3.6 Hz beat and the boost's 1.06 Hz.
+ * 48 kHz's coefficients at 44.1 kHz would put the corners 8.8 % high and move these 0.93 and 0.81 dB, inside
+ * the 1 dB against PG-8X, which is checked too (-11.57 and -7.15 dB, measured at 48 kHz).
  */
 TT_TEST(rolloff_slope_holds_at_44k1)
 {
-    double flat = ro_beat_db_at(48, 47, 0, 44100), boost = ro_beat_db_at(60, 7, 4, 44100);
-    printf("    44.1 kHz: flat, beat 3.60 Hz: %+.2f dB (PG-8X -11.57); boost, beat 1.06 Hz: %+.2f dB (PG-8X -7.15)\n",
-           flat, boost);
-    TT_CHECK(fabs(flat - -11.57) < 1.0);
-    TT_CHECK(fabs(boost - -7.15) < 1.0);
+    double flat48 = ro_beat_db_at(48, 47, 0, RO_RATE), flat44 = ro_beat_db_at(48, 47, 0, 44100);
+    double boost48 = ro_beat_db_at(60, 7, 4, RO_RATE), boost44 = ro_beat_db_at(60, 7, 4, 44100);
+    printf("    flat, beat 3.60 Hz: %+.2f dB at 44.1 kHz, %+.2f at 48 (PG-8X -11.57); "
+           "boost, beat 1.06 Hz: %+.2f at 44.1, %+.2f at 48 (PG-8X -7.15)\n", flat44, flat48, boost44, boost48);
+    TT_CHECK(fabs(flat44 - flat48) < 0.1);
+    TT_CHECK(fabs(boost44 - boost48) < 0.1);
+    TT_CHECK(fabs(flat44 - -11.57) < 1.0);
+    TT_CHECK(fabs(boost44 - -7.15) < 1.0);
 }
 
 /* At the bass boost (step 4) the slower pair (0.53 and 3.68 Hz) takes the DC off too, inside RO_SETTLE. */
