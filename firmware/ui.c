@@ -4,6 +4,7 @@
 #include "ui_seq.h"
 #include "ui_params.h"
 #include "text.h"
+#include "jx8p.h"
 
 const ui_slot *ui_page_slot(const ui *u, uint32_t k)
 {
@@ -989,11 +990,19 @@ static uint32_t cc_stops(const ui_slot *s, int32_t *at)
     return n;
 }
 
-/* the value CC value v gives slot s (not a choice): along its table, or across its range (a SIZE:
- * its size, 0 up) */
+/* 1 for an LFO DEPTH (DCO-1's or DCO-2's): its CC takes the JX-8P byte law, as a patch byte (#386) */
+static int cc_jx_lfo(const ui_slot *s)
+{
+    return s->id == FM_PARAM_LFO_PITCH_CENTS || s->id == FM_PARAM_LFO_PITCH_OSC2_CENTS;
+}
+
+/* the value CC value v gives slot s (not a choice): along its table, an LFO DEPTH's JX-8P byte, or
+ * across its range (a SIZE: its size, 0 up) */
 static int32_t cc_value(const ui_slot *s, uint32_t v)
 {
     const fm_param_info *in = fm_param_info_get(s->id);
+    if (cc_jx_lfo(s))
+        return jx8p_lfo_pitch_cents(v);
     int32_t lo = s->how == UI_HOW_SIZE ? 0 : in->min;
     if (s->how == UI_HOW_TIME)
         return UI_TIMES[(v * (UI_TIME_COUNT - 1u) + 63u) / 127u];
@@ -1058,7 +1067,7 @@ static void cc_ignored(ui *u, uint32_t cc, uint32_t v, uint32_t ms)
 }
 
 /* slot s's value on the CC scale, 0..127: the inverse of what ui_cc sets (a choice: its band's middle;
- * a time or rate: its table entry, the one at or below) */
+ * a time or rate: its table entry, the one at or below; an LFO DEPTH: its JX-8P byte, #386) */
 uint32_t ui_cc_scale(const ui *u, const ui_slot *s)
 {
     int32_t v = ui_slot_value(u, s), lo, hi;
@@ -1078,6 +1087,8 @@ uint32_t ui_cc_scale(const ui *u, const ui_slot *s)
             ;
         return (i * 127u + (n - 1u) / 2u) / (n - 1u);
     }
+    if (cc_jx_lfo(s))
+        return jx8p_lfo_pitch_byte(v);
     lo = s->how == UI_HOW_SIZE ? 0 : fm_param_info_get(s->id)->min;
     hi = fm_param_info_get(s->id)->max;
     v = v < lo ? lo : v > hi ? hi : v;

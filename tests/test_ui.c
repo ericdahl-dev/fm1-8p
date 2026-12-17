@@ -2192,6 +2192,51 @@ TT_TEST(ui_cc_sets_its_parameter)
     TT_CHECK(mid > in->min + (in->max - in->min) * 2 / 5 && mid < in->min + (in->max - in->min) * 3 / 5);
 }
 
+/* LFO DEPTH (DCO-1's and DCO-2's) over CC plays a patch byte's depth: the JX-8P byte law, 4.72 cents a
+ * step, 127 = 599 cents (#386, Eric 2026-12-17), so a controller's knob and the same byte in a patch
+ * play the same vibrato; and a depth a patch byte gives goes out as that byte. */
+TT_TEST(ui_cc_lfo_depth_takes_the_jx_byte_law)
+{
+    static const fm_param_id IDS[2] = {FM_PARAM_LFO_PITCH_CENTS, FM_PARAM_LFO_PITCH_OSC2_CENTS};
+    static const uint32_t NUMS[2] = {14u, 26u};
+    uint32_t j, v, cc;
+    for (j = 0; j < 2u; j++) {
+        ui_setup();
+        ui_u.set.cc_map = UI_CC_MAP_JX;
+        cc = ui_cc_of(ui_u.set.cc_map, NUMS[j]);
+        TT_CHECK(cc != UI_CC_NONE);
+        for (v = 0; v < 128u; v++) {
+            ui_cc(&ui_u, cc, v, 1000u + v);
+            TT_CHECK_EQ(play_get_param(&ui_p, IDS[j]), JX8P_AT(JX8P_LFO_PITCH, v));
+        }
+        TT_CHECK_EQ(play_get_param(&ui_p, IDS[j]), 599);
+    }
+}
+
+TT_TEST(ui_cc_send_lfo_depth_as_its_jx_byte)
+{
+    static const fm_param_id IDS[2] = {FM_PARAM_LFO_PITCH_CENTS, FM_PARAM_LFO_PITCH_OSC2_CENTS};
+    const ui_slot *k = 0;
+    uint32_t i, j, v;
+    for (j = 0; j < 2u; j++) {
+        ui_setup();
+        for (i = 0, k = 0; i < UI_PAGES * 4u && !k; i++)
+            if (UI_SLOTS[i].kind == UI_LIVE && UI_SLOTS[i].id == IDS[j])
+                k = &UI_SLOTS[i];
+        TT_CHECK(k != 0);
+        if (!k)
+            return;
+        for (v = 0; v < 128u; v++) {
+            play_set_param(&ui_p, IDS[j], JX8P_AT(JX8P_LFO_PITCH, v));
+            TT_CHECK_EQ(ui_cc_scale(&ui_u, k), v);
+        }
+        play_set_param(&ui_p, IDS[j], 1200);                  /* past the byte law (the knob reaches it): its top */
+        TT_CHECK_EQ(ui_cc_scale(&ui_u, k), 127u);
+    }
+    play_set_param(&ui_p, FM_PARAM_LFO_PITCH_OSC2_CENTS, -1); /* DCO-2's "as DCO-1": the bottom */
+    TT_CHECK_EQ(ui_cc_scale(&ui_u, k), 0u);
+}
+
 /* The mod wheel (#41): neither CC map takes CC1 (JX moves the 0x section away, STANDARD has none), so
  * it goes on to the engine, where it moves the LFO's depths (play_midi, then fm_engine_controller). */
 TT_TEST(ui_cc_leaves_the_mod_wheel_to_the_engine)
@@ -3016,6 +3061,8 @@ static void run_ui_tests(void)
     TT_RUN(ui_cc_send_sends_knob_turns);
     TT_RUN(ui_cc_send_is_rate_bounded);
     TT_RUN(ui_cc_sets_its_parameter);
+    TT_RUN(ui_cc_lfo_depth_takes_the_jx_byte_law);
+    TT_RUN(ui_cc_send_lfo_depth_as_its_jx_byte);
     TT_RUN(ui_cc_redraws_its_column_and_keeps_the_focus);
     TT_RUN(ui_cc_choices_take_bands_and_times_their_table);
     TT_RUN(ui_cc_pickup_waits_for_the_value);
