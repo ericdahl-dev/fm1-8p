@@ -203,7 +203,7 @@ Every input is pinned in [firmware/pins.env](firmware/pins.env) and checked befo
 
 | input | pin |
 | --- | --- |
-| fm1-dock (GPL-3.0-only) | commit `9e6e08e`, fetched, not vendored |
+| fm1-dock (GPL-3.0-only) | release v1.1.3, commit `7b2351d`, fetched, not vendored |
 | JieLi Linux toolchain, clang 4.0.1 for pi32v2 | tarball sha256 and directory `jieli-linux-toolchains-20260730.1` (the download URL always serves the latest) |
 | JieLi AC79 SDK `AC79NN_SDK_V1.2.1_2023-12-13` | commit `d179b448`; the 3 files the package needs, each by sha256 |
 | fm1-emu (MIT) | release v0.4.0, sha256 |
