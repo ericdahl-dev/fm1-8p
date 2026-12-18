@@ -1041,8 +1041,9 @@ class RunTest(unittest.TestCase):
         os.chmod(stub, 0o755)
         if os.path.exists(log):
             os.remove(log)
-        env = dict(os.environ, SCORECARD_REF=ref, SCORECARD_PYTHON=stub, **env_extra)
-        env.pop("SCORECARD_MATCH", None) if "SCORECARD_MATCH" not in env_extra else None
+        # the caller's own SCORECARD_* settings and BASE stay out: only these tests' settings reach the script
+        env = {k: v for k, v in os.environ.items() if not k.startswith("SCORECARD_") and k != "BASE"}
+        env.update(SCORECARD_REF=ref, SCORECARD_PYTHON=stub, **env_extra)
         r = subprocess.run(["sh", os.path.join(self.repo, "tools", "scorecard.sh"), "HEAD"], env=env,
                            capture_output=True, text=True)
         runs = []
@@ -1057,6 +1058,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual([a[a.index("--voices") + 1] for a in runs], ["4", "6"])
         rc, runs, err = self.run_sh_with_a_stub({"SCORECARD_VOICES": "4"})
+        self.assertEqual(rc, 0, err)
         self.assertEqual([a[a.index("--voices") + 1] for a in runs], ["4"])
 
     # SCORECARD_VOICES is 4, 6 or "4 6" (4 first: the 6-voice report reads this run's 4-voice rows)
