@@ -30,11 +30,11 @@ def noise_line(noises):
             ", ".join(f"{k} {sum(n[k] for n in noises) / len(noises):.2f}" for k in keys))
 
 
-def tone_row(commit, date, tone, name, score, ref, bank="factory"):
-    """One history row for one tone of BANK at one commit (schema SCHEMA). A row without "bank" (written
-    before banks) is the factory bank."""
-    return {"schema": SCHEMA, "kind": "tone", "commit": commit, "date": date, "bank": bank, "tone": tone,
-            "name": name, "ref": ref, **score}
+def tone_row(commit, date, tone, name, score, ref, bank="factory", voices=scorecard_cmd.HEADLINE_VOICES):
+    """One history row for one tone of BANK at one commit (schema SCHEMA), ours rendered at VOICES voices
+    (#484). A row without "bank" (written before banks) is the factory bank; one without "voices" is at 4."""
+    return {"schema": SCHEMA, "kind": "tone", "commit": commit, "date": date, "bank": bank, "voices": voices,
+            "tone": tone, "name": name, "ref": ref, **score}
 
 
 def append_rows(path, rows):
@@ -217,8 +217,8 @@ def inharmonic_tones(tree, bank=None):
             if e.get("XMOD_AM") and not e.get("OSC_SYNC") and off_whole(e) > WHOLE_RATIO_CENTS}
 
 
-def render_tones(tree, work, bank=None, plan=None, tones=None):
-    """Renders the bank's tones with TREE's build/fm1-8p-render (48 kHz, 3 s tail, 4 voices), a draw for each
+def render_tones(tree, work, bank=None, plan=None, tones=None, voices=scorecard_cmd.HEADLINE_VOICES):
+    """Renders the bank's tones with TREE's build/fm1-8p-render (48 kHz, 3 s tail, VOICES voices), a draw for each
     (lead ticks, DCO-2 offset) of PLAN (scorecard_cmd.draw_plan; default a one-draw reference's, s12's 8
     offsets at lead 0): the scorecard MIDI that late, DCO-2 that far on; yields (tone number, [wav path per
     draw]). With TONES (tone numbers), only those."""
@@ -232,7 +232,7 @@ def render_tones(tree, work, bank=None, plan=None, tones=None):
     def one(job):   # (a tone's draws render side by side: 64 a tone against a 16-draw reference, s13)
         i, args, j, t, o = job
         path = os.path.join(d, draw_file(i, j))
-        r = subprocess.run(scorecard_cmd.render_command(tree, args, mids[t], path, o), capture_output=True, text=True)
+        r = subprocess.run(scorecard_cmd.render_command(tree, args, mids[t], path, o, voices), capture_output=True, text=True)
         if r.returncode == 2 and "usage: fm1-8p-render" in r.stderr and "-o MILLI" not in r.stderr:
             raise SystemExit(f"scorecard: {tree}'s renderer has no -o (DCO-2 start offset, #382): s12 scores a "
                              "tree that has it; merge main into it first")
@@ -251,14 +251,14 @@ def now():
     return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-def tone_key(ours, pg, manifest, harmonic, plan=None):
+def tone_key(ours, pg, manifest, harmonic, plan=None, voices=scorecard_cmd.HEADLINE_VOICES):
     """The cache key of one tone's score: a sha256 of the ruler (ruler_id) and its schema, the reference's
-    manifest, whether the tone has a pitch, the draw plan and every byte of our draws' wavs (OURS) and the
+    manifest, whether the tone has a pitch, the draw plan, our voice count (#484) and every byte of our draws' wavs (OURS) and the
     reference's (PG), in order. Same key, same score: an edit to the run or the report keeps it (#447)."""
     import hashlib
     h = hashlib.sha256()
     h.update(json.dumps({"code": ruler_id(), "schema": SCHEMA, "manifest": manifest, "harmonic": bool(harmonic),
-                         "plan": plan}, sort_keys=True).encode())
+                         "plan": plan, "voices": voices}, sort_keys=True).encode())
     for side in (ours, pg):
         h.update(b"|side|")
         for path in side:
@@ -270,14 +270,15 @@ def tone_key(ours, pg, manifest, harmonic, plan=None):
 
 
 def run(tree, commit, ref, history, work=None, match=None, bank=None, bank_name="factory", cache=None,
-        tones=None):
+        tones=None, voices=scorecard_cmd.HEADLINE_VOICES):
     """Scores BANK's tones (default: the factory bank) on TREE against the reference renders in REF;
     appends a row per tone (and, with MATCH, a match harness results folder, a row per parameter) to
     HISTORY; returns the tone rows. REF must have been rendered from the same MIDI and bank. With CACHE (a
     folder), each tone's score is kept there under tone_key and read back while its renders, the reference
     and the code are the same, so a commit whose sound didn't change scores in the time of its renders.
     With TONES (tone numbers in the bank), only those are scored, each row under its number in the bank:
-    a fixed subset of a bank's tones."""
+    a fixed subset of a bank's tones. VOICES: ours rendered at that many voices (#484: 4, the headline, or
+    6), which every row records; rows at one count are never compared with rows at the other."""
     work = work or os.path.join(tree, "build", "scorecard")
     mid = write_midi(work)
     try:
@@ -319,11 +320,11 @@ def run(tree, commit, ref, history, work=None, match=None, bank=None, bank_name=
     odd = inharmonic_tones(tree, bank)
     date, ref_name = now(), ref_id(man)
     rows = []
-    for i, paths in render_tones(tree, work, bank, plan, tones):
+    for i, paths in render_tones(tree, work, bank, plan, tones, voices):
         pg_paths = [os.path.join(ref, draw_file(i, j)) for j in range(len(shifts))]
         got = None
         if cache:
-            key = tone_key(paths, pg_paths, man, i not in odd, plan)
+            key = tone_key(paths, pg_paths, man, i not in odd, plan, voices)
             hit = os.path.join(cache, key[:2], key + ".json")
             if os.path.isfile(hit):
                 with open(hit) as fh:
@@ -335,7 +336,7 @@ def run(tree, commit, ref, history, work=None, match=None, bank=None, bank_name=
                 with open(hit + ".tmp", "w") as fh:
                     json.dump(got, fh)
                 os.replace(hit + ".tmp", hit)
-        rows.append({**tone_row(commit, date, i, names[i], got["score"], ref_name, bank_name),
+        rows.append({**tone_row(commit, date, i, names[i], got["score"], ref_name, bank_name, voices),
                      "ruler_noise_db": got["ruler_noise_db"], "draws": draw_info,
                      **({"tones": tones} if tones is not None else {})})   # a subset run's rows say so
     params = []
@@ -348,9 +349,9 @@ def run(tree, commit, ref, history, work=None, match=None, bank=None, bank_name=
     return rows
 
 
-def missing_base(history, commit, ref, bank="factory", tones=None):
+def missing_base(history, commit, ref, bank="factory", tones=None, voices=scorecard_cmd.HEADLINE_VOICES):
     """Why rows_for found no rows for COMMIT: rows on another schema only (score it again), rows on this one
-    but not on the tone set TONES, or none."""
+    but not at VOICES voices or not on the tone set TONES, or none."""
     try:
         with open(history) as fh:
             rows = [json.loads(line) for line in fh if line.strip()]
@@ -358,6 +359,12 @@ def missing_base(history, commit, ref, bank="factory", tones=None):
         rows = []
     other = sorted({r.get("schema") for r in rows if r.get("kind") == "tone" and r.get("commit") == commit
                     and r.get("ref") == ref and r.get("bank", "factory") == bank})
+    at = {r.get("voices", scorecard_cmd.HEADLINE_VOICES) for r in rows if r.get("kind") == "tone"
+          and r.get("commit") == commit and r.get("ref") == ref and r.get("bank", "factory") == bank
+          and r.get("schema") == SCHEMA}
+    if at and voices not in at:
+        return (f"scorecard: {commit} has no run at {voices} voices, only at {', '.join(map(str, sorted(at)))}: "
+                f"score it at {voices} (SCORECARD_VOICES) to compare")
     if SCHEMA in other:
         on = " ".join(map(str, sorted(set(tones)))) if tones else "the whole bank"
         return (f"scorecard: {commit} has no run on tones {on} of this bank: score it on the same tones "
@@ -368,16 +375,16 @@ def missing_base(history, commit, ref, bank="factory", tones=None):
     return f"scorecard: no rows for {commit} against this reference in {history}"
 
 
-def rows_for(history, commit, ref, bank="factory", tones=None):
-    """The tone rows of COMMIT's latest run of BANK against reference REF in HISTORY on this SCHEMA, or
-    None: a run on another ruler is not comparable, so it doesn't count. With TONES, the latest run on just
-    those tones (a fixed subset); without, the latest run of the whole bank."""
+def rows_for(history, commit, ref, bank="factory", tones=None, voices=scorecard_cmd.HEADLINE_VOICES):
+    """The tone rows of COMMIT's latest run of BANK against reference REF in HISTORY on this SCHEMA at VOICES
+    voices (#484), or None: a run on another ruler is not comparable, so it doesn't count. With TONES, the
+    latest run on just those tones (a fixed subset); without, the latest run of the whole bank."""
     try:
         with open(history) as fh:
             rows = [json.loads(line) for line in fh if line.strip()]
     except OSError:
         return None
-    rows = [r for r in rows if r.get("commit") == commit and comparable(r, ref, bank, tones)]
+    rows = [r for r in rows if r.get("commit") == commit and comparable(r, ref, bank, tones, voices)]
     if not rows:
         return None
     last = max(r["date"] for r in rows)
@@ -388,9 +395,29 @@ def _fmt(v, f="{:+.0f}"):
     return "-" if v is None else f.format(v)
 
 
-def report(head, base):
-    """Markdown: every tone, the worst 5, and the tones moved against BASE's rows (None: no base)."""
-    out = ["| tone | spectral dB (mean) | worst section | loudness gap LU | air gap dB | high decay / release gap ms | "
+STEAL_DB = 0.1   # a tone whose 4-voice score is this much worse than its 6-voice one is listed (#484)
+
+
+def steal_line(four, six):
+    """#484: what the 4 voices cost: the 4-voice minus the 6-voice spectral mean, its mean over the tones both
+    runs scored, and the tones over STEAL_DB, biggest first (a later note stealing a sounding voice, #471)."""
+    by = {r["tone"]: r for r in four}
+    cost = [(r, by[r["tone"]]["spectral_db_mean"] - r["spectral_db_mean"]) for r in six if r["tone"] in by]
+    if not cost:
+        return "4-voice cost: no 4-voice run of this commit on these tones to compare with"
+    over = sorted((c for c in cost if c[1] > STEAL_DB), key=lambda c: -c[1])
+    return (f"4-voice cost (spectral dB, 4 voices minus 6): mean {sum(c for _, c in cost) / len(cost):+.2f}; "
+            f"over {STEAL_DB}: " + (", ".join(f"{r['tone']:02d} {r['name']} {c:+.2f}" for r, c in over) or "none"))
+
+
+def report(head, base, voices=scorecard_cmd.HEADLINE_VOICES, four=None):
+    """Markdown: every tone, the worst 5, and the tones moved against BASE's rows (None: no base). At 6 voices
+    (#484) it says so first, and, with FOUR (the same commit's 4-voice rows), each tone's 4-voice cost."""
+    out = []
+    if voices != scorecard_cmd.HEADLINE_VOICES:
+        out += [f"ours at {voices} voices: not the headline (s15 is at {scorecard_cmd.HEADLINE_VOICES}); "
+                f"read beside it, never against it", ""]
+    out += ["| tone | spectral dB (mean) | worst section | loudness gap LU | air gap dB | high decay / release gap ms | "
            "pitch low / high c |", "|---|---|---|---|---|---|---|"]
     for r in sorted(head, key=lambda r: r["tone"]):
         sec = max(r["spectral_db"], key=r["spectral_db"].get)
@@ -410,6 +437,8 @@ def report(head, base):
         out += ["", f"tones moved: {len(m)} ({n['closer']} closer, {n['further']} further{sides})"]
         if m:
             out += ["", moved_table(m)]
+    if voices != scorecard_cmd.HEADLINE_VOICES:
+        out += ["", steal_line(four or [], head)]
     return "\n".join(out)
 
 
@@ -443,26 +472,33 @@ def main(argv=None):
     ap.add_argument("--tones", type=int, nargs="+", help="tone numbers in the bank to score only those (a fixed "
                                                            "subset of its tones)")
     ap.add_argument("--root", help="the git repo, to check BASE is an ancestor of COMMIT")
+    ap.add_argument("--voices", type=int, default=scorecard_cmd.HEADLINE_VOICES, choices=scorecard_cmd.VOICE_COUNTS,
+                    help="our voice count (#484): 4, the headline (s15), or 6 beside it; rows at one count never "
+                         "compare with rows at the other")
     ap.add_argument("--cache", help="a folder that keeps each tone's score by tone_key, read back while the "
                                     "renders, the reference and the code are the same")
     a = ap.parse_args(argv)
     if a.bank and a.bank_name == "factory":
         ap.error("--bank needs a --bank-name")
-    rows = run(a.tree, a.commit, a.ref, a.history, a.work, a.match, a.bank, a.bank_name, a.cache, a.tones)
+    rows = run(a.tree, a.commit, a.ref, a.history, a.work, a.match, a.bank, a.bank_name, a.cache, a.tones, a.voices)
     asked = a.base is not None                   # (--base "" is a base asked for, and not found: exit 2)
-    base = rows_for(a.history, a.base, rows[0]["ref"], a.bank_name, a.tones) if asked else None
+    base = rows_for(a.history, a.base, rows[0]["ref"], a.bank_name, a.tones, a.voices) if asked else None
+    four = (rows_for(a.history, a.commit, rows[0]["ref"], a.bank_name, a.tones)
+            if a.voices != scorecard_cmd.HEADLINE_VOICES else None)
     note = base_note(a.root, a.commit, a.base) if a.base and a.root else None
     if note:
         print(note)
     print(f"bank: {a.bank_name}")
     if asked and base is None:
-        print(missing_base(a.history, a.base, rows[0]["ref"], a.bank_name, a.tones))
-    print(report(rows, base))
+        print(missing_base(a.history, a.base, rows[0]["ref"], a.bank_name, a.tones, a.voices))
+    print(report(rows, base, a.voices, four))
     if rows and all("ruler_noise_db" in r for r in rows):
         print("\n" + noise_line([r["ruler_noise_db"] for r in rows]))
     print(f"\n{len(rows)} tone rows{' and the parameter rows' if a.match else ''} appended to {a.history}")
-    if asked and base is None:
+    if asked and base is None and a.voices == scorecard_cmd.HEADLINE_VOICES:
         sys.exit(2)                              # (#335: asked to compare, and nothing was; the head's rows kept)
+    # (#484: at 6 voices a base without 6-voice rows, any scored before #484, is the note above, not a failure,
+    # so tools/scorecard-banks.sh goes on to its next bank)
 
 
 if __name__ == "__main__":
