@@ -39,7 +39,7 @@ import scorecard_cmd  # noqa: E402
 import numpy as np  # noqa: E402
 from scipy import signal  # noqa: E402
 
-SCHEMA = 14  # history rows: bump when a field changes meaning (2: timings sample-accurate, on the high note;
+SCHEMA = 15  # history rows: bump when a field changes meaning (2: timings sample-accurate, on the high note;
              # 3: spectral and air floored 60 dB under the loudest band, so int16's floor isn't a difference;
              # 4: the MIDI starts 0.25 s in, past PG-8X's start-up burst and glide, #163;
              # 5: the phrase sections start 130 ms past their note on, past PG-8X's onset thump, #146;
@@ -53,7 +53,9 @@ SCHEMA = 14  # history rows: bump when a field changes meaning (2: timings sampl
              #     reference's shifts, so a slow beat's start phase isn't scored, #382;
              # 13: ours render each of the reference's K leads with 4 DCO-2 offsets (4K draws, draw_plan), so
              #     what runs on the clock (the chorus's LFO, the LFO) meets PG-8X's phases; v6 reads as s12, #392;
-             # 14: a band at 31.5 Hz in the low section, so its fundamental, C1, is read, not only its skirt, #326)
+             # 14: a band at 31.5 Hz in the low section, so its fundamental, C1, is read, not only its skirt, #326;
+             # 15: ours render at the device's 4 voices, not 6, so each note plays at the device's level; the
+             #     reference stays PG-8X at 6 voices, its fewest, #466)
 FLOOR_DB = 60.0   # bands (and the air share) this far under the loudest band count as silent
 
 SR = scorecard_cmd.SR
@@ -328,13 +330,15 @@ def ref_id(manifest):
     return manifest["midi_sha256"][:12]
 
 
-def comparable(row, ref, bank="factory", tones=None):
+def comparable(row, ref, bank="factory", tones=None, voices=scorecard_cmd.HEADLINE_VOICES):
     """Whether history row ROW is a tone row comparable with a run against reference REF (ref_id) of BANK on
-    the tone set TONES (None: the whole bank): the same SCHEMA, reference, bank and tone set. A row without
-    "bank" (written before banks) is the factory bank. A row on another ruler is never comparable."""
+    the tone set TONES (None: the whole bank), ours at VOICES voices: the same SCHEMA, reference, bank, tone
+    set and voice count. A row without "bank" (written before banks) is the factory bank; one without
+    "voices" (s15 before #484) is at 4. A row on another ruler is never comparable."""
     want = sorted(set(tones)) if tones else None
     return (row.get("kind") == "tone" and row.get("schema") == SCHEMA and row.get("ref") == ref
-            and row.get("bank", "factory") == bank and row.get("tones") == want)
+            and row.get("bank", "factory") == bank and row.get("tones") == want
+            and row.get("voices", scorecard_cmd.HEADLINE_VOICES) == voices)
 
 
 def ruler_id():
