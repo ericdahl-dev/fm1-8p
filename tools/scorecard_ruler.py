@@ -330,13 +330,15 @@ def ref_id(manifest):
     return manifest["midi_sha256"][:12]
 
 
-def comparable(row, ref, bank="factory", tones=None):
+def comparable(row, ref, bank="factory", tones=None, voices=scorecard_cmd.HEADLINE_VOICES):
     """Whether history row ROW is a tone row comparable with a run against reference REF (ref_id) of BANK on
-    the tone set TONES (None: the whole bank): the same SCHEMA, reference, bank and tone set. A row without
-    "bank" (written before banks) is the factory bank. A row on another ruler is never comparable."""
+    the tone set TONES (None: the whole bank), ours at VOICES voices: the same SCHEMA, reference, bank, tone
+    set and voice count. A row without "bank" (written before banks) is the factory bank; one without
+    "voices" (s15 before #484) is at 4. A row on another ruler is never comparable."""
     want = sorted(set(tones)) if tones else None
     return (row.get("kind") == "tone" and row.get("schema") == SCHEMA and row.get("ref") == ref
-            and row.get("bank", "factory") == bank and row.get("tones") == want)
+            and row.get("bank", "factory") == bank and row.get("tones") == want
+            and row.get("voices", scorecard_cmd.HEADLINE_VOICES) == voices)
 
 
 def ruler_id():

@@ -12,7 +12,10 @@ Eric's decision on 2026-11-15, final. 6 voices are not being pursued. The device
 measurements behind it are in [device-test.md](device-test.md#results-13). The
 desktop render tool takes `-v VOICES` (default 6); the scorecard renders at
 the device's 4 (schema s15, #466), against PG-8X at 6, its fewest. The tones
-whose scorecard notes steal a voice at 4 are listed in #471. The
+whose scorecard notes steal a voice at 4 are listed in #471. The scorecard
+also scores every tone at 6 voices and reports it beside the 4-voice headline,
+with each tone's 4-voice cost (#484), so a change to a tone isn't hidden by a
+note stealing a voice whose release is still sounding. The
 render tool plays one MIDI channel, `-c CHANNEL` (default: the channel of the
 first note on); the engine itself has no notion of channels.
 All voice state is in the caller's `fm_engine`; nothing is allocated.
