@@ -99,7 +99,8 @@ class HostCcTest(unittest.TestCase):
 
     def cc(self, name, extra=""):
         path = os.path.join(self.d, name)
-        write(path, "#!/bin/sh\necho 'cc version 1'\n" + extra)
+        write(path, '#!/bin/sh\ncase "$1" in -print-prog-name=*) echo "${1#-print-prog-name=}"; exit 0;;\n'
+              '-print-libgcc-file-name) echo libgcc.a; exit 0;; esac\necho \'cc version 1\'\n' + extra)
         os.chmod(path, 0o755)
         return path
 
@@ -114,14 +115,15 @@ class HostCcTest(unittest.TestCase):
         for folder, extra in ((one, ""), (two, "# another\n")):
             os.makedirs(folder)
             path = os.path.join(folder, "cc")
-            write(path, "#!/bin/sh\necho 'cc version 1'\n" + extra)
+            write(path, '#!/bin/sh\ncase "$1" in -print*) echo libgcc.a; exit 0;; esac\necho \'cc version 1\'\n' + extra)
             os.chmod(path, 0o755)
         a = R.host_cc({"PATH": one})
         self.assertNotEqual(R.host_cc({"PATH": two}), a)
 
     def test_cc_with_flags_is_known_by_its_first_word(self):
         cc = os.path.join(self.d, "cc")
-        write(cc, '#!/bin/sh\n[ "$1" = -m64 ] && echo "cc version 1, 64-bit" || echo "cc version 1"\n')
+        write(cc, '#!/bin/sh\ncase "$2$1" in *-print*) echo libgcc.a; exit 0;; esac\n'
+              '[ "$1" = -m64 ] && echo "cc version 1, 64-bit" || echo "cc version 1"\n')
         os.chmod(cc, 0o755)
         a = R.host_cc({"CC": cc + " -m64"})
         self.assertIn(R.G.binary_identity(cc), a)
@@ -207,7 +209,7 @@ class HostCcToolsTest(unittest.TestCase):
         self.tool("as")
         self.assertNotEqual(R.host_cc(self.env(gcc)), a)
 
-    def test_ccache_is_seen_through_to_the_compiler_it_runs(self):
+    def test_ccache_is_seen_through_to_the_compiler_named_after_it(self):
         ccache = self.tool("ccache", 'shift; exec "$@"\n')
         self.driver("gcc")
         a = R.host_cc(self.env("ccache gcc"))
@@ -231,6 +233,56 @@ class HostCcToolsTest(unittest.TestCase):
         self.tool("ccache")
         with self.assertRaises(OSError):
             R.host_cc(self.env("ccache"))
+
+    def test_a_rebuilt_collect2_is_another_compiler(self):
+        c2 = self.tool("collect2", folder=os.path.join(self.d, "libexec"))
+        gcc = self.driver(progs={"collect2": c2})
+        a = R.host_cc(self.env(gcc))
+        self.tool("collect2", "# rebuilt\n", folder=os.path.join(self.d, "libexec"))
+        self.assertNotEqual(R.host_cc(self.env(gcc)), a)
+
+    def test_cflags_choose_the_parts_the_driver_names(self):
+        alt = self.tool("ld", folder=os.path.join(self.d, "alt"))
+        gcc = self.tool("gcc", 'for a; do [ "$a" = -fuse-ld=alt ] && alt=1; done\n'
+                        f'case "$*" in *-print-prog-name=ld*) [ -n "$alt" ] && echo {alt} || echo ld; exit 0;;\n'
+                        '*-print-prog-name=*|*-print-libgcc*) echo none; exit 0;; esac\necho "gcc version 1"\n')
+        env = dict(self.env(gcc), CFLAGS="-fuse-ld=alt")
+        a = R.host_cc(env)
+        self.tool("ld", "# rebuilt\n", folder=os.path.join(self.d, "alt"))
+        self.assertNotEqual(R.host_cc(env), a)
+
+    def test_a_driver_that_prints_something_not_a_program_stops_it(self):
+        gcc = self.tool("gcc", 'case "$1" in -print*) echo "warning: spec file odd"; exit 0;; esac\n'
+                        'echo "gcc version 1"\n')
+        with self.assertRaises(OSError):
+            R.host_cc(self.env(gcc))
+
+    def test_a_driver_that_fails_a_print_flag_stops_it(self):
+        gcc = self.tool("gcc", 'case "$1" in -print*) exit 1;; esac\necho "gcc version 1"\n')
+        with self.assertRaises(OSError):
+            R.host_cc(self.env(gcc))
+
+    def test_ccache_path_picks_the_compiler_and_is_in_the_key(self):
+        self.tool("ccache", 'shift; exec "$@"\n')
+        self.driver("gcc")
+        new = os.path.join(self.d, "new")
+        self.driver("gcc", extra="# the new one\n", folder=new)
+        env = dict(self.env("ccache gcc"), CCACHE_PATH=new)
+        a = R.host_cc(env)
+        self.assertIn(R.G.binary_identity(os.path.join(new, "gcc")), a)
+        self.driver("gcc", extra="# rebuilt new\n", folder=new)
+        self.assertNotEqual(R.host_cc(env), a)
+
+    def test_a_relative_path_entry_is_found_in_the_tree(self):
+        tree = os.path.join(self.d, "tree")
+        self.driver("cc", folder=os.path.join(tree, "tbin"))
+        old = os.getcwd()
+        os.chdir(self.d)
+        try:
+            a = R.host_cc({"CC": "cc", "PATH": "tbin:" + self.bin}, tree)
+        finally:
+            os.chdir(old)
+        self.assertIn(R.G.binary_identity(os.path.join(tree, "tbin", "cc")), a)
 
     def test_a_relative_cc_is_found_in_the_tree_make_runs_in(self):
         tree = os.path.join(self.d, "tree")
