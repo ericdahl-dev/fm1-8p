@@ -15,6 +15,12 @@ OFFSETS_MILLI = (0, 125, 250, 375, 500, 625, 750, 875)
 PER_LEAD = 4
 
 
+# #484: s15's headline score is at the device's 4 voices; the same tones are also scored at 6, PG-8X's fewest
+# (its references' count), where no scorecard note steals a sounding voice. The two are never compared.
+HEADLINE_VOICES = 4
+VOICE_COUNTS = (HEADLINE_VOICES, 6)
+
+
 def draw_plan(leads):
     """Our draws for a reference whose draws start LEADS ticks late (s13, #392): [(lead, DCO-2 offset)].
     Ours render each of the reference's K leads, so what runs on the clock (the chorus's LFO, the LFO) meets
@@ -31,9 +37,11 @@ def draw_plan(leads):
             for j, t in enumerate(leads) for m in range(PER_LEAD)]
 
 
-def render_command(tree, args, mid, path, offset_milli=None):
+def render_command(tree, args, mid, path, offset_milli=None, voices=HEADLINE_VOICES):
     """The argv that renders MID to PATH with TREE's renderer and the tone's ARGS (its -s settings); with
-    OFFSET_MILLI, DCO-2 started that far on (-o)."""
+    OFFSET_MILLI, DCO-2 started that far on (-o); at VOICES voices, one of VOICE_COUNTS (#484)."""
+    if voices not in VOICE_COUNTS:
+        raise ValueError(f"scorecard: {voices} voices: the scorecard scores at {' or '.join(map(str, VOICE_COUNTS))}")
     o = [] if offset_milli is None else ["-o", str(offset_milli)]
-    return [os.path.join(tree, "build", "fm1-8p-render"), "-r", str(SR), "-t", "3000", "-v", "4", *o, *args,
+    return [os.path.join(tree, "build", "fm1-8p-render"), "-r", str(SR), "-t", "3000", "-v", str(voices), *o, *args,
             mid, path]

@@ -435,6 +435,18 @@ class RenderCommandTest(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("-v") + 1], play.group(1))
         self.assertEqual(play.group(1), "4")   # the device's 4 voices (Eric, 2026-11-15)
 
+    # #484: the scorecard also scores at 6 voices, PG-8X's fewest, beside the 4-voice headline, so a note that
+    # steals a sounding voice at 4 doesn't hide what a change does to the tone
+    def test_the_scorecard_renders_at_6_voices_when_asked(self):
+        import scorecard_cmd
+        cmd = scorecard_cmd.render_command("/t", [], "a.mid", "b.wav", offset_milli=125, voices=6)
+        self.assertEqual(cmd, [os.path.join("/t", "build", "fm1-8p-render"), "-r", "48000", "-t", "3000", "-v", "6",
+                               "-o", "125", "a.mid", "b.wav"])
+        self.assertEqual(scorecard_cmd.HEADLINE_VOICES, 4)
+        self.assertEqual(scorecard_cmd.VOICE_COUNTS, (4, 6))
+        with self.assertRaises(ValueError):
+            scorecard_cmd.render_command("/t", [], "a.mid", "b.wav", voices=5)
+
     # s12 (#382): each draw of ours is a render with DCO-2 started OFFSET thousandths of a cycle on (-o)
     def test_a_draw_renders_with_its_dco2_offset(self):
         import scorecard_cmd
@@ -523,6 +535,25 @@ class HistoryTest(unittest.TestCase):
         self.assertEqual([r["tone"] for r in self.sc.rows_for(self.path, "c1", "r", "u")], [1, 2, 3, 4, 5])
         self.assertIsNone(self.sc.rows_for(self.path, "c1", "r", "u", tones=[2, 3]))
         self.assertIn("no run on tones 2 3", self.sc.missing_base(self.path, "c1", "r", "u", tones=[3, 2]))
+
+    # #484: a run at 6 voices is its own ruler beside s15's 4: its rows say so, and a base is read at the head's
+    # voice count only. A row without "voices" (every s15 row before #484) is at 4.
+    def test_rows_for_never_mixes_4_and_6_voice_rows(self):
+        row = self.sc.tone_row("c1", "2026-12-17T09:00:00-05:00", 1, "A", {}, "r", voices=6)
+        self.assertEqual(row["voices"], 6)
+        self.assertEqual(self.sc.tone_row("c1", "2026-12-17T09:00:00-05:00", 1, "A", {}, "r")["voices"], 4)
+        old = {"schema": self.sc.SCHEMA, "kind": "tone", "commit": "c1", "ref": "r", "bank": "factory",
+               "date": "2026-12-17T08:00:00-05:00", "tone": 1}
+        six = dict(old, date="2026-12-17T10:00:00-05:00", tone=2, voices=6)
+        self.sc.append_rows(self.path, [old, six])
+        self.assertEqual([r["tone"] for r in self.sc.rows_for(self.path, "c1", "r")], [1])
+        self.assertEqual([r["tone"] for r in self.sc.rows_for(self.path, "c1", "r", voices=4)], [1])
+        self.assertEqual([r["tone"] for r in self.sc.rows_for(self.path, "c1", "r", voices=6)], [2])
+        self.assertIsNone(self.sc.rows_for(self.path, "c2", "r", voices=6))
+        with open(self.path, "w") as fh:
+            fh.write(json.dumps(old) + "\n")
+        self.assertIsNone(self.sc.rows_for(self.path, "c1", "r", voices=6))
+        self.assertIn("6 voices", self.sc.missing_base(self.path, "c1", "r", voices=6))
 
     # The 25 c line is exact: an osc2 25 c off a whole ratio is at the line, not over it (Codex on #288).
     def test_25_cents_off_a_whole_ratio_is_at_the_line_not_over(self):
@@ -639,6 +670,26 @@ class HistoryTest(unittest.TestCase):
         self.assertIn("tones moved", text)
         self.assertIn("20.0 → 30.0", text)
         self.assertIn("no base", self.sc.report(head, None))
+
+    # #484: the 6-voice report says it isn't the headline, and with the same commit's 4-voice rows shows what
+    # the 4 voices cost each tone (4-voice minus 6-voice spectral mean): the tones a steal hurts, by the data
+    def test_the_6_voice_report_is_labeled_and_shows_each_tones_4_voice_cost(self):
+        def full(rows):
+            for r in rows:
+                r.update({"spectral_db": {"v90": r["spectral_db_mean"]}, "timing_gap_ms": {},
+                          "pitch_cents": {"low": None, "high": None}})
+            return rows
+        six = full(self.rows([2.0, 1.0, 3.0]))
+        four = full(self.rows([2.05, 4.0, 3.5]))
+        text = self.sc.report(six, None, voices=6, four=four)
+        self.assertIn("6 voices", text.splitlines()[0])
+        self.assertIn("not the headline", text.splitlines()[0])
+        self.assertIn("4-voice cost", text)
+        self.assertIn("mean +1.18", text)                       # (0.05 + 3.0 + 0.5) / 3
+        self.assertIn("02 T2 +3.00, 03 T3 +0.50", text)          # over 0.1 dB, biggest first; T1's 0.05 isn't
+        self.assertNotIn("01 T1 +0.05", text)
+        self.assertNotIn("6 voices", self.sc.report(four, None))   # the headline report is as it was
+        self.assertIn("no 4-voice run", self.sc.report(six, None, voices=6))
 
     def test_the_latest_rows_of_a_commit_are_read_back(self):
         old = self.sc.tone_row("abc", "2026-11-12T01:00:00-05:00", 1, "T1", {"spectral_db_mean": 9.0}, "r1")
@@ -774,6 +825,54 @@ class RunTest(unittest.TestCase):
         self.assertNotEqual(k1, self.sc.tone_key([a], [b], man, True))
         self.assertNotEqual(k1, self.sc.tone_key([a], [a], man, False))
         self.assertNotEqual(k1, self.sc.tone_key([a], [a], dict(man, shifts_ticks=[0]), True))
+        self.assertNotEqual(k1, self.sc.tone_key([a], [b], man, True, voices=6))   # #484: never a 4-voice score
+        self.assertEqual(self.sc.tone_key([a], [b], man, True), self.sc.tone_key([a], [b], man, True, voices=4))
+
+    # #484: a run at 6 voices renders ours at 6 against the same reference and says so in every row. The
+    # reference here is ours at 4, so a tone whose chord a later note steals at 4 reads apart at 6
+    def test_a_run_at_6_voices_renders_at_6_and_its_rows_say_so(self):
+        import subprocess
+        import scorecard_cmd
+        seen = []
+        real = subprocess.run
+        def spy(cmd, *a, **k):
+            if cmd and str(cmd[0]).endswith("fm1-8p-render"):
+                seen.append(cmd[cmd.index("-v") + 1])
+            return real(cmd, *a, **k)
+        subprocess.run = spy
+        try:
+            rows = self.sc.run(self.repo, "deadbee", self.ref, os.path.join(self.tmp.name, "h6.jsonl"),
+                               work=os.path.join(self.tmp.name, "w6"), voices=6, tones=[1, 17])
+        finally:
+            subprocess.run = real
+        self.assertEqual(set(seen), {"6"})
+        self.assertEqual(len(seen), 2 * len(scorecard_cmd.OFFSETS_MILLI))
+        self.assertEqual({r["voices"] for r in rows}, {6})
+        self.assertIsNone(self.sc.rows_for(os.path.join(self.tmp.name, "h6.jsonl"), "deadbee", rows[0]["ref"],
+                                           tones=[1, 17]))
+        self.assertEqual(len(self.sc.rows_for(os.path.join(self.tmp.name, "h6.jsonl"), "deadbee", rows[0]["ref"],
+                                              tones=[1, 17], voices=6)), 2)
+
+    # #484: the command line scores at --voices 6 and reads its 4-voice cost from the same commit's 4-voice run
+    def test_the_command_line_scores_at_6_voices_beside_the_4_voice_run(self):
+        import contextlib
+        import io
+        hist = os.path.join(self.tmp.name, "hm.jsonl")
+        common = ["--tree", self.repo, "--ref", self.ref, "--history", hist, "--tones", "1", "17"]
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.sc.main(common + ["--commit", "c4", "--work", os.path.join(self.tmp.name, "wm4")])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.sc.main(common + ["--commit", "c4", "--work", os.path.join(self.tmp.name, "wm6"), "--voices", "6"])
+        text = out.getvalue()
+        self.assertIn("ours at 6 voices: not the headline", text)
+        self.assertIn("4-voice cost (spectral dB, 4 voices minus 6): mean", text)
+        with open(hist) as fh:
+            got = [json.loads(line) for line in fh]
+        self.assertEqual(sorted(r["voices"] for r in got), [4, 4, 6, 6])
+        with self.assertRaises(SystemExit):
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.sc.main(common + ["--commit", "c5", "--voices", "5"])
 
     def test_a_row_says_which_draws_it_was_scored_over(self):
         rows = self.sc.run(self.repo, "deadbee", self.ref, os.path.join(self.tmp.name, "hd.jsonl"),
@@ -907,6 +1006,33 @@ class RunTest(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)
         self.assertIn(os.path.join(env["FM1_REF"], "pg8x", "scorecard", "v5"), r.stderr)
+
+    def run_sh_with_a_stub(self, env_extra):
+        """tools/scorecard.sh on HEAD with a stub for the scorecard's Python, which logs its arguments: [argv]."""
+        import subprocess
+        ref = os.path.join(self.tmp.name, "shref")
+        os.makedirs(ref, exist_ok=True)
+        with open(os.path.join(ref, "manifest.json"), "w") as fh:
+            fh.write("{}")
+        log, stub = os.path.join(self.tmp.name, "stub.log"), os.path.join(self.tmp.name, "stub.sh")
+        with open(stub, "w") as fh:
+            fh.write('#!/bin/sh\nshift 2\necho "$*" >>"%s"\n' % log)   # (drops -B and scorecard.py)
+        os.chmod(stub, 0o755)
+        if os.path.exists(log):
+            os.remove(log)
+        env = dict(os.environ, SCORECARD_REF=ref, SCORECARD_PYTHON=stub, **env_extra)
+        r = subprocess.run(["sh", os.path.join(self.repo, "tools", "scorecard.sh"), "HEAD"], env=env,
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(log) as fh:
+            return [line.split() for line in fh]
+
+    # #484: tools/scorecard.sh scores at 4 voices, the headline, then at 6 beside it; SCORECARD_VOICES picks
+    def test_scorecard_sh_scores_at_4_then_6_voices(self):
+        runs = self.run_sh_with_a_stub({})
+        self.assertEqual([a[a.index("--voices") + 1] for a in runs], ["4", "6"])
+        runs = self.run_sh_with_a_stub({"SCORECARD_VOICES": "4"})
+        self.assertEqual([a[a.index("--voices") + 1] for a in runs], ["4"])
 
     def test_a_reference_made_from_other_midi_is_refused(self):
         import json

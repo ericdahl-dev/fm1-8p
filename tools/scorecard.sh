@@ -21,6 +21,9 @@
 #                       Keep a bank that isn't ours out of this repo. The parameter sweep is skipped then.
 #   SCORECARD_TONES     tone numbers in the bank ("2 3 11") to score only those: a fixed subset of a bank's
 #                       tones. Each row keeps its tone's number in the bank. Default: every tone.
+#   SCORECARD_VOICES    our voice counts to score at, in order (#484; default "4 6"): 4, the device's, is the
+#                       headline (s15); 6, PG-8X's fewest, is read beside it, where no note steals a sounding
+#                       voice, with each tone's 4-voice cost. Rows at one count never compare with the other's.
 #   BASE                a commit already in the history: prints the tones that moved against it.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -28,6 +31,8 @@ die() { echo "scorecard: $*" >&2; exit 2; }
 [ $# -ge 1 ] || die "usage: scorecard.sh COMMIT [BASE]"
 [ -n "${SCORECARD_REF:-}" ] || { [ -n "${FM1_REF:-}" ] && SCORECARD_REF=$FM1_REF/pg8x/scorecard/v5; } ||
     die "set SCORECARD_REF to the PG-8X reference folder (or FM1_REF: its pg8x/scorecard/v5)"
+voices=${SCORECARD_VOICES-4 6}
+case $voices in *[!46\ ]*|"") die "SCORECARD_VOICES: 4, 6 or \"4 6\" (got $voices)" ;; esac
 case ${SCORECARD_TONES:-} in *[!0-9\ ]*) die "SCORECARD_TONES: tone numbers, as \"2 3 11\" (got ${SCORECARD_TONES})" ;; esac
 [ -f "$SCORECARD_REF/manifest.json" ] || die "$SCORECARD_REF: no manifest.json (the PG-8X reference: v5)"
 c=$(git -C "$ROOT" rev-parse --verify --quiet "$1^{commit}") || die "$1: not a commit"
@@ -51,8 +56,14 @@ if [ -n "${SCORECARD_MATCH:-}" ] && [ -z "${SCORECARD_BANK:-}" ]; then
     match="--match $W/match"
 fi
 cache=${SCORECARD_CACHE-$ROOT/build/scorecard/cache}   # (set and empty: no cache)
-# shellcheck disable=SC2086 # $match is two words or none; SCORECARD_TONES splits into its tone numbers
-${SCORECARD_PYTHON:-python3} -B "$ROOT/tools/scorecard.py" --tree "$W/src" --commit "$s" --ref "$SCORECARD_REF" \
-    --history "${SCORECARD_HISTORY:-$ROOT/build/scorecard/history.jsonl}" --work "$W/work${SCORECARD_BANK_NAME:+-$SCORECARD_BANK_NAME}" $match \
-    ${SCORECARD_BANK:+--bank "$SCORECARD_BANK" --bank-name "${SCORECARD_BANK_NAME:?set SCORECARD_BANK_NAME}"} \
-    ${b:+--base "$b" --root "$ROOT"} ${cache:+--cache "$cache"} ${SCORECARD_TONES:+--tones $SCORECARD_TONES}
+rc=0
+for v in $voices; do
+    # shellcheck disable=SC2086 # $match is two words or none; SCORECARD_TONES splits into its tone numbers
+    ${SCORECARD_PYTHON:-python3} -B "$ROOT/tools/scorecard.py" --tree "$W/src" --commit "$s" --ref "$SCORECARD_REF" \
+        --history "${SCORECARD_HISTORY:-$ROOT/build/scorecard/history.jsonl}" --work "$W/work${SCORECARD_BANK_NAME:+-$SCORECARD_BANK_NAME}" $match \
+        ${SCORECARD_BANK:+--bank "$SCORECARD_BANK" --bank-name "${SCORECARD_BANK_NAME:?set SCORECARD_BANK_NAME}"} \
+        ${b:+--base "$b" --root "$ROOT"} ${cache:+--cache "$cache"} ${SCORECARD_TONES:+--tones $SCORECARD_TONES} \
+        --voices "$v" || { r=$?; [ "$r" -eq 2 ] || exit "$r"; rc=2; }   # (2: no base at that count; go on)
+    match=   # the parameter rows once, with the first count's run
+done
+exit "$rc"
