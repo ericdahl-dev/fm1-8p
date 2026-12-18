@@ -41,8 +41,11 @@ void inst_host_key_base(int32_t note) { rec_put(REC_KEY_BASE, (uint32_t)note, 0,
 void inst_host_sense(uint32_t curve) { rec_put(REC_SENSE, curve, 0, 0); }
 static inst inst_i;
 /* a paint: the full flag, the theme the screen is in as it paints, and the parts it drew. It takes
- * them as draw.c's does (ui_take_full when full, else ui_band, which runs ui_take), all at once */
-static uint32_t rec_pending;
+ * them with draw.c's calls (ui_take_full when full, else ui_band, which runs ui_take, and the roll's
+ * columns), but all bands at once and with no blit wait: on the device a part waits for the panel, so
+ * what a test sees on one pass may land passes later there. rec_busy_after_full: a paint that drew a
+ * FULL band leaves the paint busy (not idle), as draw.c's multi-part bands do. */
+static uint32_t rec_pending, rec_busy_after_full;
 void inst_host_paint(uint32_t full)
 {
     uint32_t drawn = 0, b, n;
@@ -51,12 +54,14 @@ void inst_host_paint(uint32_t full)
     for (n = 0; n < 64u && (b = ui_band(&inst_i.u, &rec_pending, rec_ms)) != 0; n++) {
         drawn |= b;
         if (b == UI_D_SLOT && ui_screen(&inst_i.u) == UI_SCREEN_SEQ) {   /* the roll's columns, as draw.c */
-            uint32_t roll = ui_seq_roll_take(&inst_i.u);
+            uint32_t raw = ui_seq_roll_take(&inst_i.u), roll = raw;
             if (ui_seq_roll_fit(&inst_i.u))
                 roll = 0xFFFFu, (void)ui_seq_roll_take(&inst_i.u);
-            rec_put(REC_ROLL, roll, 0, 0);
+            rec_put(REC_ROLL, roll, raw, 0);
         }
     }
+    if (rec_busy_after_full && (drawn & UI_D_FULL))
+        rec_idle = 0;
     rec_put(REC_PAINT, full, ui_theme_shown(&inst_i.u), drawn);
 }
 uint32_t inst_host_paint_idle(void) { return rec_idle; }
@@ -108,6 +113,7 @@ static void inst_setup(void)
     rec_ms = 1000;
     rec_ticks = 0;
     rec_idle = 1;
+    rec_busy_after_full = 0;
     TT_CHECK_EQ(inst_init(&inst_i, 0, 0), 0);
     rec_reset();
 }
@@ -124,6 +130,7 @@ static void inst_setup_with(const uint8_t *pairs, uint32_t n)
     rec_ms = 1000;
     rec_ticks = 0;
     rec_idle = 1;
+    rec_busy_after_full = 0;
     TT_CHECK_EQ(inst_init(&inst_i, 0, &set_fake_io), 0);
     inst_pass(&inst_i, 0);
     rec_reset();
@@ -152,8 +159,9 @@ static void inst_tap(uint32_t button, uint32_t ms)
     inst_panel(&inst_i, UI_EV_BTN_UP | button, 0);
 }
 
-/* GLO: page (0: G11..G14, 1: G21..G24, 2: G31..G34) knob (UI_ENC_KNOB1..4) turned clicks at ms, then
- * back where it came from */
+/* GLO: SELECT walked page pages on from the page GLO opens on (on a fresh instrument 0, so 0: G11..G14,
+ * 1: G21..G24, 2: G31..G34; GLO keeps its page when it closes, so a second call walks from there), knob
+ * (UI_ENC_KNOB1..4) turned clicks at ms, then back where it came from */
 static void inst_glo_turn(uint32_t page, uint32_t knob, int32_t clicks, uint32_t ms)
 {
     inst_tap(UI_BTN_GLO, ms);
@@ -279,7 +287,8 @@ TT_TEST(inst_key_taken_by_the_keypad_makes_no_sound)
     TT_CHECK(play_silent(inst_play(&inst_i)));
 }
 
-/* A key the panel takes (a step key in SEQ view: no sound) still moves the key LEDs: the cursor's */
+/* A key the panel takes (a step key in SEQ view: no sound) still moves the key LEDs: the cursor leaves
+ * step 1's key */
 TT_TEST(inst_key_taken_by_the_panel_sends_its_leds)
 {
     inst_setup_played();
@@ -287,7 +296,8 @@ TT_TEST(inst_key_taken_by_the_panel_sends_its_leds)
     rec_reset();
     inst_key_at(SEQ_WK[4], 1, 100, 1100);                     /* C4: step 5 */
     TT_CHECK_EQ(rec_count(REC_MIDI), 0u);
-    TT_CHECK(rec_count(REC_KEY_LED) > 0u);
+    TT_CHECK_EQ(rec_count(REC_KEY_LED), 1u);
+    TT_CHECK_EQ(rec_nth(REC_KEY_LED, 0)->a, SEQ_WK[0]);
 }
 
 /* ---------------------------------------------------------------- panel */
@@ -611,8 +621,9 @@ TT_TEST(inst_full_pass_sends_every_led_then_paints)
     }
 }
 
-/* A pass that isn't full paints first, then sends the LED changes the paint's time made (PLAY's beat):
- * an LED goes out after the paint, never before it */
+/* A pass that isn't full paints first, then sends the LED changes (page_leds compares after ui_take, which
+ * sets the EDIT compare and leaves SAVE or GLO): here PLAY's beat, an LED that goes out after the paint,
+ * never before it */
 TT_TEST(inst_pass_sends_led_changes_after_the_paint)
 {
     uint32_t i, paint_at = REC_MAX, led_at = REC_MAX, k;
@@ -632,6 +643,7 @@ TT_TEST(inst_pass_sends_led_changes_after_the_paint)
                 if (rec[i].kind == REC_PAINT)
                     paint_at = i;
     }
+    rec_none_lost();
     TT_CHECK(led_at != REC_MAX);
     TT_CHECK(paint_at != REC_MAX && paint_at < led_at);
 }
@@ -684,13 +696,13 @@ TT_TEST(seq_roll_redraws_whole_when_the_next_pattern_takes_over)
     inst_pass(&inst_i, 0);                                    /* (drawn up to here) */
     inst_render_to(0);                                        /* the pass ends: 12 plays */
     rec_reset();
-    rec_ms = 1350;
+    rec_ms = 1300 + UI_FRAME_MS;
     inst_pass(&inst_i, 0);
     TT_CHECK_EQ(pattern_running(play_patterns(p), 0), 1u);
     TT_CHECK_EQ(rec_count(REC_PAINT), 1u);
     d = rec_nth(REC_PAINT, 0)->c;
     TT_CHECK(d & UI_D_FOCUS);
-    TT_CHECK(rec_nth(REC_ROLL, 0) && rec_nth(REC_ROLL, 0)->a == 0xFFFFu);
+    TT_CHECK(rec_nth(REC_ROLL, 0) && rec_nth(REC_ROLL, 0)->b == 0xFFFFu);   /* (taken: before any refit) */
 }
 
 /* ---------------------------------------------------------------- the boot passes */
@@ -701,6 +713,7 @@ static void inst_setup_flash(void)
     rec_reset();
     rec_ms = 1000;
     rec_idle = 1;
+    rec_busy_after_full = 0;
     TT_CHECK_EQ(inst_init(&inst_i, &store_fake_io, 0), 0);
     rec_reset();
 }
@@ -721,6 +734,21 @@ TT_TEST(inst_boot_reads_a_bank_only_while_the_paint_is_idle)
     TT_CHECK_EQ(rec_count(REC_PAINT), 2u);
     inst_pass_at(1000 + UI_FRAME_MS);                         /* the next frame draws the load bar */
     TT_CHECK(rec_nth(REC_PAINT, 2) && (rec_nth(REC_PAINT, 2)->c & UI_D_FOOT));
+}
+
+/* A paint that began a band of several parts (the boot screen's first, FULL) leaves no idle: no bank is
+ * read in that pass, only once the parts are drawn */
+TT_TEST(inst_boot_reads_no_bank_after_a_paint_that_began_a_band)
+{
+    play *p = inst_play(&inst_i);
+    inst_setup_flash();
+    rec_busy_after_full = 1;
+    inst_pass(&inst_i, 0);                                    /* idle going in; the paint draws FULL */
+    TT_CHECK(rec_nth(REC_PAINT, 0) && (rec_nth(REC_PAINT, 0)->c & UI_D_FULL));
+    TT_CHECK_EQ(play_store_progress(p), 0u);
+    rec_idle = 1;                                             /* its parts drawn */
+    inst_pass_at(1000 + UI_FRAME_MS);
+    TT_CHECK_EQ(play_store_progress(p), 1u);
 }
 
 /* A full request (the host's) is painted first: no bank is read in that pass */
@@ -851,8 +879,9 @@ TT_TEST(inst_data_file_end_logs_its_slot_and_tones)
     uint32_t n;
     inst_setup_read();
     n = syx_tones(syx_file, 0, 3);
-    TT_CHECK_EQ(inst_send(syx_file, n, 11, 256), SYX_OK);
+    TT_CHECK_EQ(inst_send(syx_file, n, 13, 256), SYX_OK);   /* into A13 */
     TT_CHECK_EQ(rec_count(REC_LOG), 2u);
+    TT_CHECK_EQ(rec_nth(REC_LOG, 0)->a, 2u);                 /* A13: slot 2 */
     TT_CHECK_EQ(rec_nth(REC_LOG, 1)->a, 3u);                 /* tones */
 }
 
@@ -897,6 +926,7 @@ static void run_instrument_tests(void)
     TT_RUN(settings_glo_change_saves_and_loads_back);
     TT_RUN(seq_roll_redraws_whole_when_the_next_pattern_takes_over);
     TT_RUN(inst_boot_reads_a_bank_only_while_the_paint_is_idle);
+    TT_RUN(inst_boot_reads_no_bank_after_a_paint_that_began_a_band);
     TT_RUN(inst_boot_paints_a_full_request_before_a_bank);
     TT_RUN(inst_boot_ends_once_the_banks_are_read);
     TT_RUN(inst_release_sends_one_stop);
