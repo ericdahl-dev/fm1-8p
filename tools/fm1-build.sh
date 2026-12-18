@@ -7,7 +7,7 @@
 #   fetch      download fm1-dock, the JieLi toolchain and the AC79 SDK files into $FM1_DEPS
 #              (default build/fm1-deps) and check each against firmware/pins.env; each download
 #              is tried up to 5 times, the waits doubling from 2 s (FM1_FETCH_TRIES, FM1_FETCH_BACKOFF)
-#   fetch-emu  the same for fm1-emu (emu and emu-play fetch it themselves when missing)
+#   fetch-emu  the same for fm1-emu (emu, emu-play, emu-save and emu-pattern fetch it themselves when missing)
 #   build      the synth (FM1-8P) and the CPU test, each as a .dock (USB deploy) and a solo .fwsc,
 #              (FM1_DEBUG=1: the debug variant, with timing in the log; FM1_THEME=night: Night Panel)
 #              into build/fm1/
