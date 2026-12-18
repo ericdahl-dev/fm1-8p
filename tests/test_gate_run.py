@@ -262,6 +262,17 @@ class HostCcToolsTest(unittest.TestCase):
         self.tool("ld.alt", "# rebuilt\n")
         self.assertNotEqual(R.host_cc(env), a)
 
+    def test_a_linker_path_in_cflags_is_found_in_the_tree(self):
+        tree = os.path.join(self.d, "tree")
+        gcc = self.driver()
+        for flag in ("-fuse-ld=", "--ld-path="):
+            ld = self.tool("myld", folder=os.path.join(tree, "tools"))
+            env = dict(self.env(gcc), CFLAGS=flag + "tools/myld")
+            a = R.host_cc(env, tree)
+            self.assertIn(R.G.binary_identity(ld), a, flag)
+            self.tool("myld", "# rebuilt\n", folder=os.path.join(tree, "tools"))
+            self.assertNotEqual(R.host_cc(env, tree), a, flag)
+
     def test_a_toolchain_path_with_a_space_is_a_path(self):
         cc1 = self.tool("cc1", folder=os.path.join(self.d, "Xcode 16.app"))
         gcc = self.driver(progs={"cc1": cc1})

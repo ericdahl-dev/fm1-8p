@@ -157,8 +157,9 @@ def host_cc(env, tree=None):
     - a wrapper (WRAPPERS) by its binary, then the compiler named after it, found on CCACHE_PATH for
       ccache when that is set (and its value in the key);
     - the driver's cc1, as, ld, collect2 and libgcc, asked with CFLAGS (-B and -m32 choose them), and the
-      linker CFLAGS' -fuse-ld picks (ld.<name>, or its path), by path and hash; a bare name is looked up
-      on PATH as the driver does, "absent" when not found, so installing one changes the key.
+      linker CFLAGS' -fuse-ld or --ld-path picks (ld.<name>, or its path, from the tree when relative),
+      by path and hash; a bare name is looked up on PATH as the driver does, "absent" when not found,
+      so installing one changes the key.
     System headers and the shared libraries a compiler loads are not hashed. OSError when the compiler
     is not there or can't be read, or when the driver fails a print flag or prints something that isn't
     a program's name or path."""
@@ -214,9 +215,11 @@ def host_cc(env, tree=None):
         else:
             found = shutil.which(out, path=PATH)
         parts.append(f"{name} {G.binary_identity(found) if found else 'absent'}")
-    if fuse and "/" in fuse[-1]:
-        ld = fuse[-1] if os.path.isfile(fuse[-1]) else None
-        parts.append(f"fuse-ld {G.binary_identity(ld) if ld else 'absent'}")
+    for opt in ("-fuse-ld=", "--ld-path="):      # (a linker by path: from the tree when relative)
+        given = [f[len(opt):] for f in flags if f.startswith(opt)]
+        if given and (opt == "--ld-path=" or "/" in given[-1]):
+            ld = given[-1] if os.path.isabs(given[-1]) or tree is None else os.path.join(tree, given[-1])
+            parts.append(f"{opt.strip('-=')} {G.binary_identity(ld) if os.path.isfile(ld) else 'absent'}")
     return "; ".join(parts)
 
 
