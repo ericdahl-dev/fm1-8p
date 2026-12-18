@@ -30,12 +30,15 @@ static void reach_ends(const ui_slot *s, int32_t *lo, int32_t *hi)
                     *lo = s->order[j];
                 *hi = s->order[j];
             }
-    } else if (s->how == UI_HOW_TIME || s->how == UI_HOW_RATE) {   /* its table's ends, in range */
+    } else if (s->how == UI_HOW_TIME || s->how == UI_HOW_RATE) {   /* its table's ends, in range, or the
+                                                 * stored patch's value past them (a stop of its own, #413) */
         uint32_t n = s->how == UI_HOW_TIME ? ui_time_count() : ui_rate_count();
         int32_t a = s->how == UI_HOW_TIME ? ui_time_at(0) : ui_rate_at(0);
-        int32_t b = s->how == UI_HOW_TIME ? ui_time_at(n - 1u) : ui_rate_at(n - 1u);
+        int32_t b = s->how == UI_HOW_TIME ? ui_time_at(n - 1u) : ui_rate_at(n - 1u), st = ui_p.stored[s->id];
         *lo = a < in->min ? in->min : a;
         *hi = b > in->max ? in->max : b;
+        *lo = st < *lo ? st : *lo;
+        *hi = st > *hi ? st : *hi;
     } else if (s->how == UI_HOW_SIZE) {         /* a depth's size: 0 up to its top */
         *lo = 0;
         *hi = in->max;
