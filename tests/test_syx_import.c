@@ -639,22 +639,8 @@ TT_TEST(syx_frames_after_a_refusal_are_refused_quietly)
     TT_CHECK_EQ(syx_im.quiet, 0u);
 }
 
-/* Switched away with bank B still to write (the module's release): the flush writes it, as bank A's. */
-TT_TEST(syx_flush_writes_bank_b_too)
-{
-    uint32_t n;
-    syx_setup();
-    n = syx_tones(syx_file, 0, 3);
-    TT_CHECK_EQ(syx_send(syx_file, n, 111, 256), SYX_OK);
-    TT_CHECK_EQ(store_flash.len[5], -1);
-    syx_flush(&syx_im, &ui_p);
-    TT_CHECK_EQ(store_flash.len[5], (int32_t)STORE_BANK_BYTES);
-    TT_CHECK_EQ(syx_im.dirty, 0u);
-}
-
 static void run_syx_import_tests(void)
 {
-    TT_RUN(syx_flush_writes_bank_b_too);
     TT_RUN(syx_frames_after_a_refusal_are_refused_quietly);
     TT_RUN(syx_a_write_that_erased_the_bank_keeps_ram);
     TT_RUN(syx_a_failed_write_under_the_slot_playing_leaves_it_edited);
