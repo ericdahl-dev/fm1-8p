@@ -21,8 +21,9 @@ def _dirs(tree):
 def render_key(tree, root, midi, cc, env):
     """The key `tree`'s renders are kept by: its sources, the case list it was rendered by (root's
     tools/gate_cases.py), every MIDI file of the run (the folder `midi`), the host compiler (`cc`:
-    host_cc()'s version line, path and hash) and what `env` gives make for it: CC and CFLAGS (the
-    Makefile's ?=, so unset is not empty). ValueError for no source or no MIDI; OSError for a file it can't read."""
+    host_cc(): its version line, path and hash, a wrapper's, and its cc1, as, ld and libgcc) and what
+    `env` gives make for it: CC and CFLAGS (the Makefile's ?=, so unset is not empty). ValueError for no
+    source or no MIDI; OSError for a file it can't read."""
     have, toggles = _dirs(tree)
     toggles.update({n: "set: " + env[n] if n in env else "unset" for n in ("CC", "CFLAGS")})   # (no value is "unset")
     names = sorted(os.listdir(midi))
@@ -143,17 +144,51 @@ def clip_records(base, head):
     return records, lines
 
 
-def host_cc(env):
-    """The host compiler: CC as make takes it (the Makefile's CC ?= cc), found on env's PATH, by its version
-    line and the binary itself (another cc, or one rebuilt, with the same version line is another compiler:
-    #322). OSError when it is not there or can't be read."""
+WRAPPERS = ("ccache", "sccache", "distcc")     # (CC's first word that runs the compiler after it, #480)
+DRIVER_PARTS = ("-print-prog-name=cc1", "-print-prog-name=as", "-print-prog-name=ld", "-print-libgcc-file-name")
+
+
+def host_cc(env, tree=None):
+    """The host compiler: CC as make takes it (the Makefile's CC ?= cc) in `tree` (gate.sh runs make -C
+    TREE, so a relative CC is the tree's), found on env's PATH, by its version line and the binary itself
+    (another cc, or one rebuilt, with the same version line is another compiler: #322). Behind it (#480):
+    a wrapper (WRAPPERS) by its binary and then the compiler it runs; the driver's cc1, as, ld and libgcc
+    by path and hash, each "absent" when the driver can't find it, so installing one changes the key.
+    System headers are not hashed. OSError when the compiler is not there or can't be read."""
     import shlex
     import shutil
     argv = shlex.split(env.get("CC") or "cc")
-    path = shutil.which(argv[0], path=env.get("PATH")) if argv else None
+    PATH = env.get("PATH")
+
+    def find(word):
+        if "/" in word:
+            path = word if os.path.isabs(word) or tree is None else os.path.join(tree, word)
+            return path if os.path.isfile(path) and os.access(path, os.X_OK) else None
+        return shutil.which(word, path=PATH)
+
+    parts = []
+    if argv and os.path.basename(argv[0]) in WRAPPERS:
+        wrapper = find(argv[0])
+        if wrapper is None:
+            raise OSError(f"{argv[0]}: no such compiler wrapper")
+        parts.append(f"wrapper {G.binary_identity(wrapper)}")
+        argv = argv[1:]
+        if not argv or argv[0].startswith("-"):
+            raise OSError(f"{os.path.basename(wrapper)}: no compiler after it in CC")
+    path = find(argv[0]) if argv else None
     if path is None:
         raise OSError(f"{argv[0] if argv else 'CC'}: no such compiler")
-    return f"{G.tool_version([path] + argv[1:] + ['--version'])}; {G.binary_identity(path)}"
+    parts.insert(0, f"{G.tool_version([path] + argv[1:] + ['--version'])}; {G.binary_identity(path)}")
+    for flag in DRIVER_PARTS:
+        name = flag.split("=", 1)[1] if "=" in flag else "libgcc"
+        try:
+            out = G.tool_version([path] + argv[1:] + [flag])
+        except OSError:
+            out = ""
+        found = (out if os.path.isabs(out) and os.path.isfile(out) else None) if "/" in out else \
+            (shutil.which(out, path=PATH) if out and " " not in out else None)
+        parts.append(f"{name} {G.binary_identity(found) if found else 'absent'}")
+    return "; ".join(parts)
 
 
 def _put(path, records, mode="w"):
@@ -188,7 +223,7 @@ def main(argv):
     cmd, a = argv[1], argv[2:]
     try:
         if cmd == "render-key":
-            print(render_key(a[0], a[1], a[2], host_cc(os.environ), os.environ))
+            print(render_key(a[0], a[1], a[2], host_cc(os.environ, a[0]), os.environ))
             return 0
         if cmd == "cpu-key":
             with open(a[3]) as f:
