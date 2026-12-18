@@ -82,6 +82,11 @@ inst=$(abspath firmware/instrument.c)
 expect_ok "firmware/fm1_8p links the instrument last" \
     sh -c 'sed -n "s/^sources =//p" "$1" | tr " " "\n" | grep . | tail -1 | grep -qx "$2"' sh "$T/staged/fm1_8p/module.cfg" "$inst"
 expect_ok "... at -Os" grep -qx "cflags $inst = -Os" "$T/staged/fm1_8p/module.cfg"
+# The UI CPU rows' module drives the instrument as the device does (#457): it links it last too, at -Os.
+stage_module firmware/fm1_8p_cpu_ui "$T/staged/fm1_8p_cpu_ui" engine >/dev/null 2>&1
+expect_ok "firmware/fm1_8p_cpu_ui links the instrument last" \
+    sh -c 'sed -n "s/^sources =//p" "$1" | tr " " "\n" | grep . | tail -1 | grep -qx "$2"' sh "$T/staged/fm1_8p_cpu_ui/module.cfg" "$inst"
+expect_ok "... at -Os" grep -qx "cflags $inst = -Os" "$T/staged/fm1_8p_cpu_ui/module.cfg"
 
 # The symbol check runs the pinned toolchain's own nm, so check_inputs requires it.
 mkdir -p "$T/tc-nonm/pi32v2/bin"
