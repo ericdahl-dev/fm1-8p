@@ -7,7 +7,7 @@
  *          note on and off, sustain (CC 64), all sound / notes off (CC 120 / 123), pitch bend, and
  *          every parameter on its CC (the CC map, docs/ui/interaction.md), and program change (G41);
  *          on G11's channel. With fm1-dock's LOCAL OFF the keys only go out as MIDI: the module hears
- *          them only as MIDI in, if they come back (fm1-dock 9e6e08e, dock.c:386).
+ *          them only as MIDI in, if they come back (fm1-dock 7b2351d, input.c:237, in_synth).
  *   pages  ENV opens page 5A VCF (docs/ui/interaction.md), HPF, CUTOFF, RES and LFO on KNOB1-4, and
  *          again 5B, ENV, KEY, DYNAMICS and MODE; a tap of EDIT or HOME goes back to PLAY. The keys
  *          play on every page.
