@@ -489,18 +489,20 @@ static int render_plain(fm_voice *v, const fm_voice_mod *m, int32_t *mix,
     if (osc_chunk_safe(v) && frames) {
         /* the note plays the whole chunk: the oscillators all at once */
         FM_FAR(fm_osc_pair_render)(&v->osc, osc, frames);
-        for (i = 0; i < frames; i++)
-            mix[i] += (int32_t)(((int64_t)osc[i] * fm_env_step(&v->amp_env)) >> 30);
-        last = osc[frames - 1];
+        for (i = 0; i < frames; i++) {
+            last = fm_vfilter_rolloff(&v->vf, osc[i]);
+            mix[i] += (int32_t)(((int64_t)last * fm_env_step(&v->amp_env)) >> 30);
+        }
     } else for (i = 0; i < frames; i++) {
         int32_t level;
         if (v->amp_env.stage == FM_ENV_IDLE) break; /* the release ended */
         level = fm_env_step(&v->amp_env);
-        /* the wire: the pair peaks at 2.0 (both levels full; a ring's up to 3.5, held at 4.0),
-         * within the filter's hold (+-8.0), sync and cross-mod included
-         * (extreme_osc_settings_stay_bounded_and_release,
-         * max_xmod_and_sync_stay_in_range) */
-        last = FM_FAR(fm_osc_pair_next)(&v->osc);
+        /* the wire: the pair peaks at 2.0 (both levels full; a ring's up to 3.5, held at 4.0), sync
+         * and cross-mod included, inside the rolloff's 16.0 precondition (fm_filter_rolloff); the
+         * rolloff's output can swing past the pair's peak (a step against its held state, at most
+         * twice a stage), and the mix and the output's soft clip take it from there
+         * (extreme_osc_settings_stay_bounded_and_release, max_xmod_and_sync_stay_in_range) */
+        last = fm_vfilter_rolloff(&v->vf, FM_FAR(fm_osc_pair_next)(&v->osc));
         /* Q8.24 * Q1.30 -> Q8.24 */
         mix[i] += (int32_t)(((int64_t)last * level) >> 30);
     }

@@ -1,6 +1,7 @@
 #include <stdlib.h>
 /* Engine behavior tests, through the public interface only. */
 #include "../engine/fm1_8p.h"
+#include "../engine/output.h"
 
 #define RATE 44100u
 
@@ -224,16 +225,36 @@ TT_TEST(block_size_does_not_change_output)
 }
 
 /*
+ * The output's soft clip holds at SOFT_CLIP_HOLD (31642, and -31643 going down) at the engine's own level,
+ * however far past full scale its input goes, so "no sample reaches the hold" (the bound tests, #464) is a
+ * check a sample can fail, where "under full scale" was not.
+ */
+TT_TEST(soft_clip_holds_short_of_the_rails)
+{
+    static const int32_t in[4] = { 1 << 26, 1 << 28, -(1 << 26), -(1 << 28) };
+    int16_t out[8];
+    fm_out_block(out, in, NULL, 4, 0);
+    TT_CHECK_EQ(out[0], SOFT_CLIP_HOLD);
+    TT_CHECK_EQ(out[2], SOFT_CLIP_HOLD);
+    TT_CHECK_EQ(out[4], -SOFT_CLIP_HOLD - 1);
+    TT_CHECK_EQ(out[6], -SOFT_CLIP_HOLD - 1);
+}
+
+/*
  * Division by zero does not trap on the FM-1's CPU (it returns garbage),
  * so every divisor must be non-zero by construction. Here the desktop
  * would trap (SIGFPE) on any division by zero, and the output must stay
  * bounded and fall silent after release at every extreme.
  */
+/* #464: rolloff raises crest to PG's; Eric 12-16 accepted soft-clip use (option A). Samples past the knee in
+ * extreme notes: 786 (main before the rolloff: 0), pinned within 3 %. */
+#define KNEE_PIN_EXTREME_LO 762u
+#define KNEE_PIN_EXTREME_HI 810u
 TT_TEST(extreme_settings_stay_bounded_and_release)
 {
     static const uint32_t rates[] = { 8000, 11025, 44100, 192000 };
     static const uint8_t notes[] = { 0, 1, 60, 126, 127 };
-    size_t r, n, i;
+    size_t r, n, i, knee = 0;
     for (r = 0; r < sizeof rates / sizeof rates[0]; r++) {
         for (n = 0; n < sizeof notes / sizeof notes[0]; n++) {
             int loud_after = 0;
@@ -244,7 +265,8 @@ TT_TEST(extreme_settings_stay_bounded_and_release)
             fm_engine_set_param(&eng, FM_PARAM_AMP_RELEASE_MS, 0);
             fm_engine_note_on(&eng, notes[n], 127);
             fm_engine_render(&eng, buf, 2000);
-            TT_CHECK(peak_abs(buf, 0, 2000) <= KNEE_LSB + 64);
+            TT_CHECK(peak_abs(buf, 0, 2000) < SOFT_CLIP_HOLD);
+            knee += past_knee(buf, 0, 2000);
             fm_engine_note_off(&eng, notes[n]);
             fm_engine_render(&eng, buf, 2000);
             for (i = 2; i < 2 * 2000; i++)
@@ -252,6 +274,9 @@ TT_TEST(extreme_settings_stay_bounded_and_release)
             TT_CHECK(!loud_after);
         }
     }
+    /* #464: rolloff raises crest to PG's; Eric 12-16 accepted soft-clip use (option A) */
+    printf("    extreme notes: %u samples past the knee\n", (unsigned)knee);
+    TT_CHECK(knee >= KNEE_PIN_EXTREME_LO && knee <= KNEE_PIN_EXTREME_HI);
     /* longest times at the highest rate: steps must not round to zero */
     TT_CHECK_EQ(fm_engine_init(&eng, 192000, 1), FM_OK);
     fm_engine_set_param(&eng, FM_PARAM_AMP_ATTACK_MS, 30000);
@@ -668,6 +693,10 @@ TT_TEST(uninitialized_engine_is_silent_and_does_not_divide_by_zero)
  * signed comparison (UBSan: sustain + step = 2^31). The level must end
  * up at the new sustain (full), never wrap negative or past full.
  */
+/* #464: rolloff raises crest to PG's; Eric 12-16 accepted soft-clip use (option A). Samples past the knee in
+ * the raised sustain: 292 (main before the rolloff: 0), pinned within 3 %. */
+#define KNEE_PIN_SUSTAIN_LO 283u
+#define KNEE_PIN_SUSTAIN_HI 301u
 TT_TEST(raising_sustain_mid_decay_does_not_overflow)
 {
     TT_CHECK_EQ(fm_engine_init(&eng, RATE, 1), FM_OK);
@@ -679,7 +708,10 @@ TT_TEST(raising_sustain_mid_decay_does_not_overflow)
     fm_engine_set_param(&eng, FM_PARAM_AMP_SUSTAIN, 1000);
     fm_engine_render(&eng, buf, 4410);
     TT_CHECK(peak_abs(buf, 2000, 4410) > 7500); /* -12 dB mix gain */
-    TT_CHECK(peak_abs(buf, 0, 4410) <= KNEE_LSB + 64);
+    TT_CHECK(peak_abs(buf, 0, 4410) < SOFT_CLIP_HOLD);
+    /* #464: rolloff raises crest to PG's; Eric 12-16 accepted soft-clip use (option A) */
+    printf("    sustain raised: %u samples past the knee\n", (unsigned)past_knee(buf, 0, 4410));
+    TT_CHECK(past_knee(buf, 0, 4410) >= KNEE_PIN_SUSTAIN_LO && past_knee(buf, 0, 4410) <= KNEE_PIN_SUSTAIN_HI);
 }
 
 TT_TEST(shortening_release_mid_release_takes_effect)
@@ -744,13 +776,16 @@ static int saws_peak(int32_t osc1, int32_t osc2)
  * gain's 3.17 dB (#102), within the 1 LSB of rounding: 16012. Retaken with
  * the source lowpass (#299), which takes the saw's top band off and with
  * it some of the overshoot at its fall: 15900 (-0.06 dB) at 44.1 kHz's
- * weight, 0.695.
+ * weight, 0.695. Retaken with each voice's sub-audio rolloff (#464, PG-8X's 12 dB/oct below about 10 Hz):
+ * it turns the phase of the saw's low harmonics, as PG-8X's does, so the same level peaks higher: 16809
+ * (+0.48 dB). The level itself does not move (48 kHz, gate, note 57: RMS -19.75 dBFS before, -19.76 after);
+ * the saw's peak over its RMS goes 4.75 to 5.22 dB, PG-8X's 5.73 at the same probe.
  */
 TT_TEST(output_makeup_is_6_db_below_the_knee)
 {
     int p = saws_peak(800, 0);
     printf("    one saw at level 800: peak %d (%.3f of full scale)\n", p, p / 32768.0);
-    TT_CHECK(abs(p - 15900) <= 1);
+    TT_CHECK(abs(p - 16809) <= 1);
 }
 
 /*
@@ -898,6 +933,7 @@ static void run_engine_tests(void)
     TT_RUN(output_shift_makes_the_output_louder_and_clamps_it);
     TT_RUN(all_notes_off_controller_releases_the_note);
     TT_RUN(block_size_does_not_change_output);
+    TT_RUN(soft_clip_holds_short_of_the_rails);
     TT_RUN(extreme_settings_stay_bounded_and_release);
     TT_RUN(uninitialized_engine_is_silent_and_does_not_divide_by_zero);
     TT_RUN(raising_sustain_mid_decay_does_not_overflow);

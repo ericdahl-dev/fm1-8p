@@ -225,11 +225,15 @@ TT_TEST(unison_note_changes_do_not_click)
  * and out of phase but can only reach the same ceiling. A retrigger to
  * another note on the way must not push past it either.
  */
+/* #464: rolloff raises crest to PG's; Eric 12-16 accepted soft-clip use (option A). Samples past the knee in
+ * the unison chords: 48776 (main before the rolloff: 0), pinned within 3 %. */
+#define KNEE_PIN_UNISON_LO 47312u
+#define KNEE_PIN_UNISON_HI 50240u
 TT_TEST(unison_at_full_velocity_never_clips)
 {
     static const int32_t spreads[] = { 0, 7, 100 };
     uint8_t voices;
-    size_t d;
+    size_t d, knee = 0;
     for (voices = 1; voices <= FM_MAX_VOICES; voices++) {
         for (d = 0; d < sizeof spreads / sizeof spreads[0]; d++) {
             size_t i;
@@ -243,11 +247,15 @@ TT_TEST(unison_at_full_velocity_never_clips)
             for (i = 0; i < 2 * PRATE; i++)
                 if (pbuf[i] >= 32767 || pbuf[i] <= -32767) clipped = 1;
             TT_CHECK(!clipped);
-            TT_CHECK(peak_abs(pbuf, 0, PRATE) <= KNEE_LSB);
+            TT_CHECK(peak_abs(pbuf, 0, PRATE) < SOFT_CLIP_HOLD);
+            knee += past_knee(pbuf, 0, PRATE);
             if (spreads[d] == 0)
                 TT_CHECK(peak_abs(pbuf, 0, PRATE) > 8192 * 9 / 10); /* -12 dB mix gain */
         }
     }
+    /* #464: rolloff raises crest to PG's; Eric 12-16 accepted soft-clip use (option A) */
+    printf("    unison chords: %u samples past the knee\n", (unsigned)knee);
+    TT_CHECK(knee >= KNEE_PIN_UNISON_LO && knee <= KNEE_PIN_UNISON_HI);
 }
 
 /*
@@ -382,11 +390,15 @@ static size_t play_random_modes(int16_t *out, uint8_t voices, uint32_t block,
     return done;
 }
 
+/* #464: rolloff raises crest to PG's; Eric 12-16 accepted soft-clip use (option A). Samples past the knee in
+ * random unison playing: 2488 (main before the rolloff: 0), pinned within 3 %. */
+#define KNEE_PIN_RANDOM_UNISON_LO 2413u
+#define KNEE_PIN_RANDOM_UNISON_HI 2563u
 TT_TEST(random_unison_playing_stays_within_its_voices_and_bounds)
 {
     static int16_t whole[2 * 400 * 100], blocked[2 * 400 * 100];
     static const uint8_t counts[] = { 1, 4, 6, 8 };
-    size_t c, i, n;
+    size_t c, i, n, knee = 0;
     for (c = 0; c < sizeof counts; c++) {
         int too_many = 0, clipped = 0;
         init_unison(counts[c], 20);
@@ -396,7 +408,8 @@ TT_TEST(random_unison_playing_stays_within_its_voices_and_bounds)
         for (i = 0; i < 2 * n; i++)
             if (whole[i] >= 32767 || whole[i] <= -32767) clipped = 1;
         TT_CHECK(!clipped);
-        TT_CHECK(peak_abs(whole, 0, n) <= KNEE_LSB);
+        TT_CHECK(peak_abs(whole, 0, n) < SOFT_CLIP_HOLD);
+        knee += past_knee(whole, 0, n);
         fm_engine_controller(&poly, 64, 0);
         fm_engine_controller(&poly, 123, 0);
         fm_engine_render(&poly, pbuf, PRATE / 10);
@@ -407,6 +420,9 @@ TT_TEST(random_unison_playing_stays_within_its_voices_and_bounds)
         play_random_modes(blocked, counts[c], 7, &too_many);
         TT_CHECK(memcmp(whole, blocked, sizeof whole) == 0);
     }
+    /* #464: rolloff raises crest to PG's; Eric 12-16 accepted soft-clip use (option A) */
+    printf("    random unison: %u samples past the knee\n", (unsigned)knee);
+    TT_CHECK(knee >= KNEE_PIN_RANDOM_UNISON_LO && knee <= KNEE_PIN_RANDOM_UNISON_HI);
 }
 
 /* Renders a note released 10 ms ago for another 100 ms into `out`,

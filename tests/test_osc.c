@@ -82,31 +82,54 @@ TT_TEST(pulse_width_sets_duty_cycle)
 }
 
 /*
- * Fraction of samples within 10% of the peak level: a two-level wave (a
- * square) sits there almost all the time, a saw only a tenth of it.
+ * Fraction of a pair's osc1 samples within 10% of their peak, note 45, over 100 cycles: a two-level wave (a
+ * square) sits there almost all the time, a saw only a tenth of it. Read on the oscillator itself: at the output
+ * each voice's sub-audio rolloff (#464) tilts the two levels, as PG-8X's does.
  */
-static double near_peak_fraction(const int16_t *stereo, size_t frames)
+static double pair_near_peak_fraction(uint8_t wave, int32_t pct)
 {
-    int peak = peak_abs(stereo, 0, frames);
+    static fm_osc_pair pair;
+    static int32_t s[40091];
+    int32_t peak = 0;
     size_t i, near = 0;
-    for (i = 0; i < frames; i++)
-        if (abs(stereo[2 * i]) * 10 >= peak * 9) near++;
-    return (double)near / (double)frames;
+    fm_osc_pair_reset(&pair, 1);
+    fm_osc_pair_set_wave(&pair, 0, wave);
+    fm_osc_pair_set_width(&pair, 0, pct);
+    fm_osc_pair_set_pitch(&pair, 45 << 16, RATE);
+    for (i = 0; i < 40091; i++) {
+        s[i] = fm_osc_pair_next(&pair);
+        if (abs(s[i]) > peak) peak = abs(s[i]);
+    }
+    for (i = 0; i < 40091; i++)
+        if ((int64_t)abs(s[i]) * 10 >= (int64_t)peak * 9) near++;
+    return (double)near / 40091.0;
 }
 
-/* The square stays a 50% two-level wave whatever the pulse width says. */
+/* The square is a two-level wave at any width setting; the saw is not. */
+TT_TEST(square_and_pulse_are_two_level_waves)
+{
+    TT_CHECK(pair_near_peak_fraction(FM_WAVE_SQUARE, 10) > 0.95);
+    TT_CHECK(pair_near_peak_fraction(FM_WAVE_SQUARE, 90) > 0.95);
+    TT_CHECK(pair_near_peak_fraction(FM_WAVE_SAW, 50) < 0.2);
+}
+
+/* The square stays a 50% wave whatever the pulse width says: at 10 and 90 % it renders, sample for sample, what
+ * it does at 50 %. (Its two levels are no longer flat at the output: each voice's sub-audio rolloff, #464, tilts
+ * them as PG-8X's does, so the two-level check reads the oscillator, square_and_pulse_are_two_level_waves.) */
 TT_TEST(square_ignores_pulse_width)
 {
-    static const int32_t widths[] = { 10, 90 };
+    static const int32_t widths[] = { 50, 10, 90 };
+    static int16_t at50[2 * (4410 + 40091)];
     size_t k;
     for (k = 0; k < sizeof widths / sizeof widths[0]; k++) {
+        int16_t *out = k == 0 ? at50 : buf;
         osc_init();
         fm_engine_set_param(&eng, FM_PARAM_OSC1_WAVE, FM_WAVE_SQUARE);
         fm_engine_set_param(&eng, FM_PARAM_OSC1_PULSE_WIDTH_PCT, widths[k]);
         fm_engine_note_on(&eng, 45, 100);
-        fm_engine_render(&eng, buf, 4410 + 40091);
-        TT_CHECK_NEAR(duty_cycle(buf + 2 * 4410, 40091), 0.5, 0.005);
-        TT_CHECK(near_peak_fraction(buf + 2 * 4410, 40091) > 0.95);
+        fm_engine_render(&eng, out, 4410 + 40091);
+        TT_CHECK_NEAR(duty_cycle(out + 2 * 4410, 40091), 0.5, 0.005);
+        if (k) TT_CHECK(memcmp(buf, at50, sizeof at50) == 0);
     }
 }
 
@@ -134,10 +157,12 @@ TT_TEST(pulse_width_outside_its_range_is_clamped)
     TT_CHECK_NEAR(pair_duty(99), 0.99, 0.005);
 }
 
-/* Peak of a held note 45 on osc1 with the given wave and width. */
+/* Peak of a held note 45 on osc1 with the given wave and width, at 40 % so every wave stays under the output's
+ * soft-clip knee (at full the saw reached it, and the clip bent the ratios read off these peaks). */
 static int held_peak(int32_t wave, int32_t width)
 {
     osc_init();
+    fm_engine_set_param(&eng, FM_PARAM_AMP_SUSTAIN, 400);
     fm_engine_set_param(&eng, FM_PARAM_OSC1_WAVE, wave);
     fm_engine_set_param(&eng, FM_PARAM_OSC1_PULSE_WIDTH_PCT, width);
     fm_engine_note_on(&eng, 45, 100);
@@ -145,18 +170,27 @@ static int held_peak(int32_t wave, int32_t width)
     return peak_abs(buf, 4410, 4410 + 8820);
 }
 
-/* Switching saw to pulse never jumps in level: same peak at every width.
- * The square peaks at osc1's square level against its saw, PG-8X's
- * (+0.76 dB, 1.091x: #132). */
-TT_TEST(pulse_peaks_at_the_saw_level_at_every_width)
+/* Switching saw to pulse never jumps far in level. The oscillators' own levels: the pulse at the saw's, the
+ * square at PG-8X's +0.76 dB over it (#132). At the output each voice's sub-audio rolloff (#464, PG-8X's
+ * 12 dB/oct below about 10 Hz) takes the pulse's DC off and turns the phase of the low harmonics, so the peaks
+ * part: the square peaks 1.159 x the saw at note 45, PG-8X 1.161 (its square and saw at the same probe, 48 kHz,
+ * gate; 1.099 here before the rolloff). The pulse's peak over the saw runs 0.901 (1 and 99 %) to 1.062 (50 %),
+ * symmetric about 50 %, and at 50 % it is the square's shape at the saw's level. The widths have no PG-8X side:
+ * PG-8X's pulse has one fixed width (about 1.4 %), at 2.0 x its saw's peak (ours at 1 %: 0.901, and 1.007
+ * before the rolloff), a gap that is not the rolloff's. */
+TT_TEST(square_peaks_at_pg8x_ratio_to_the_saw_and_pulse_stays_near_it)
 {
     static const int32_t widths[] = { 1, 10, 25, 50, 75, 90, 99 };
-    double saw = held_peak(FM_WAVE_SAW, 50);
+    double saw = held_peak(FM_WAVE_SAW, 50), sq = held_peak(FM_WAVE_SQUARE, 50);
     size_t k;
     TT_CHECK(saw > 1000);
-    TT_CHECK_NEAR(held_peak(FM_WAVE_SQUARE, 50) / saw, 1.091, 0.03);
-    for (k = 0; k < sizeof widths / sizeof widths[0]; k++)
-        TT_CHECK_NEAR(held_peak(FM_WAVE_PULSE, widths[k]) / saw, 1.0, 0.03);
+    TT_CHECK_NEAR(sq / saw, 1.161, 0.01);
+    TT_CHECK_NEAR(sq / held_peak(FM_WAVE_PULSE, 50), 1.091, 0.01);
+    for (k = 0; k < sizeof widths / sizeof widths[0]; k++) {
+        double r = held_peak(FM_WAVE_PULSE, widths[k]) / saw;
+        TT_CHECK(r > 0.89 && r < 1.07);
+        TT_CHECK_NEAR(r, held_peak(FM_WAVE_PULSE, 100 - widths[k]) / saw, 0.01);
+    }
 }
 
 /*
@@ -580,7 +614,9 @@ TT_TEST(osc2_coarse_change_retunes_a_held_note_without_a_restart)
 static void render_levels(int16_t *out, int32_t l1, int32_t l2)
 {
     osc_init();
-    fm_engine_set_param(&eng, FM_PARAM_AMP_SUSTAIN, 500);
+    /* 40 %: the sum stays under the output's soft-clip knee (at 50 % the sub-audio rolloff's overshoot, #464,
+     * took it to 23966, past the knee's 23600) */
+    fm_engine_set_param(&eng, FM_PARAM_AMP_SUSTAIN, 400);
     fm_engine_set_param(&eng, FM_PARAM_OSC2_OCTAVE, 1);
     fm_engine_set_param(&eng, FM_PARAM_OSC1_LEVEL, l1);
     fm_engine_set_param(&eng, FM_PARAM_OSC2_LEVEL, l2);
@@ -620,7 +656,8 @@ TT_TEST(a_level_scales_its_oscillator)
     TT_CHECK_NEAR(ratio, 0.5, 0.002);
 }
 
-/* A held A3 with both levels full, set to `l` after `at` frames. */
+/* A held A3 with both levels full, set to `l` after `at` frames: LEVEL_FRAMES in all. */
+#define LEVEL_FRAMES (2000 + RATE / 2 + 4096)
 static void render_level_change(int16_t *out, uint32_t at, int32_t l)
 {
     osc_init();
@@ -631,7 +668,7 @@ static void render_level_change(int16_t *out, uint32_t at, int32_t l)
     fm_engine_render(&eng, out, at);
     fm_engine_set_param(&eng, FM_PARAM_OSC1_LEVEL, l);
     fm_engine_set_param(&eng, FM_PARAM_OSC2_LEVEL, l);
-    fm_engine_render(&eng, out + 2 * at, 4096 - at);
+    fm_engine_render(&eng, out + 2 * at, LEVEL_FRAMES - at);
 }
 
 /*
@@ -641,22 +678,27 @@ static void render_level_change(int16_t *out, uint32_t at, int32_t l)
  * scale at most, about -40 dB), with no transient of its own: from the
  * sample after the change, since the source lowpass (#299) weighs each
  * sample with the one before it, so the change's own sample is the two
- * levels' blend. After it the worst is 1 LSB, and the check allows 2.
+ * levels' blend. After it the worst was 1 LSB, and the check allowed 2:
+ * with the sub-audio rolloff (#464), 7 LSB at first, 1 from 0.5 s on.
  */
 TT_TEST(a_level_step_on_a_held_note_is_a_pure_gain_step)
 {
-    static int16_t same[2 * 4096];
-    int worst = 0, i;
+    static int16_t same[2 * LEVEL_FRAMES];
+    int worst = 0, settled = 0, i;
     render_level_change(same, 2000, 1000);
     render_level_change(buf, 2000, 990);
-    for (i = 0; i < 2 * 4096; i++) {
+    for (i = 0; i < 2 * (int)LEVEL_FRAMES; i++) {
         double want = i < 2 * 2000 ? same[i] : same[i] * 0.99;
         int d = abs(buf[i] - (int)lround(want));
         if (i / 2 == 2000) continue; /* the change's own sample, blended by the source lowpass */
         if (d > worst) worst = d;
+        if (i / 2 >= 2000 + (int)RATE / 2 && d > settled) settled = d;
     }
-    printf("    largest error against 0.99 x unchanged: %d\n", worst);
-    TT_CHECK(worst <= 2);
+    printf("    largest error against 0.99 x unchanged: %d; from 0.5 s on %d\n", worst, settled);
+    /* the sub-audio rolloff (#464) remembers the louder level for a while: 1 % of what its lowpass states
+     * hold, up to 7 LSB here; from 0.5 s on, the rounding alone */
+    TT_CHECK(worst <= 8);
+    TT_CHECK(settled <= 2);
 }
 
 /*
@@ -862,7 +904,9 @@ static void render_mix_back(int16_t *out, int32_t mix, int32_t depth,
 /*
  * Depth back to 0 glides to osc2_level and stays there: read off the output
  * against each oscillator alone, the mix holds at 0.5 for the next second
- * (a glide landing exactly on its target must not carry on past it).
+ * (a glide landing exactly on its target must not carry on past it). Read
+ * from 50 ms after the change: the sub-audio rolloff (#464) remembers the
+ * mix that played before it, by 0.014 at the change and 0.0005 from 50 ms.
  */
 TT_TEST(mix_env_off_settles_at_the_fixed_mix)
 {
@@ -872,7 +916,7 @@ TT_TEST(mix_env_off_settles_at_the_fixed_mix)
     render_mix_back(a, 0, 0, 4410, RATE + 4410);
     render_mix_back(b, 1000, 0, 4410, RATE + 4410);
     render_mix_back(c, 500, 500, 4410, RATE + 4410);
-    for (i = 4410 + 64; i < RATE + 4410; i++) {
+    for (i = 4410 + 2205; i < RATE + 4410; i++) { /* past the rolloff's memory of the depth (#464): 50 ms */
         double d = (double)b[2 * i] - a[2 * i];
         if (d > -3000 && d < 3000) continue;
         if (fabs((c[2 * i] - a[2 * i]) / d - 0.5) > worst)
@@ -891,17 +935,21 @@ TT_TEST(mix_env_off_settles_at_the_fixed_mix)
  */
 TT_TEST(mix_env_off_renders_as_never_set)
 {
-    static int16_t a[2 * 8820], c[2 * 8820];
+    /* exactly from 1 s after the change: until about 0.7 s the sub-audio rolloff (#464) still holds the
+     * mix that played before it, as PG-8X's would; a glide left running would differ for good */
+#define NEVER_FRAMES (4410 + 3 * RATE / 2)
+    static int16_t a[2 * NEVER_FRAMES], c[2 * NEVER_FRAMES];
     const fm_voice *v;
     size_t i;
     int same = 1;
-    render_mix_back(a, 0, 0, 4410, 8820);
-    render_mix_back(c, 0, 1000, 4410, 8820);
+    render_mix_back(a, 0, 0, 4410, NEVER_FRAMES);
+    render_mix_back(c, 0, 1000, 4410, NEVER_FRAMES);
     v = &eng.voices[0];
-    for (i = 2 * (4410 + 64); i < 2 * 8820; i++)
+    for (i = 2 * (4410 + RATE); i < 2 * NEVER_FRAMES; i++)
         if (a[i] != c[i]) same = 0;
     TT_CHECK(same);
     TT_CHECK_EQ(fm_voice_busy(v), 0);
+#undef NEVER_FRAMES
 }
 
 /*
@@ -1090,6 +1138,9 @@ static void render_mix(int16_t *out, size_t frames, osc_setting o1,
                        osc_setting o2, int32_t mix)
 {
     osc_init();
+    /* 80 %: under the output's soft-clip knee, which would bend the average (at full, the sub-audio rolloff's
+     * overshoot, #464, took the square to 26286, past the knee's 23600) */
+    fm_engine_set_param(&eng, FM_PARAM_AMP_SUSTAIN, 800);
     fm_engine_set_param(&eng, FM_PARAM_OSC1_WAVE, o1.wave);
     fm_engine_set_param(&eng, FM_PARAM_OSC1_PULSE_WIDTH_PCT, o1.width);
     fm_engine_set_param(&eng, FM_PARAM_OSC1_OCTAVE, o1.octave);
@@ -1955,22 +2006,26 @@ TT_TEST(xmod_adds_sidebands)
  * Full cross-mod and sync on every wave, at the extremes of pitch and rate: no clipping, silent after release.
  * Synced, osc2 alone peaks at 1.0 plus the DC the pair takes off it (#139). Without cross-mod a saw's
  * is at most 0.1716 ((r - 1)(2 - r) / r at r = sqrt 2, r being osc2's pitch over osc1's); full cross-mod
- * bends osc2 within the cycle and moves its mean further (1.32 at worst here). Full level is KNEE_LSB
- * (the soft clip's knee, #102): past it the clip bends the peak toward full scale, so 1.5 holds it.
+ * bends osc2 within the cycle and moves its mean further (1.32 at worst here). The spike (#150) peaks at about
+ * twice the square's at the same level. Full level is KNEE_LSB (the soft clip's knee, #102): past it the clip
+ * bends the peak toward its hold (SOFT_CLIP_HOLD), short of the rails. Each voice's sub-audio rolloff (#464) lets the saws'
+ * cross-mod reach the soft clip too (they held at the knee before), and takes enough off the spike's and the
+ * synced cases' peaks that, over the whole sweep, fewer samples pass the knee than before, without sync and
+ * with: no sample reaches the hold, and both counts are pinned.
  */
-#define SYNC_PEAK (KNEE_LSB * 3 / 2)
-/*
- * The spike (#150) peaks at about twice the square's at the same level (the
- * same RMS as PG-8X's PULSE, at its crest), so one voice of it at full
- * level goes past the knee into the soft clip, which holds it at 0.966 of
- * full scale (31653) short of the rails.
- */
-#define SPIKE_PEAK 31653
+/* #464: rolloff raises crest to PG's; Eric 12-16 accepted soft-clip use (option A). Samples past the knee in
+ * full cross-mod without sync: 10898 (main before the rolloff: 15486), pinned within 3 %. */
+#define KNEE_PIN_XMOD_LO 10571u
+#define KNEE_PIN_XMOD_HI 11225u
+/* #464: rolloff raises crest to PG's; Eric 12-16 accepted soft-clip use (option A). Samples past the knee in
+ * full cross-mod with sync: 10870 (main before the rolloff: 15624), pinned within 3 %. */
+#define KNEE_PIN_XMOD_SYNC_LO 10543u
+#define KNEE_PIN_XMOD_SYNC_HI 11197u
 TT_TEST(max_xmod_and_sync_stay_in_range)
 {
     static const uint32_t rates[] = { 8000, 44100, 192000 };
     static const uint8_t notes[] = { 0, 60, 127 };
-    size_t r, n, w1, w2, sy, i;
+    size_t r, n, w1, w2, sy, i, knee[2] = { 0, 0 };
     for (r = 0; r < 3; r++)
     for (n = 0; n < 3; n++)
     for (w1 = 0; w1 < FM_WAVE_COUNT; w1++)
@@ -1993,20 +2048,20 @@ TT_TEST(max_xmod_and_sync_stay_in_range)
         fm_engine_set_param(&eng, FM_PARAM_OSC_XMOD, 1000);
         fm_engine_note_on(&eng, notes[n], 127);
         fm_engine_render(&eng, buf, 2000);
-        {
-            int limit = w2 == FM_WAVE_SPIKE ? SPIKE_PEAK : sy ? SYNC_PEAK : KNEE_LSB + 64;
-            if (peak_abs(buf, 0, 2000) > limit)
-                printf("    over at rate %u note %u waves %u/%u sync %u: %d\n", (unsigned)rates[r],
-                       (unsigned)notes[n], (unsigned)w1, (unsigned)w2, (unsigned)sy, peak_abs(buf, 0, 2000));
-            /* one voice at full level, like the noise test */
-            TT_CHECK(peak_abs(buf, 0, 2000) <= limit);
-        }
+        /* one voice at full level, like the noise test: none reaches the soft clip's hold, the spike
+         * included (28826 at most here; 28647 before the rolloff) */
+        TT_CHECK(peak_abs(buf, 0, 2000) < SOFT_CLIP_HOLD);
+        knee[sy] += past_knee(buf, 0, 2000);
         fm_engine_note_off(&eng, notes[n]);
         fm_engine_render(&eng, buf, 2000);
         for (i = 2; i < 2 * 2000; i++)
             if (buf[i] != 0) loud_after = 1;
         TT_CHECK(!loud_after);
     }
+    /* #464: rolloff raises crest to PG's; Eric 12-16 accepted soft-clip use (option A) */
+    printf("    full cross-mod: %u samples past the knee without sync, %u with\n", (unsigned)knee[0], (unsigned)knee[1]);
+    TT_CHECK(knee[0] >= KNEE_PIN_XMOD_LO && knee[0] <= KNEE_PIN_XMOD_HI);
+    TT_CHECK(knee[1] >= KNEE_PIN_XMOD_SYNC_LO && knee[1] <= KNEE_PIN_XMOD_SYNC_HI);
 }
 
 /* A pseudo-random draw for the pair tests (LCG, 24 bits). */
@@ -3128,8 +3183,9 @@ static void run_osc_tests(void)
     TT_RUN(pitch_mod_bends_each_oscillator_by_its_own_offset);
     TT_RUN(pulse_width_sets_duty_cycle);
     TT_RUN(square_ignores_pulse_width);
+    TT_RUN(square_and_pulse_are_two_level_waves);
     TT_RUN(pulse_width_outside_its_range_is_clamped);
-    TT_RUN(pulse_peaks_at_the_saw_level_at_every_width);
+    TT_RUN(square_peaks_at_pg8x_ratio_to_the_saw_and_pulse_stays_near_it);
     TT_RUN(octave_and_fine_tune_shift_pitch);
     TT_RUN(both_levels_full_sum_the_oscillators);
     TT_RUN(a_level_scales_its_oscillator);

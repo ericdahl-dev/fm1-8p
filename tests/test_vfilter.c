@@ -16,13 +16,16 @@ static fm_vfilter *vf_reset(void)
 }
 
 /* 1. A reset voice filter is a wire: open, the highpass off, every sample
- * through unchanged. */
+ * through the sub-audio rolloff alone (#464), which runs on the wire too:
+ * the same samples as the rolloff of a second reset filter. */
 TT_TEST(vfilter_reset_is_a_wire)
 {
     fm_vfilter *f = vf_reset();
+    static fm_vfilter g;
+    fm_vfilter_reset(&g, fm_filter_rate_cents(VF_RATE));
     TT_CHECK(fm_vfilter_is_wire(f));
-    TT_CHECK_EQ(fm_vfilter_run(f, 1 << 24), 1 << 24);
-    TT_CHECK_EQ(fm_vfilter_run(f, -12345), -12345);
+    TT_CHECK_EQ(fm_vfilter_run(f, 1 << 24), fm_vfilter_rolloff(&g, 1 << 24));
+    TT_CHECK_EQ(fm_vfilter_run(f, -12345), fm_vfilter_rolloff(&g, -12345));
 }
 
 /* 2. A base cutoff below open: the next update sets the filter there (no
@@ -116,14 +119,16 @@ TT_TEST(vfilter_control_points_every_16_samples)
 TT_TEST(vfilter_pass_keeps_the_last_sample_for_closing)
 {
     static fm_vfilter a, b;
-    int32_t x[64];
+    int32_t x[64], last = 0;
     uint32_t i;
     int same = 1;
     for (i = 0; i < 64; i++) x[i] = (int32_t)((i * 2654435761u) >> 8) - (1 << 23);
     fm_vfilter_reset(&a, fm_filter_rate_cents(VF_RATE));
     fm_vfilter_reset(&b, fm_filter_rate_cents(VF_RATE));
     for (i = 0; i < 32; i++) fm_vfilter_run(&a, x[i]);
-    fm_vfilter_pass(&b, x[31], 32);
+    /* as the voice's fast path calls them: the rolloff on every sample, then the pass (#464) */
+    for (i = 0; i < 32; i++) last = fm_vfilter_rolloff(&b, x[i]);
+    fm_vfilter_pass(&b, last, 32);
     fm_vfilter_pass(&b, 12345, 0); /* no samples: nothing to keep */
     fm_vfilter_set_base(&a, fm_filter_linear_cents(5000));
     fm_vfilter_set_base(&b, fm_filter_linear_cents(5000));
@@ -168,11 +173,12 @@ TT_TEST(vfilter_resonance_and_highpass_pass_through)
     fm_vfilter_update(f, 0);
     fm_vfilter_set_resonance(f, 700);
     fm_filter_reset(&want);
+    fm_filter_set_highpass(&want, 0, rate); /* the rolloff's corners, as the voice filter's reset sets them */
     fm_filter_set_cutoff(&want, fm_vfilter_cutoff(f), rate);
     fm_filter_set_resonance(&want, 700);
     for (i = 0; i < 64; i++) {
         x = (int32_t)((i * 2654435761u) >> 8) - (1 << 23);
-        same &= fm_vfilter_run(f, x) == fm_filter_run(&want, x);
+        same &= fm_vfilter_run(f, x) == fm_filter_run(&want, fm_filter_rolloff(&want, x));
     }
     TT_CHECK(same);
     f = vf_reset();
