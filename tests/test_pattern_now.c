@@ -442,8 +442,24 @@ TT_TEST(pattern_a_takeover_inside_a_stop_loads_the_queued_one)
     TT_CHECK_EQ(pattern_takeover(PN), 0u);
 }
 
+/* A pattern slot as the panel numbers it: bank digit, then slot digit, 1..8 each, and the NUL after
+ * them. Figures from put_slot (ui_seq.c:585) and label_pattern (ui_save.c:131) at main b3e5ad7:
+ * '1' + q / 8 % 8, then '1' + q % 8. */
+TT_TEST(pattern_number_is_bank_then_slot_11_to_88)
+{
+    static const struct { uint32_t q; const char *want; } c[] = {{0, "11"}, {7, "18"}, {8, "21"}, {63, "88"}};
+    for (uint32_t i = 0; i < sizeof c / sizeof c[0]; i++) {
+        char s[4] = "xxx";
+        char *end = pattern_number(s, c[i].q);
+        TT_CHECK(strcmp(s, c[i].want) == 0);
+        TT_CHECK(end == s + 2);
+        TT_CHECK_EQ(*end, 0);
+    }
+}
+
 static void run_pattern_now_tests(void)
 {
+    TT_RUN(pattern_number_is_bank_then_slot_11_to_88);
     TT_RUN(pattern_a_takeover_just_before_the_close_is_taken_in);
     TT_RUN(pattern_a_takeover_inside_a_stop_loads_the_queued_one);
     TT_RUN(pattern_a_pass_end_in_any_gap_of_the_handoff_takes_nothing);

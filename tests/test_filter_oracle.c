@@ -58,7 +58,7 @@ static double oracle_snr_db(int32_t base, int32_t amount, int32_t res, uint8_t h
     return oracle_snr_db_via(base, amount, res, hp, 0);
 }
 
-/* The full patch (CPU test step F): cutoff 10500 swept +3600 cents, resonance 700, highpass step 1. */
+/* CPU test step F's patch (resonance 700): cutoff 10500 swept +3600 cents, resonance 700, highpass step 1. */
 TT_TEST(filter_matches_the_reference_on_the_full_patch)
 {
     double snr = oracle_snr_db(10500, 3600, 700, 1);
@@ -208,6 +208,43 @@ TT_TEST(loud_input_matches_the_reference_exactly)
     TT_CHECK(same);
 }
 
+/* The resonant top (#168) takes its coefficients from tables, whose z3 reaches 1.890 and t c^2 1.086 (44.1 kHz,
+ * the cutoff knot at 14170, resonance 795): the section-2 input bound of the overflow proof in filter.c rests on
+ * them. A square at +-31.9 through the strongest highpass matches the reference bit for bit at the handover's
+ * end (112), at the table's resonance knots up to 935 and at the knob's 1000, at 44.1 and 48 kHz: a sweep over
+ * the whole range, then one held in the resonant top (11500 cents to open). */
+TT_TEST(loud_input_matches_the_reference_at_the_resonant_top)
+{
+    static const int32_t res[] = { 112, 575, 795, 935, 1000 };
+    static const uint32_t rates[] = { 44100u, 48000u };
+    static fm_filter f;
+    static fm_filter o;
+    size_t r, k, i, differ = 0;
+    for (k = 0; k < sizeof rates / sizeof rates[0]; k++)
+        for (r = 0; r < sizeof res / sizeof res[0]; r++) {
+            int32_t rate = fm_filter_rate_cents(rates[k]);
+            fm_filter_reset(&f);
+            fm_filter_reset(&o);
+            fm_filter_set_resonance(&f, res[r]);
+            fm_filter_set_resonance(&o, res[r]);
+            fm_filter_set_highpass(&f, 3, rate);
+            fm_filter_set_highpass(&o, 3, rate);
+            for (i = 0; i < 2 * (size_t)rates[k]; i++) {
+                int32_t x = (i / 50) % 2 ? (int32_t)(31.9 * 16777216.0) : -(int32_t)(31.9 * 16777216.0);
+                if (i % 16 == 0) {
+                    int32_t c = i < rates[k] ? (int32_t)(i * FM_FILTER_OPEN_CENTS / rates[k])
+                                             : 11500 + (int32_t)((i - rates[k]) * (FM_FILTER_OPEN_CENTS - 11500) / rates[k]);
+                    fm_filter_set_cutoff(&f, c, rate);
+                    fm_filter_set_cutoff(&o, c, rate);
+                }
+                differ += fm_filter_run(&f, x) != oracle_filter_process(&o, x);
+            }
+        }
+    printf("    resonant top, +-31.9: %lu of %lu samples differ from the reference\n", (unsigned long)differ,
+           (unsigned long)(2 * 2 * (44100 + 48000) / 2 * 5));
+    TT_CHECK_EQ(differ, 0);
+}
+
 /* Q8.24 has headroom to +-128.0, and the filter must match the reference bit for bit over all of
  * it: a loud DC offset (40.0) with a 0.5 sine through the strongest highpass, which takes the
  * offset out, at every lowpass setting from open down to a resonant 2400 cents. */
@@ -329,6 +366,7 @@ TT_TEST(extreme_input_stays_bounded)
 static void run_filter_oracle_tests(void)
 {
     TT_RUN(loud_input_matches_the_reference_exactly);
+    TT_RUN(loud_input_matches_the_reference_at_the_resonant_top);
     TT_RUN(input_beyond_32_matches_the_reference_exactly);
     TT_RUN(bass_boost_matches_the_reference_exactly);
     TT_RUN(bass_boost_at_the_loudest_level_matches_the_reference);

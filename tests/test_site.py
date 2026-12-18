@@ -160,6 +160,71 @@ class PageTest(unittest.TestCase):
         at = [m.start() for m in found]
         self.assertEqual(at, sorted(at))
 
+    def test_midi_comes_in_over_usb_bluetooth_and_the_jack(self):
+        # notes, CC 64 and bend come in from whatever fm1-dock takes in (README "FM-1 firmware: the synth", #470)
+        _, html = self.build()
+        lead = re.search(r'<p class="hero__lead">([^<]*)</p>', html).group(1)
+        step = re.search(r'<h3>Play the 32 tones</h3>\s*<p>([^<]*)</p>', html).group(1)
+        faq = re.search(r'<h3>Does FM1-8P run on a real FM-1\?</h3><p>([^<]*)</p>', html).group(1)
+        for text in (lead, step, faq):
+            self.assertIn("Bluetooth", text)
+            self.assertIn("jack", text)
+            self.assertNotIn("USB MIDI", text)
+
+    def test_midi_clock_is_said_to_come_over_usb_only(self):
+        # fm1-dock doesn't yet pass real-time messages from the jack (interaction.md, "Under MIDI clock", fm1-dock#91)
+        _, html = self.build()
+        self.assertIn("MIDI clock over USB", html)
+        for item in re.findall(r'<(?:li|p)\b[^>]*>(.*?)</(?:li|p)>', html, re.S):
+            if "clock" in item and "clock out" not in item:
+                self.assertNotIn("Bluetooth", item)
+                self.assertNotIn("jack", item)
+
+    def test_the_lfo_card_says_it_moves_the_cutoff_and_the_wheel_adds_depth(self):
+        # #410 (54 LFO, the VCF LFO) and page 0C WHEEL (W1-W3)
+        _, html = self.build()
+        card = re.search(r'<h3 class="t-card">A synth LFO with a delay</h3>\s*<p>([^<]*)</p>', html).group(1)
+        for word in ("pitch", "pulse width", "cutoff", "mod wheel"):
+            self.assertIn(word, card)
+
+    def device_section(self):
+        _, html = self.build()
+        start = re.search(r'<section\b[^>]*\bid="device"', html).start()
+        return html[start:html.index("</section>", start)]
+
+    def test_the_device_section_lists_what_the_firmware_saves_and_sends(self):
+        sec = self.device_section()
+        for fact in ("96 user patch slots",             # interaction.md "User patches" (STORE_USER_SLOTS)
+                     "waits for silence",               # SAVING 23 WHEN SILENT
+                     "Program change",                  # G41
+                     "JX or STANDARD",                  # G23
+                     "MIDI clock out",                  # G14
+                     "one channel or all",              # G11, G12
+                     "Membrane", "Night Panel",         # G34
+                     "24 semitones",                    # 05 BEND
+                     "portamento",                      # 06 PORTA
+                     "Velocity curve", "fixed velocity"):  # G31, G32
+            self.assertIn(fact, sec)
+
+    def test_the_sequencer_facts_name_step_record_transpose_and_the_next_pattern(self):
+        _, html = self.build()
+        start = re.search(r'<section\b[^>]*\bid="seq"', html).start()
+        sec = html[start:html.index("</section>", start)]
+        for fact in ("Step record", "Transpose", "Next pattern"):
+            self.assertIn(fact, sec)
+
+    def test_the_two_pages_name_the_same_browsers_for_the_fm1(self):
+        # until the installer is tried on Firefox and Chrome for Android (#470), both pages say only what
+        # installer.js checks: Web MIDI with SysEx
+        _, html = self.build()
+        with open(os.path.join(ROOT, "site", "import.html"), encoding="utf-8") as fh:
+            imp = fh.read()
+        for page in (html, imp):
+            self.assertIn("Web MIDI with SysEx", page)
+            self.assertIn("The page checks the browser it is opened in", page)
+            self.assertNotIn("Android", page)
+            self.assertNotIn("on a computer", page)
+
     def test_marks_tone_17_the_boot_tone_and_no_other(self):
         _, html = self.build()
         self.assertEqual(re.findall(r'<li class="boot">([^<]*)</li>', html), ["SOUNDTRACK"])

@@ -13,4 +13,10 @@
 /* The tone in an APR message's data bytes d as a patch t: its name and every field. */
 void jx8p_tone(const uint8_t d[JX8P_APR_DATA], patch *t);
 
+/* DCO LFO DEPTH (DCO-1's and DCO-2's): a JX-8P byte's depth in cents, 4.72 cents a step, 127 = 599
+ * (tools/jx8p.py's table); a MIDI CC takes the same law (#386). */
+int32_t jx8p_lfo_pitch_cents(uint32_t byte);
+/* The byte whose depth that law gives last at or below cents: 0 below the first, 127 at or above the last. */
+uint32_t jx8p_lfo_pitch_byte(int32_t cents);
+
 #endif

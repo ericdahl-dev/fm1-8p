@@ -2,6 +2,7 @@
 /* fm1-8p's SysEx import (firmware/syx_import.h). */
 #include "syx_import.h"
 #include "jx8p.h"
+#include "text.h"
 
 #define BANKS STORE_BANKS
 
@@ -203,22 +204,6 @@ void syx_flush(syx_import *im, play *p)
         if (im->dirty >> b & 1u && patch_now_bank_save(play_program(p), b) != 0)
             write_failed(im, p, b);
     im->dirty = 0;
-}
-
-/* n's digits at s: past them */
-static char *put_u(char *s, uint32_t n)
-{
-    if (n >= 10u)
-        s = put_u(s, n / 10u);
-    *s++ = (char)('0' + n % 10u);
-    return s;
-}
-
-static char *put_s(char *s, const char *t)
-{
-    while (*t)
-        *s++ = *t++;
-    return s;
 }
 
 /* user slot s (0..95) as the panel numbers it into t, A11..A88 or B11..B48; -> past it */

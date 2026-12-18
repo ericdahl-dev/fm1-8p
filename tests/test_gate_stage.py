@@ -63,6 +63,12 @@ class StageTest(unittest.TestCase):
         self.stage("ui")
         self.assertEqual(self.read(CPU_TEST), self.orig(CPU_TEST))
 
+    def test_fade_is_plain_with_the_fade_patch_on(self):
+        self.stage("fade")
+        self.assertEqual(self.read(CPU_TEST), self.orig(CPU_TEST).replace(
+            "    t->fade = 0;\n", "    t->fade = 1;                              /* the fade row (#168) */\n"))
+        self.assertNotEqual(self.read(CPU_TEST), self.orig(CPU_TEST))
+
     def test_a_high_note_row_has_the_high_chord_and_its_mode_s_patch(self):
         self.stage("ring-hn")
         lines = self.read(CPU_TEST).splitlines(True)

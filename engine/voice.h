@@ -267,7 +267,8 @@ void fm_voice_set_key_track(fm_voice *v, int32_t permille);
  * follows it, so the note frees its voice 80 dB under the output (#169). */
 void fm_voice_set_output_level(fm_voice *v, int32_t permille);
 
-/* The filter's resonance, per mille: at once. */
+/* The filter's resonance, per mille: at once on a silent voice; on a sounding one at once but for the resonant
+ * top's handover (#168), which moves a step a control point until it is there (fm_vfilter_turn_resonance). */
 void fm_voice_set_resonance(fm_voice *v, int32_t permille);
 
 /* The voice's filter, to read (its cutoff, key and cadence: vfilter.h). */

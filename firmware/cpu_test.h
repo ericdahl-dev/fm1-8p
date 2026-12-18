@@ -33,6 +33,11 @@
 /* F's voices: PLAY_VOICES (play.h), the device's polyphony (#13; 6 until #269; tests/test_cpu_test.c ties them) */
 #define CT_FULL_VOICES 4u
 #define CT_LAST CT_FULL                 /* the sweep's last step: counts run 1..CT_LAST */
+/* The fade row's resonance (#168): inside the handover between the two tops (90..112), so with the cutoff near
+ * the top every voice works out both, the low-resonance top's fade to the input (one multiply more a sample)
+ * and the resonant top's tables: the costliest path (the firmware review's M1). F's own 700 reaches the
+ * resonant top alone. A tree from before #168 has no handover and plays its old top here, as at 90. */
+#define CT_FADE_RESONANCE 100
 
 /* One param of a patch: fm_param_id and its value. */
 typedef struct {
@@ -55,6 +60,7 @@ typedef struct {
     volatile uint32_t done_seq;         /* ISR: +1 per completed hold, after done[] */
     uint32_t taken;                     /* main loop only: completions already taken */
     uint8_t chord_full;                 /* counts 1..8 play the full patch too (the desktop bench) */
+    uint8_t fade;                       /* the full patch plays at CT_FADE_RESONANCE (the fade row) */
     const cpu_test_param *patch;        /* the full patch's params, patch_n of them */
     uint32_t patch_n;
     volatile uint32_t failed;           /* ISR writes, main loop reads: bit v, count v failed to start */
@@ -90,6 +96,9 @@ uint32_t cpu_test_chord(uint32_t k, uint8_t *notes);
 /* Counts 1..FM_MAX_VOICES play the full patch (F's params and velocities, on their own chord) when on
  * is nonzero, from the next count started. For the desktop bench; the FM-1 module never sets it. */
 void cpu_test_use_full_patch(cpu_test *t, int on);
+/* The full patch plays at resonance CT_FADE_RESONANCE when on is nonzero, from the next count started, so
+ * F times the top's fade to the input (the gate's "fade" row). cpu_test_init turns it off. */
+void cpu_test_use_fade_patch(cpu_test *t, int on);
 /* Nonzero if count `voices` failed to start when it last started (its engine refused a param): it
  * plays whatever the engine was left with, and none of its blocks are timed. */
 int cpu_test_failed(const cpu_test *t, uint32_t voices);

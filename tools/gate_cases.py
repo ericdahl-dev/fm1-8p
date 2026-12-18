@@ -7,7 +7,7 @@ import re
 import sys
 
 
-WAVES = range(4)          # saw, pulse, square, noise (engine/osc.h fm_wave)
+WAVES = range(5)          # saw, pulse, square, noise, spike (engine/osc.h fm_wave; tests/test_gate_cases.py checks)
 
 
 def pair_matrix():
