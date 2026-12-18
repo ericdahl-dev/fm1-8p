@@ -32,7 +32,8 @@ die() { echo "scorecard: $*" >&2; exit 2; }
 [ -n "${SCORECARD_REF:-}" ] || { [ -n "${FM1_REF:-}" ] && SCORECARD_REF=$FM1_REF/pg8x/scorecard/v5; } ||
     die "set SCORECARD_REF to the PG-8X reference folder (or FM1_REF: its pg8x/scorecard/v5)"
 voices=${SCORECARD_VOICES-4 6}
-case $voices in *[!46\ ]*|"") die "SCORECARD_VOICES: 4, 6 or \"4 6\" (got $voices)" ;; esac
+# shellcheck disable=SC2086 # (words: "4 6" with any spacing is "4 6"; 4 first, as the 6-voice report reads its rows)
+case $(echo $voices) in 4|6|"4 6") voices=$(echo $voices) ;; *) die "SCORECARD_VOICES: 4, 6 or \"4 6\" (got \"$voices\")" ;; esac
 case ${SCORECARD_TONES:-} in *[!0-9\ ]*) die "SCORECARD_TONES: tone numbers, as \"2 3 11\" (got ${SCORECARD_TONES})" ;; esac
 [ -f "$SCORECARD_REF/manifest.json" ] || die "$SCORECARD_REF: no manifest.json (the PG-8X reference: v5)"
 c=$(git -C "$ROOT" rev-parse --verify --quiet "$1^{commit}") || die "$1: not a commit"
@@ -63,7 +64,7 @@ for v in $voices; do
         --history "${SCORECARD_HISTORY:-$ROOT/build/scorecard/history.jsonl}" --work "$W/work${SCORECARD_BANK_NAME:+-$SCORECARD_BANK_NAME}" $match \
         ${SCORECARD_BANK:+--bank "$SCORECARD_BANK" --bank-name "${SCORECARD_BANK_NAME:?set SCORECARD_BANK_NAME}"} \
         ${b:+--base "$b" --root "$ROOT"} ${cache:+--cache "$cache"} ${SCORECARD_TONES:+--tones $SCORECARD_TONES} \
-        --voices "$v" || { r=$?; [ "$r" -eq 2 ] || exit "$r"; rc=2; }   # (2: no base at that count; go on)
+        --voices "$v" || { r=$?; [ "$r" -eq 2 ] || exit "$r"; rc=2; }   # (2: the headline's base has no rows; go on)
     match=   # the parameter rows once, with the first count's run
 done
 exit "$rc"

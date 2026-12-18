@@ -495,8 +495,10 @@ def main(argv=None):
     if rows and all("ruler_noise_db" in r for r in rows):
         print("\n" + noise_line([r["ruler_noise_db"] for r in rows]))
     print(f"\n{len(rows)} tone rows{' and the parameter rows' if a.match else ''} appended to {a.history}")
-    if asked and base is None:
+    if asked and base is None and a.voices == scorecard_cmd.HEADLINE_VOICES:
         sys.exit(2)                              # (#335: asked to compare, and nothing was; the head's rows kept)
+    # (#484: at 6 voices a base without 6-voice rows, any scored before #484, is the note above, not a failure,
+    # so tools/scorecard-banks.sh goes on to its next bank)
 
 
 if __name__ == "__main__":

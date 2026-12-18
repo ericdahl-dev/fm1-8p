@@ -874,6 +874,25 @@ class RunTest(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()):
                 self.sc.main(common + ["--commit", "c5", "--voices", "5"])
 
+    # #484: a base scored before #484 has 4-voice rows only. At 6 voices that is a note, not a failure (exit 0),
+    # so a bank list goes on to its next bank; at 4, the headline, a missing base is still exit 2 (#335)
+    def test_a_base_without_6_voice_rows_is_a_note_at_6_voices(self):
+        import contextlib
+        import io
+        hist = os.path.join(self.tmp.name, "hb.jsonl")
+        common = ["--tree", self.repo, "--ref", self.ref, "--history", hist, "--tones", "1"]
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.sc.main(common + ["--commit", "b4", "--work", os.path.join(self.tmp.name, "wb4")])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.sc.main(common + ["--commit", "h6", "--work", os.path.join(self.tmp.name, "wb6"), "--voices", "6",
+                                   "--base", "b4"])
+        self.assertIn("b4 has no run at 6 voices", out.getvalue())
+        with self.assertRaises(SystemExit) as e:
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.sc.main(common + ["--commit", "h4", "--work", os.path.join(self.tmp.name, "wb7"), "--base", "zz"])
+        self.assertEqual(e.exception.code, 2)
+
     def test_a_row_says_which_draws_it_was_scored_over(self):
         rows = self.sc.run(self.repo, "deadbee", self.ref, os.path.join(self.tmp.name, "hd.jsonl"),
                            work=os.path.join(self.tmp.name, "wd"))
@@ -1007,32 +1026,65 @@ class RunTest(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn(os.path.join(env["FM1_REF"], "pg8x", "scorecard", "v5"), r.stderr)
 
-    def run_sh_with_a_stub(self, env_extra):
-        """tools/scorecard.sh on HEAD with a stub for the scorecard's Python, which logs its arguments: [argv]."""
+    def run_sh_with_a_stub(self, env_extra, fail_voices="", fail_code=0):
+        """tools/scorecard.sh on HEAD with a stub for the scorecard's Python, which logs its arguments and exits
+        FAIL_CODE when called with --voices FAIL_VOICES: (exit code, [argv], stderr)."""
         import subprocess
         ref = os.path.join(self.tmp.name, "shref")
         os.makedirs(ref, exist_ok=True)
         with open(os.path.join(ref, "manifest.json"), "w") as fh:
             fh.write("{}")
         log, stub = os.path.join(self.tmp.name, "stub.log"), os.path.join(self.tmp.name, "stub.sh")
-        with open(stub, "w") as fh:
-            fh.write('#!/bin/sh\nshift 2\necho "$*" >>"%s"\n' % log)   # (drops -B and scorecard.py)
+        with open(stub, "w") as fh:   # (drops -B and scorecard.py)
+            fh.write('#!/bin/sh\nshift 2\necho "$*" >>"%s"\ncase " $* " in *" --voices %s "*) exit %d ;; esac\n'
+                     % (log, fail_voices or "none", fail_code))
         os.chmod(stub, 0o755)
         if os.path.exists(log):
             os.remove(log)
         env = dict(os.environ, SCORECARD_REF=ref, SCORECARD_PYTHON=stub, **env_extra)
+        env.pop("SCORECARD_MATCH", None) if "SCORECARD_MATCH" not in env_extra else None
         r = subprocess.run(["sh", os.path.join(self.repo, "tools", "scorecard.sh"), "HEAD"], env=env,
                            capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        with open(log) as fh:
-            return [line.split() for line in fh]
+        runs = []
+        if os.path.exists(log):
+            with open(log) as fh:
+                runs = [line.split() for line in fh]
+        return r.returncode, runs, r.stderr
 
     # #484: tools/scorecard.sh scores at 4 voices, the headline, then at 6 beside it; SCORECARD_VOICES picks
     def test_scorecard_sh_scores_at_4_then_6_voices(self):
-        runs = self.run_sh_with_a_stub({})
+        rc, runs, err = self.run_sh_with_a_stub({})
+        self.assertEqual(rc, 0, err)
         self.assertEqual([a[a.index("--voices") + 1] for a in runs], ["4", "6"])
-        runs = self.run_sh_with_a_stub({"SCORECARD_VOICES": "4"})
+        rc, runs, err = self.run_sh_with_a_stub({"SCORECARD_VOICES": "4"})
         self.assertEqual([a[a.index("--voices") + 1] for a in runs], ["4"])
+
+    # SCORECARD_VOICES is 4, 6 or "4 6" (4 first: the 6-voice report reads this run's 4-voice rows)
+    def test_scorecard_sh_refuses_other_voice_lists(self):
+        for bad in ("", "   ", "44", "46", "4 4", "6 4", "5"):
+            rc, runs, err = self.run_sh_with_a_stub({"SCORECARD_VOICES": bad})
+            self.assertEqual((rc, runs), (2, []), bad)
+            self.assertIn("SCORECARD_VOICES", err, bad)
+
+    # exit 2 from the 4-voice pass (its base has no rows) keeps the head's rows and still scores at 6; any other
+    # failure stops the run with its own code
+    def test_scorecard_sh_goes_on_after_a_missing_base_and_stops_on_a_failure(self):
+        rc, runs, err = self.run_sh_with_a_stub({}, fail_voices="4", fail_code=2)
+        self.assertEqual((rc, len(runs)), (2, 2), err)
+        rc, runs, err = self.run_sh_with_a_stub({}, fail_voices="4", fail_code=1)
+        self.assertEqual((rc, len(runs)), (1, 1), err)
+        rc, runs, err = self.run_sh_with_a_stub({}, fail_voices="6", fail_code=1)
+        self.assertEqual((rc, len(runs)), (1, 2), err)
+
+    # the match harness's parameter rows are written once, with the 4-voice run
+    def test_scorecard_sh_passes_the_match_rows_to_the_first_pass_only(self):
+        true = os.path.join(self.tmp.name, "true.sh")
+        with open(true, "w") as fh:
+            fh.write("#!/bin/sh\nexit 0\n")
+        os.chmod(true, 0o755)
+        rc, runs, err = self.run_sh_with_a_stub({"SCORECARD_MATCH": "match.py", "SCORECARD_MATCH_PYTHON": true})
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(["--match" in a for a in runs], [True, False])
 
     def test_a_reference_made_from_other_midi_is_refused(self):
         import json
