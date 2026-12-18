@@ -1092,9 +1092,11 @@ TT_TEST(clock_out_a_lapped_slot_is_late_never_early)
         ck_out[ck_n_out++] = b;
     handoff_gap = 0;
     TT_CHECK_EQ(ck_lap_hits, 1u);
+    TT_CHECK_EQ(ck_n_out, 0u);                  /* that take read a later tick's time: it waited */
     while (seq_clock_out_take(&ck, &b, now) && ck_n_out < 8192u)   /* the next pass, the same time */
         ck_out[ck_n_out++] = b;
     TT_CHECK(ck.out_sent >= before - 1u);       /* every tick counted before the lap, but its last block's */
+    TT_CHECK(ck.out_sent <= before);            /* and none the lap counted: never early */
     TT_CHECK(ck_outs(0xF8u) == ck_n_out);       /* (ticks only) */
 }
 
