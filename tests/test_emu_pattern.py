@@ -140,18 +140,46 @@ class CiGateTest(unittest.TestCase):
     """CI's emu-pattern step gates (#474): it passed in 30 CI runs in a row with 0 overruns after
     #473, so a failure now turns CI red instead of only being reported."""
 
-    def step(self):
+    def ci(self):
         with open(os.path.join(ROOT, ".github", "workflows", "ci.yml")) as f:
-            steps = f.read().split("\n      - name: ")
-        found = [s for s in steps if "tools/fm1-build.sh emu-pattern" in s]
-        self.assertEqual(len(found), 1, "one CI step runs emu-pattern")
+            return f.read()
+
+    def steps(self):
+        return self.ci().split("\n      - name: ")
+
+    def index(self, text):
+        found = [i for i, s in enumerate(self.steps()) if text in s]
+        self.assertEqual(len(found), 1, f"one CI step has {text!r}")
         return found[0]
+
+    def step(self):
+        return self.steps()[self.index("tools/fm1-build.sh emu-pattern")]
 
     def test_a_failure_fails_ci(self):
         self.assertNotIn("continue-on-error", self.step())
 
     def test_it_is_not_called_report_only(self):
         self.assertNotIn("report only", self.step())
+
+    def test_its_run_decides_the_step(self):
+        # the report is written whatever happens; the run's own exit code must still end the step
+        self.assertIn('exit "$rc"', self.step())
+
+    def test_a_hung_run_fails_in_minutes(self):
+        self.assertIn("timeout-minutes:", self.step())
+
+    def test_the_job_is_not_report_only(self):
+        job = self.ci().split("\n  fm1-firmware:\n", 1)[1].split("\n    steps:", 1)[0]
+        self.assertNotIn("continue-on-error", job)
+
+    def test_what_it_needs_is_in_gating_steps_before_it(self):
+        # fm1-emu and the ALSA library it links: a failure there must show where it happens, not be
+        # skipped by a report-only step and then fail the pattern run
+        gate = self.index("tools/fm1-build.sh emu-pattern")
+        for need in ("tools/fm1-build.sh fetch-emu", "libasound2t64"):
+            i = self.index(need)
+            self.assertLess(i, gate, need)
+            self.assertNotIn("continue-on-error", self.steps()[i], need)
 
 
 if __name__ == "__main__":

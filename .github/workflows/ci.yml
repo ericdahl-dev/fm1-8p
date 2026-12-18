@@ -192,8 +192,7 @@ jobs:
       - name: Fetch and check pinned inputs
         run: tools/fm1-build.sh fetch
 
-      - name: Fetch fm1-emu (for the report-only steps)
-        continue-on-error: true
+      - name: Fetch fm1-emu (the emulator steps; emu-pattern gates on it, #474)
         run: tools/fm1-build.sh fetch-emu
 
       - name: Save the pinned inputs
@@ -209,11 +208,14 @@ jobs:
       - name: Unsafe modules must fail the build
         run: tools/fm1-build.sh canaries
 
-      - name: CPU budget in fm1-emu (strict timing, report only)
-        continue-on-error: true
+      - name: ALSA library for fm1-emu (emu-pattern gates on it, #474)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq libasound2t64
+
+      - name: CPU budget in fm1-emu (strict timing, report only)
+        continue-on-error: true
+        run: |
           rc=0
           tools/fm1-build.sh emu || rc=$?
           {
@@ -255,6 +257,7 @@ jobs:
           exit "$rc"
 
       - name: FM1-8P plays a pattern written with the panel keys in fm1-emu (#468, strict timing; a gate since #474)
+        timeout-minutes: 15
         run: |
           rc=0
           tools/fm1-build.sh emu-pattern || rc=$?
