@@ -1040,6 +1040,18 @@ void fm_engine_pitch_bend(fm_engine *e, uint16_t value)
     apply_bend(e, e->bend_value);
 }
 
+void fm_engine_held_notes(const fm_engine *e, uint32_t mask[4])
+{
+    uint8_t i;
+    mask[0] = mask[1] = mask[2] = mask[3] = 0;
+    for (i = 0; i < e->voice_count; i++) {
+        const fm_voice *v = &e->voices[i];
+        uint8_t n = fm_voice_note(v);
+        if (fm_voice_holding(v) == FM_VOICE_HELD && n < 128u)
+            mask[n >> 5] |= 1u << (n & 31u);
+    }
+}
+
 uint8_t fm_engine_active_voices(const fm_engine *e)
 {
     uint8_t i, n = 0;
