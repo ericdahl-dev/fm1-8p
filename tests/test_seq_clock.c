@@ -27,6 +27,8 @@ static uint32_t ck_tempo_lo, ck_tempo_hi;
 static uint32_t ck_host(double s) { return (uint32_t)(uint64_t)llround(s * SEQ_CLK_HZ); }
 /* the main loop's time when it takes: the end of the last block rendered (every tick counted is due) */
 static uint32_t ck_now(void) { return ck.blk_t + ck_host((double)CK_BLOCK / CK_FS); }
+/* a release's one drain: at the start of the last block (its ticks not due yet), as early as it can be */
+static uint32_t ck_released(void) { return ck.blk_t; }
 static double ck_rand(void)                    /* 0 .. 1 */
 {
     ck_rng = ck_rng * 1664525u + 1013904223u;
@@ -1021,6 +1023,81 @@ TT_TEST(clock_out_release_sends_ticks_not_yet_due_then_the_stop)
     TT_CHECK_EQ(ck_outs(0xFCu), 1u);
 }
 
+/* #306 (FW review): STOP's block has queued the stop and ended the run's clock out (out_on 0) behind a
+ * tick of the block before that isn't due yet, the interrupt early; then let go: its one drain still
+ * sends that tick and the stop */
+TT_TEST(clock_out_release_after_the_interrupt_took_a_stop_sends_it)
+{
+    static seq_event ev[SEQ_EVENTS];
+    uint32_t i, t = ck_host(1.0);
+    uint8_t b;
+    ck_polled(1.0, CK_FS, 0, 0.001, 1e9, 1e9, 0);
+    for (;;) {                                  /* blocks, none taken, till one counts a tick late in it */
+        seq_block_time(&ck, t);
+        (void)seq_render(&ck, CK_BLOCK, CK_FS, SEQ_NOTES, ev);
+        if (ck.out_ticks != ck.out_sent &&
+            (int32_t)(ck.out_due[(ck.out_ticks - 1u) % SEQ_OUT_DUE] - (t + ck_host(0.002))) > 0)
+            break;
+        t += ck_host((double)CK_BLOCK / CK_FS);
+    }
+    seq_stop(&ck);                              /* STOP; the next block (its interrupt 1 ms early) takes it */
+    seq_block_time(&ck, t + ck_host(0.001));
+    (void)seq_render(&ck, CK_BLOCK, CK_FS, SEQ_NOTES, ev);
+    TT_CHECK_EQ(ck.out_on, 0u);
+    seq_clock_out_stop(&ck);                    /* release, as fm1_8p.c's: then seq_stop, then the drain */
+    seq_stop(&ck);
+    ck_n_out = 0;
+    while (seq_clock_out_take(&ck, &b, ck_released()) && ck_n_out < 8192u)
+        ck_out[ck_n_out++] = b;
+    TT_CHECK_EQ(ck.out_sent, ck.out_ticks);
+    TT_CHECK(ck_n_out > 0u && ck_out[ck_n_out - 1u] == 0xFCu);
+    for (i = 0; i + 1u < ck_n_out; i++)
+        TT_CHECK(ck_out[i] == 0xF8u);
+}
+
+/* #306 (FW review): the interrupt runs between the take's read of the tick count and its read of the
+ * tick's slot (gap "out_take" 1), with the main loop 31 ticks behind, and counts 3 more: the slot it then
+ * reads may hold a later tick's time. That tick goes late by at most that take, never early, and the
+ * next takes send every tick due */
+static uint32_t ck_lap_hits;
+static void ck_gap_lap(const char *where, uint32_t n)
+{
+    static seq_event ev[SEQ_EVENTS];
+    uint32_t want;
+    if (strcmp(where, "out_take") != 0 || n != 1u || ck_lap_hits++)
+        return;
+    want = ck.out_ticks + 3u;
+    while (ck.out_ticks != want) {
+        seq_block_time(&ck, ck.blk_t + ck_host((double)CK_BLOCK / CK_FS));
+        (void)seq_render(&ck, CK_BLOCK, CK_FS, SEQ_NOTES, ev);
+    }
+}
+TT_TEST(clock_out_a_lapped_slot_is_late_never_early)
+{
+    static seq_event ev[SEQ_EVENTS];
+    uint32_t t = ck_host(1.0), before, now;
+    uint8_t b;
+    ck_polled(1.0, CK_FS, 0, 0.001, 1e9, 1e9, 0);
+    while (ck.out_ticks - ck.out_sent < 31u) {  /* 31 ticks counted, none taken */
+        seq_block_time(&ck, t);
+        (void)seq_render(&ck, CK_BLOCK, CK_FS, SEQ_NOTES, ev);
+        t += ck_host((double)CK_BLOCK / CK_FS);
+    }
+    before = ck.out_ticks;
+    now = ck.blk_t;                             /* (every tick but the last block's is due) */
+    ck_lap_hits = 0;
+    handoff_gap = ck_gap_lap;
+    ck_n_out = 0;
+    while (seq_clock_out_take(&ck, &b, now) && ck_n_out < 8192u)
+        ck_out[ck_n_out++] = b;
+    handoff_gap = 0;
+    TT_CHECK_EQ(ck_lap_hits, 1u);
+    while (seq_clock_out_take(&ck, &b, now) && ck_n_out < 8192u)   /* the next pass, the same time */
+        ck_out[ck_n_out++] = b;
+    TT_CHECK(ck.out_sent >= before - 1u);       /* every tick counted before the lap, but its last block's */
+    TT_CHECK(ck_outs(0xF8u) == ck_n_out);       /* (ticks only) */
+}
+
 /* #373 (FW review): STOP and then PLAY on its own clock before one block, with the interrupt between
  * PLAY's last-ask and its count (gap "play" 1). That block sees the stop's count alone, so it stops; the
  * next takes the play and starts from step 1, once. Clock out (G14) shows it: one stop, one start more,
@@ -1110,7 +1187,7 @@ TT_TEST(clock_out_stop_inside_a_pending_ask_sends_one_stop)
             handoff_gap = 0;
             TT_CHECK_EQ(ck_gap_hits, 1u);       /* (it did cut in there) */
             seq_stop(&ck);                      /* then release's seq_stop and its one drain */
-            while (seq_clock_out_take(&ck, &b, ck_now()) && ck_n_out < 8192u)
+            while (seq_clock_out_take(&ck, &b, ck_released()) && ck_n_out < 8192u)
                 ck_out[ck_n_out++] = b;
             if (ck_outs(0xFCu) != 1u || ck_outs(0xFAu) != 1u)
                 printf("    gap %u, %s pending: %u stops, %u starts\n", (unsigned)g, k ? "a restart" : "a stop",
@@ -1198,7 +1275,7 @@ TT_TEST(clock_out_let_go_in_every_order_ends_stopped)
                 seq_stop(&ck);
                 if (where == 4u)
                     ck_mx_block();
-                while (seq_clock_out_take(&ck, &b, ck_now()) && ck_n_out < 8192u)
+                while (seq_clock_out_take(&ck, &b, ck_released()) && ck_n_out < 8192u)
                     ck_out[ck_n_out++] = b;
                 n++;
                 if ((where < 5u && (where != 2u || on) && ck_mx_hits != 1u) || ck_mx_hits > 1u || !ck_alternate() ||
@@ -1646,7 +1723,7 @@ TT_TEST(clock_out_ends_with_a_stop_when_let_go)
     ck_msg_at(0.1, 0, CK_PLAY);
     ck_run(0.5);
     seq_clock_out_stop(&ck);                   /* release */
-    while (seq_clock_out_take(&ck, &b, ck_now()) && ck_n_out < 8192u)
+    while (seq_clock_out_take(&ck, &b, ck_released()) && ck_n_out < 8192u)
         ck_out[ck_n_out++] = b;
     TT_CHECK_EQ(ck_out[ck_n_out - 1u], 0xFCu);
     TT_CHECK_EQ(ck_outs(0xFCu), 1u);
@@ -1673,7 +1750,7 @@ TT_TEST(clock_out_ends_with_a_stop_when_let_go_with_an_ask_pending)
             seq_play(&ck);                     /* PLAY again, not yet taken */
         seq_clock_out_stop(&ck);               /* release, as fm1_8p.c's: then seq_stop, then the drain */
         seq_stop(&ck);
-        while (seq_clock_out_take(&ck, &b, ck_now()) && ck_n_out < 8192u)
+        while (seq_clock_out_take(&ck, &b, ck_released()) && ck_n_out < 8192u)
             ck_out[ck_n_out++] = b;
         TT_CHECK_EQ(ck_outs(0xFCu), 1u);
         TT_CHECK_EQ(ck_out[ck_n_out - 1u], 0xFCu);
@@ -1742,7 +1819,7 @@ TT_TEST(clock_out_let_go_with_a_play_pending)
     seq_block_time(&ck, 0);                    /* (the interrupt cuts in: takes the PLAY) */
     (void)seq_render(&ck, CK_BLOCK, CK_FS, SEQ_NOTES, ev);
     seq_stop(&ck);
-    while (seq_clock_out_take(&ck, &b, ck_now()) && ck_n_out < 8192u)   /* release drains, then nothing more */
+    while (seq_clock_out_take(&ck, &b, ck_released()) && ck_n_out < 8192u)   /* release drains, then nothing more */
         ck_out[ck_n_out++] = b;
     TT_CHECK(ck_n_out == 0u || ck_out[ck_n_out - 1u] == 0xFCu);   /* nothing, or ended with a stop */
     TT_CHECK_EQ(ck_outs(0xFAu), 0u);           /* (nothing started) */
@@ -1762,6 +1839,8 @@ static void run_seq_clock_tests(void)
     TT_RUN(clock_out_a_stop_waits_behind_its_ticks);
     TT_RUN(clock_out_ticks_after_a_stalled_main_loop);
     TT_RUN(clock_out_release_sends_ticks_not_yet_due_then_the_stop);
+    TT_RUN(clock_out_release_after_the_interrupt_took_a_stop_sends_it);
+    TT_RUN(clock_out_a_lapped_slot_is_late_never_early);
     TT_RUN(clock_out_stop_inside_a_pending_ask_sends_one_stop);
     TT_RUN(clock_out_start_and_stop);
     TT_RUN(clock_source_to_int_with_a_start_pending_sends_one_start);

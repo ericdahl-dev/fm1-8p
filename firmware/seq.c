@@ -148,8 +148,11 @@ void seq_clock_out_stop(seq *s)
     /* the let-go's stop is the main loop's, sent now (nothing drains after a release). out_block is the
      * gate: while it is set the interrupt neither writes out_on nor sends a start or stop, so an
      * interrupt taking a pending stop or restart anywhere in here leaves out_on for us (#349) */
-    if (!s->out_on)
+    if (!s->out_on) {
+        s->out_flush = s->out_ticks;            /* #306: the interrupt ended the run (a stop it queued, behind
+                                                 * ticks not due yet): they and it go in this drain */
         return;
+    }
     HANDOFF_GAP("out_stop", 1);
     s->out_on = 0;                              /* (the interrupt counts and stops no more for this run) */
     BARRIER();
@@ -166,6 +169,7 @@ void seq_set_clock_out(seq *s, uint32_t on)
  * this take read it, once. Past SEQ_OUT_DUE ticks behind, its time is gone (the main loop stalled): now */
 static int out_due_now(const seq *s, uint32_t t, uint32_t now)
 {
+    HANDOFF_GAP("out_take", 1);                 /* (between the count's read and its slot's) */
     if ((int32_t)(t - s->out_sent) > (int32_t)SEQ_OUT_DUE || (int32_t)(s->out_flush - s->out_sent) > 0)
         return 1;
     return (int32_t)(now - s->out_due[s->out_sent % SEQ_OUT_DUE]) >= 0;

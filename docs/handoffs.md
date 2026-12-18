@@ -84,7 +84,8 @@ Writes in `play_init` and `seq_init` come before the interrupt runs and are left
 | `playing`, `step_now`, `steps` | D | interrupt: `seq_render`, `start_step` | main (the UI polls `steps` to redraw) | |
 | `out_ev[]`, `out_w` | A (entries, producer index), interrupt to main | interrupt: `out_put` | main: `seq_clock_out_take` | |
 | `out_r` | A (consumer index) | main: `seq_clock_out_take` | interrupt: `out_put`, its full check | |
-| `out_ticks` | D | interrupt: `out_adv`, `seq_render` | main: `out_pass`, `seq_clock_out_take` | Read before `out_w`, to order the two clock-out queues. |
+| `out_ticks` | D; also A's producer index for `out_due[]` (#306) | interrupt: `out_tick` (from `out_adv`, `seq_render`) | main: `out_pass`, `seq_clock_out_take` | Read before `out_w`, to order the two clock-out queues. `seq_clock_out_take` reads it once per call. |
+| `out_due[]` | A (entries) with no consumer index: a ring that overwrites | interrupt: `out_tick` writes tick k's time at `k % SEQ_OUT_DUE`, then a barrier, then `out_ticks` | main: `seq_clock_out_take` (`out_due_now`), only for ticks below the count it read | More than `SEQ_OUT_DUE` ticks behind, the slot may hold a later tick's time; the take sends that tick at once instead of reading it (#306). |
 | `out_want`, `out_block` | D | main: `seq_set_clock_out`; `seq_clock_out_stop`, `seq_play` | interrupt, at a start | |
 | `out_on` | **two writers** | main: `seq_stop`, `seq_clock_out_stop`, `clock_tick`; interrupt: `seq_render` | both | See "Exceptions". |
 
@@ -96,7 +97,7 @@ Fields only one context touches are not handoffs. In `play`, the interrupt alone
 In `seq`, the interrupt alone has the transport (`run`, `run_transpose`, `pos`, `acc`, `gated`,
 `sounding[]`, `n_sounding`), the glide (`cur_*`, `from_*`, `to_*`, `glide_*`), `upos`, `fs`,
 `out_acc` and the `_seen` counters; the main loop alone has `stored`, `key_transpose`, `took_seen`,
-`adopted`, every `clk_*` field and the send queue (`out_sent`, `out_m[]`, `out_mw`, `out_mr`).
+`adopted`, every `clk_*` field and the send queue (`out_sent`, `out_flush`, `out_m[]`, `out_mw`, `out_mr`).
 
 ## Exceptions
 
