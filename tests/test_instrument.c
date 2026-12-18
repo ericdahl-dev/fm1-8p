@@ -4,7 +4,7 @@
 #include "../firmware/instrument.h"
 
 /* ---------------------------------------------------------------- the recorder */
-enum { REC_MIDI = 1, REC_LED, REC_KEY_LED, REC_KEY_BASE, REC_SENSE, REC_PAINT, REC_LOG };
+enum { REC_MIDI = 1, REC_LED, REC_KEY_LED, REC_KEY_BASE, REC_SENSE, REC_PAINT, REC_LOG, REC_ROLL };
 typedef struct {
     uint32_t kind, a, b, c;
 } rec_out;
@@ -40,8 +40,30 @@ void inst_host_key_led(uint32_t k, uint32_t v) { rec_put(REC_KEY_LED, k, v, 0); 
 void inst_host_key_base(int32_t note) { rec_put(REC_KEY_BASE, (uint32_t)note, 0, 0); }
 void inst_host_sense(uint32_t curve) { rec_put(REC_SENSE, curve, 0, 0); }
 static inst inst_i;
-/* a paint: the full flag and the theme the screen is in as it paints */
-void inst_host_paint(uint32_t full) { rec_put(REC_PAINT, full, ui_theme_shown(&inst_i.u), 0); }
+/* a paint: the full flag, the theme the screen is in as it paints, and the parts it drew. It takes
+ * them with draw.c's calls (ui_take_full when full, else ui_band, which runs ui_take, and the roll's
+ * columns), but all bands at once and with no blit wait: on the device a part waits for the panel, so
+ * what a test sees on one pass may land passes later there. rec_busy_after_full: a paint that drew a
+ * FULL band leaves the paint busy (not idle), as draw.c's multi-part bands do. */
+static uint32_t rec_pending, rec_busy_after_full;
+void inst_host_paint(uint32_t full)
+{
+    uint32_t drawn = 0, b, n;
+    if (full)
+        rec_pending = ui_take_full(&inst_i.u, rec_ms);
+    for (n = 0; n < 64u && (b = ui_band(&inst_i.u, &rec_pending, rec_ms)) != 0; n++) {
+        drawn |= b;
+        if (b == UI_D_SLOT && ui_screen(&inst_i.u) == UI_SCREEN_SEQ) {   /* the roll's columns, as draw.c */
+            uint32_t raw = ui_seq_roll_take(&inst_i.u), roll = raw;
+            if (ui_seq_roll_fit(&inst_i.u))
+                roll = 0xFFFFu, (void)ui_seq_roll_take(&inst_i.u);
+            rec_put(REC_ROLL, roll, raw, 0);
+        }
+    }
+    if (rec_busy_after_full && (drawn & UI_D_FULL))
+        rec_idle = 0;
+    rec_put(REC_PAINT, full, ui_theme_shown(&inst_i.u), drawn);
+}
 uint32_t inst_host_paint_idle(void) { return rec_idle; }
 void inst_host_log(const char *s, uint32_t v)
 {
@@ -50,9 +72,16 @@ void inst_host_log(const char *s, uint32_t v)
 }
 
 /* how many outputs of this kind the recorder holds */
+/* every read of the recorder fails the test if it overflowed (it would hide outputs) */
+static void rec_none_lost(void)
+{
+    TT_CHECK_EQ(rec_lost, 0u);
+}
+
 static uint32_t rec_count(uint32_t kind)
 {
     uint32_t i, n = 0;
+    rec_none_lost();
     for (i = 0; i < rec_n; i++)
         n += rec[i].kind == kind;
     return n;
@@ -62,6 +91,7 @@ static uint32_t rec_count(uint32_t kind)
 static const rec_out *rec_nth(uint32_t kind, uint32_t i)
 {
     uint32_t j;
+    rec_none_lost();
     for (j = 0; j < rec_n; j++)
         if (rec[j].kind == kind && i-- == 0)
             return &rec[j];
@@ -83,17 +113,41 @@ static void inst_setup(void)
     rec_ms = 1000;
     rec_ticks = 0;
     rec_idle = 1;
+    rec_busy_after_full = 0;
     TT_CHECK_EQ(inst_init(&inst_i, 0, 0), 0);
     rec_reset();
 }
 
+/* GLO's settings tags (settings_store.c's TAG_OFFSET, never renumbered): the host's record */
+enum { TAG_MIDI_IN = 1, TAG_MIDI_OUT = 2, TAG_CC_SEND = 6, TAG_VEL_CURVE = 9, TAG_THEME = 12, TAG_CC_MAP = 13 };
+
+/* a fresh instrument without banks, GLO's settings n (tag, value) pairs in the host's record: loaded
+ * by the first pass, as the device's are */
+static void inst_setup_with(const uint8_t *pairs, uint32_t n)
+{
+    set_host_record(pairs, n);
+    rec_reset();
+    rec_ms = 1000;
+    rec_ticks = 0;
+    rec_idle = 1;
+    rec_busy_after_full = 0;
+    TT_CHECK_EQ(inst_init(&inst_i, 0, &set_fake_io), 0);
+    inst_pass(&inst_i, 0);
+    rec_reset();
+}
+
 /* the same, past the boot screen (a knob skips it, nothing else) */
+static void inst_setup_played_with(const uint8_t *pairs, uint32_t n)
+{
+    inst_setup_with(pairs, n);
+    inst_panel(&inst_i, UI_EV_ENC | UI_ENC_SELECT, 0);
+    TT_CHECK(ui_screen(&inst_i.u) != UI_SCREEN_BOOT);
+    rec_reset();
+}
+
 static void inst_setup_played(void)
 {
-    inst_setup();
-    inst_panel(&inst_i, UI_EV_ENC | UI_ENC_SELECT, 0);
-    TT_CHECK_EQ(inst_i.u.boot, 0u);
-    rec_reset();
+    inst_setup_played_with(0, 0);
 }
 
 /* a panel button tapped at ms */
@@ -103,6 +157,41 @@ static void inst_tap(uint32_t button, uint32_t ms)
     inst_panel(&inst_i, UI_EV_BTN_DOWN | button, 0);
     rec_ms = ms + 50u;
     inst_panel(&inst_i, UI_EV_BTN_UP | button, 0);
+}
+
+/* GLO: SELECT walked page pages on from the page GLO opens on (on a fresh instrument 0, so 0: G11..G14,
+ * 1: G21..G24, 2: G31..G34; GLO keeps its page when it closes, so a second call walks from there), knob
+ * (UI_ENC_KNOB1..4) turned clicks at ms, then back where it came from */
+static void inst_glo_turn(uint32_t page, uint32_t knob, int32_t clicks, uint32_t ms)
+{
+    inst_tap(UI_BTN_GLO, ms);
+    rec_ms = ms + 100u;
+    inst_panel(&inst_i, UI_EV_ENC | UI_ENC_SELECT, (int32_t)page);
+    rec_ms = ms + 200u;
+    inst_panel(&inst_i, UI_EV_ENC | knob, clicks);
+    inst_tap(UI_BTN_GLO, ms + 300u);
+}
+
+/* SEQ view as its readout shows it: the cursor step (0..15), and whether a tapped step takes notes */
+static uint32_t inst_seq_cursor(void)
+{
+    ui_seq_readout r;
+    ui_seq_view_readout(&inst_i.u, &r);
+    return (uint32_t)((r.num[0] - '0') * 10 + (r.num[1] - '0')) - 1u;
+}
+
+static int inst_seq_taking(void)
+{
+    ui_seq_readout r;
+    ui_seq_view_readout(&inst_i.u, &r);
+    return r.last == UI_SEQ_LAST_ENTRY;
+}
+
+/* a main-loop pass at ms */
+static void inst_pass_at(uint32_t ms)
+{
+    rec_ms = ms;
+    inst_pass(&inst_i, 0);
 }
 
 /* key k down (vel) or up at ms */
@@ -123,12 +212,22 @@ static void inst_render_to(int32_t want)
     }
 }
 
-/* KEY TRANSPOSE on and playing C3 on step 1, the panel past the boot */
+/* one audio block, as the host's render() runs it */
+static void inst_render_block(void)
+{
+    uint32_t i;
+    for (i = 0; i < 2 * PLAY_BLOCK; i++)
+        ui_out[i] = 0;
+    play_render(inst_play(&inst_i), ui_out, PLAY_BLOCK);
+}
+
+/* KEY TRANSPOSE on and playing C3 on step 1, G11 on channel 1, the panel past the boot */
 static seq *inst_setup_key_transpose(void)
 {
     static const uint8_t C3[1] = {48};
+    static const uint8_t g11[] = {TAG_MIDI_IN, 1};          /* G11: channel 1 */
     seq *s;
-    inst_setup_played();
+    inst_setup_played_with(g11, 1);
     s = play_seq(inst_play(&inst_i));
     seq_set_step(s, 0, C3, 1, 100);
     seq_set_key_transpose(s, 1);
@@ -142,8 +241,8 @@ static seq *inst_setup_key_transpose(void)
 /* A key plays and goes out as MIDI on G12's channel: its note-on with the velocity, its note-off */
 TT_TEST(inst_key_sends_its_note_on_and_off_on_g12s_channel)
 {
-    inst_setup();
-    inst_i.u.set.midi_out = 3;                                /* G12: channel 3 */
+    static const uint8_t g12[] = {TAG_MIDI_OUT, 3};          /* G12: channel 3 */
+    inst_setup_with(g12, 1);
     inst_key(&inst_i, 0, 1, 100);
     TT_CHECK_EQ(rec_count(REC_MIDI), 1u);
     TT_CHECK(rec_midi_is(0, 0x92u, PLAY_KEY0, 100));         /* F3 */
@@ -155,13 +254,16 @@ TT_TEST(inst_key_sends_its_note_on_and_off_on_g12s_channel)
 /* G12 changed while a key is down: its note-off still goes on its note-on's channel */
 TT_TEST(inst_key_off_goes_on_the_note_ons_channel)
 {
-    inst_setup();
-    inst_i.u.set.midi_out = 3;
-    inst_key(&inst_i, 4, 1, 90);
-    inst_i.u.set.midi_out = 7;
-    inst_key(&inst_i, 4, 0, 0);
+    static const uint8_t g12[] = {TAG_MIDI_OUT, 3};
+    inst_setup_played_with(g12, 1);
+    inst_key_at(4, 1, 90, 1000);
+    inst_glo_turn(0, UI_ENC_KNOB2, 1, 1100);                 /* G12: 3 to 4 */
+    inst_key_at(4, 0, 0, 1500);
+    inst_key_at(5, 1, 80, 1600);                              /* (a new note: on 4) */
+    TT_CHECK_EQ(rec_count(REC_MIDI), 3u);
     TT_CHECK(rec_midi_is(0, 0x92u, PLAY_KEY0 + 4u, 90));
     TT_CHECK(rec_midi_is(1, 0x82u, PLAY_KEY0 + 4u, 0));
+    TT_CHECK(rec_midi_is(2, 0x93u, PLAY_KEY0 + 5u, 80));
 }
 
 /* A key past the FM-1's 27 (an SMK-37's, say) does nothing */
@@ -185,14 +287,26 @@ TT_TEST(inst_key_taken_by_the_keypad_makes_no_sound)
     TT_CHECK(play_silent(inst_play(&inst_i)));
 }
 
+/* A key the panel takes (a step key in SEQ view: no sound) still moves the key LEDs: the cursor leaves
+ * step 1's key */
+TT_TEST(inst_key_taken_by_the_panel_sends_its_leds)
+{
+    inst_setup_played();
+    inst_tap(UI_BTN_SEQ, 1000);
+    rec_reset();
+    inst_key_at(SEQ_WK[4], 1, 100, 1100);                     /* C4: step 5 */
+    TT_CHECK_EQ(rec_count(REC_MIDI), 0u);
+    TT_CHECK_EQ(rec_count(REC_KEY_LED), 1u);
+    TT_CHECK_EQ(rec_nth(REC_KEY_LED, 0)->a, SEQ_WK[0]);
+}
+
 /* ---------------------------------------------------------------- panel */
 /* G22 CC SEND on: a knob turn goes out as its CC on G12's channel */
 TT_TEST(inst_panel_knob_turn_sends_its_cc)
 {
     const rec_out *r;
-    inst_setup_played();
-    inst_i.u.set.cc_send = 1;
-    inst_i.u.set.midi_out = 2;
+    static const uint8_t g22[] = {TAG_CC_SEND, 1, TAG_MIDI_OUT, 2};
+    inst_setup_played_with(g22, 2);
     inst_tap(UI_BTN_ENV, 1000);                               /* 5A VCF */
     rec_reset();
     rec_ms = 2000;
@@ -240,7 +354,7 @@ TT_TEST(inst_oct_is_ignored_on_the_boot_screen)
     inst_setup();
     inst_panel(&inst_i, UI_EV_BTN_DOWN | INST_BTN_OCT_UP, 0);
     TT_CHECK_EQ(rec_count(REC_KEY_BASE), 0u);
-    TT_CHECK_EQ(inst_i.u.boot, 0u);
+    TT_CHECK(ui_screen(&inst_i.u) != UI_SCREEN_BOOT);
     inst_panel(&inst_i, UI_EV_BTN_UP | INST_BTN_OCT_UP, 0);
     rec_reset();
     inst_key(&inst_i, 0, 1, 100);
@@ -262,8 +376,8 @@ TT_TEST(seq_tap_a_step_then_play_writes_it)
     inst_key_at(SEQ_WK[4], 1, 100, 1100);                     /* C4: step 5 */
     inst_key_at(SEQ_WK[4], 0, 0, 1150);
     TT_CHECK_EQ(rec_count(REC_MIDI), 0u);                     /* (a step: no sound) */
-    TT_CHECK_EQ(inst_i.u.seq_cursor, 4u);
-    TT_CHECK(inst_i.u.seq_armed);
+    TT_CHECK_EQ(inst_seq_cursor(), 4u);
+    TT_CHECK(inst_seq_taking());
     inst_key_at(SEQ_WK[4], 1, 100, 1200);                     /* the same key now plays: C4 */
     inst_key_at(SEQ_BK[3], 1, 90, 1210);                      /* a black key plays too: C#4 */
     inst_key_at(SEQ_WK[6], 1, 110, 1220);                     /* E4 */
@@ -277,8 +391,8 @@ TT_TEST(seq_tap_a_step_then_play_writes_it)
     TT_CHECK_EQ(st->n, 3u);
     TT_CHECK(st->note[0] == 60 && st->note[1] == 61 && st->note[2] == 64);
     TT_CHECK_EQ(st->vel, 110u);
-    TT_CHECK_EQ(inst_i.u.seq_cursor, 5u);                     /* on to the next */
-    TT_CHECK(!inst_i.u.seq_armed);
+    TT_CHECK_EQ(inst_seq_cursor(), 5u);                     /* on to the next */
+    TT_CHECK(!inst_seq_taking());
     rec_reset();
     inst_key_at(SEQ_WK[0], 1, 100, 1400);                     /* white keys are steps again */
     inst_key_at(SEQ_WK[0], 0, 0, 1450);
@@ -288,7 +402,7 @@ TT_TEST(seq_tap_a_step_then_play_writes_it)
     inst_midi(&inst_i, 0x80u, 67, 0);
     TT_CHECK_EQ(seq_get_step(s, 0)->kind, (uint8_t)SEQ_NOTES_ON);
     TT_CHECK_EQ(seq_get_step(s, 0)->note[0], 67u);
-    TT_CHECK_EQ(inst_i.u.seq_cursor, 1u);
+    TT_CHECK_EQ(inst_seq_cursor(), 1u);
 }
 
 /* A tapped step with nothing played only moves the cursor: after UI_SEQ_ARM_MS with no note, or at
@@ -301,22 +415,22 @@ TT_TEST(seq_armed_step_lets_go_without_a_note)
     inst_tap(UI_BTN_SEQ, 1000);
     inst_key_at(SEQ_WK[2], 1, 100, 1100);
     inst_key_at(SEQ_WK[2], 0, 0, 1150);
-    (void)ui_take(&inst_i.u, 1100 + UI_SEQ_ARM_MS - 10u);
-    TT_CHECK(inst_i.u.seq_armed);
-    (void)ui_take(&inst_i.u, 1100 + UI_SEQ_ARM_MS);           /* the time's up */
-    TT_CHECK(!inst_i.u.seq_armed);
-    TT_CHECK_EQ(inst_i.u.seq_cursor, 2u);
+    inst_pass_at(1100 + UI_SEQ_ARM_MS - 10u);
+    TT_CHECK(inst_seq_taking());
+    inst_pass_at(1100 + UI_SEQ_ARM_MS);                       /* the time's up */
+    TT_CHECK(!inst_seq_taking());
+    TT_CHECK_EQ(inst_seq_cursor(), 2u);
     TT_CHECK_EQ(seq_get_step(s, 2)->kind, (uint8_t)SEQ_REST);
     inst_key_at(SEQ_WK[7], 1, 100, 5000);                     /* again; a knob lets go of it */
     inst_key_at(SEQ_WK[7], 0, 0, 5050);
     rec_ms = 5100;
     inst_panel(&inst_i, UI_EV_ENC | UI_ENC_KNOB1, 1);
-    TT_CHECK(!inst_i.u.seq_armed);
+    TT_CHECK(!inst_seq_taking());
     inst_key_at(SEQ_WK[8], 1, 100, 6000);                     /* a note down: no time limit */
     inst_key_at(SEQ_WK[8], 0, 0, 6050);
     inst_key_at(SEQ_WK[1], 1, 100, 6100);                     /* G3 */
-    (void)ui_take(&inst_i.u, 6000 + 10u * UI_SEQ_ARM_MS);
-    TT_CHECK(inst_i.u.seq_armed);
+    inst_pass_at(6000 + 10u * UI_SEQ_ARM_MS);
+    TT_CHECK(inst_seq_taking());
     inst_key_at(SEQ_WK[1], 0, 0, 60000);
     TT_CHECK_EQ(seq_get_step(s, 8)->note[0], 55u);
 }
@@ -327,7 +441,6 @@ TT_TEST(seq_armed_step_lets_go_without_a_note)
 TT_TEST(inst_midi_cc_on_another_channel_is_dropped_before_key_transpose)
 {
     seq *s = inst_setup_key_transpose();
-    inst_i.u.set.midi_in = 1;
     inst_midi(&inst_i, 0x90u, 62, 100);                      /* D4: +2, held */
     TT_CHECK_EQ(seq_transpose(s), 2);
     inst_midi(&inst_i, 0xB5u, 120, 0);                       /* channel 6's all sound off */
@@ -340,20 +453,10 @@ TT_TEST(inst_midi_cc_on_another_channel_is_dropped_before_key_transpose)
 TT_TEST(inst_midi_all_notes_off_lets_go_key_transposes_notes)
 {
     seq *s = inst_setup_key_transpose();
-    inst_i.u.set.midi_in = 1;
     inst_midi(&inst_i, 0x90u, 62, 100);
     inst_midi(&inst_i, 0xB0u, 123, 0);
     inst_midi(&inst_i, 0x90u, 64, 100);                      /* E4 alone: +4 */
     TT_CHECK_EQ(seq_transpose(s), 4);
-}
-
-/* one audio block, as the host's render() runs it */
-static void inst_render_block(void)
-{
-    uint32_t i;
-    for (i = 0; i < 2 * PLAY_BLOCK; i++)
-        ui_out[i] = 0;
-    play_render(inst_play(&inst_i), ui_out, PLAY_BLOCK);
 }
 
 /* A MIDI note KEY TRANSPOSE takes makes no sound: no voice starts; with KEY TRANSPOSE off the same note
@@ -378,9 +481,9 @@ TT_TEST(inst_midi_note_taken_by_key_transpose_does_not_sound)
 /* A CC on the map sets its parameter as its knob would: CC 52 (JX map) is VCF CUTOFF */
 TT_TEST(inst_midi_cc_on_the_map_sets_its_param)
 {
+    static const uint8_t g23[] = {TAG_CC_MAP, UI_CC_MAP_JX};
     const fm_param_info *in = fm_param_info_get(FM_PARAM_FILTER_CUTOFF_CENTS);
-    inst_setup_played();
-    inst_i.u.set.cc_map = UI_CC_MAP_JX;
+    inst_setup_played_with(g23, 1);
     inst_midi(&inst_i, 0xB0u, 52, 127);
     TT_CHECK_EQ(play_get_param(inst_play(&inst_i), FM_PARAM_FILTER_CUTOFF_CENTS), in->max);
     inst_midi(&inst_i, 0xB0u, 52, 0);
@@ -410,9 +513,18 @@ TT_TEST(inst_midi_clock_byte_in_sends_clock_out_at_once)
 TT_TEST(save_of_a_patch_follows_a_program_change_while_open)
 {
     static store_patch other, out;
+    static store_lib flash;
     play *p;
     uint32_t k;
+    char dest[8];
     store_flash_blank();
+    store_lib_load(&flash, &store_fake_io);                   /* A12, A13 on the flash, as a past SAVE left them */
+    store_from_factory(9, &other);
+    memset(other.name, 0, sizeof other.name);
+    memcpy(other.name, "OTHER", 5);
+    TT_CHECK_EQ(store_slot_write(&flash, &store_fake_io, 1, &other), 0);
+    memcpy(other.name, "THIRD", 5);
+    TT_CHECK_EQ(store_slot_write(&flash, &store_fake_io, 2, &other), 0);
     rec_reset();
     TT_CHECK_EQ(inst_init(&inst_i, &store_fake_io, 0), 0);
     p = inst_play(&inst_i);
@@ -421,33 +533,29 @@ TT_TEST(save_of_a_patch_follows_a_program_change_while_open)
     TT_CHECK(!play_store_pending(p));
     inst_panel(&inst_i, UI_EV_ENC | UI_ENC_SELECT, 0);       /* past the boot */
     inst_tap(UI_BTN_ENV, 500);
-    store_from_factory(9, &other);
-    memset(other.name, 0, sizeof other.name);
-    memcpy(other.name, "OTHER", 5);
-    TT_CHECK_EQ(store_slot_write(&inst_i.lib, &store_fake_io, 1, &other), 0);   /* A12 */
-    memcpy(other.name, "THIRD", 5);
-    TT_CHECK_EQ(store_slot_write(&inst_i.lib, &store_fake_io, 2, &other), 0);   /* A13 */
     inst_tap(UI_BTN_SAVE, 1000);                              /* SAVE opens on the P patch */
-    TT_CHECK_EQ(inst_i.u.state, UI_SAVE);
+    TT_CHECK_EQ(ui_screen(&inst_i.u), (uint32_t)UI_SCREEN_SAVE);
     rec_ms = 1100;
     inst_midi(&inst_i, 0xC0u, 1, 0);                          /* PC 1: A12 plays, SAVE still open */
-    TT_CHECK_EQ(inst_i.u.state, UI_SAVE);
+    TT_CHECK_EQ(ui_screen(&inst_i.u), (uint32_t)UI_SCREEN_SAVE);
     TT_CHECK_EQ(play_prog(p), 1u);
     inst_tap(UI_BTN_HOME, 1200);                              /* canceled: the draft is A12's */
-    TT_CHECK_EQ(inst_i.u.save_draft_prog, 1u);
+    TT_CHECK_EQ(inst_i.u.save_draft_prog, 1u);   /* (a field: no query shows a canceled SAVE's draft) */
     inst_tap(UI_BTN_SAVE, 2000);                              /* SAVE opens on A12 */
-    TT_CHECK_EQ(inst_i.u.save_dest, 1u);
+    ui_save_dest_name(&inst_i.u, dest);
+    TT_CHECK(strcmp(dest, "A12") == 0);
     rec_ms = 2100;
     inst_midi(&inst_i, 0xC0u, 2, 0);                          /* PC 2: A13 plays */
     TT_CHECK_EQ(play_prog(p), 2u);
     rec_ms = 2200;
     inst_panel(&inst_i, UI_EV_ENC | UI_ENC_PRESETS, 1);      /* the destination: A13, where it came from */
-    TT_CHECK_EQ(inst_i.u.save_dest, 2u);
-    inst_tap(UI_BTN_SAVE, 2300);                              /* its own slot: no question */
-    TT_CHECK(inst_i.u.save_step != UI_SAVE_CONFIRM);
-    TT_CHECK_EQ(inst_i.u.state, UI_EDIT);
+    ui_save_dest_name(&inst_i.u, dest);
+    TT_CHECK(strcmp(dest, "A13") == 0);
+    inst_tap(UI_BTN_SAVE, 2300);                              /* its own slot: no question, saved */
+    TT_CHECK_EQ(ui_screen(&inst_i.u), (uint32_t)UI_SCREEN_PAGE);
     TT_CHECK(strcmp(ui_banner(&inst_i.u), "SAVED A13") == 0);
-    TT_CHECK_EQ(store_slot_read(&inst_i.lib, 2, &out), 0);
+    store_lib_load(&flash, &store_fake_io);                   /* (what the flash holds) */
+    TT_CHECK_EQ(store_slot_read(&flash, 2, &out), 0);
     TT_CHECK(strcmp(out.name, "SOUNDTRACK") == 0);            /* under the name SAVE had */
 }
 
@@ -472,7 +580,7 @@ TT_TEST(inst_first_pass_loads_settings_once)
     TT_CHECK_EQ(s->out_want, 1u);
     set_host_record(day, 1);
     inst_pass(&inst_i, 0);
-    TT_CHECK_EQ(inst_i.u.set.theme, (uint32_t)UI_THEME_NIGHT);
+    TT_CHECK_EQ(ui_theme_shown(&inst_i.u), (uint32_t)UI_THEME_NIGHT);
 }
 
 /* G31: the host's velocity curve is sent when it changes, once */
@@ -481,11 +589,11 @@ TT_TEST(inst_pass_sends_the_velocity_curve_once_per_change)
     inst_setup_played();
     inst_pass(&inst_i, 0);
     TT_CHECK_EQ(rec_count(REC_SENSE), 0u);                    /* 100 %: the host's own, as it starts */
-    inst_i.u.set.vel_curve_pct = 150;
-    inst_pass(&inst_i, 0);
-    inst_pass(&inst_i, 0);
+    inst_glo_turn(2, UI_ENC_KNOB1, 1, 1000);                 /* G31 CURVE: 100 to 105 % */
+    inst_pass_at(1500);
+    inst_pass_at(1600);
     TT_CHECK_EQ(rec_count(REC_SENSE), 1u);
-    TT_CHECK_EQ(rec_nth(REC_SENSE, 0)->a, (UI_SENSE_CURVE_HOST * 150u + 50u) / 100u);
+    TT_CHECK_EQ(rec_nth(REC_SENSE, 0)->a, (UI_SENSE_CURVE_HOST * 105u + 50u) / 100u);
 }
 
 /* A full pass (the host's: back from its picker) sends every LED, OCT's and the sections' before the
@@ -513,6 +621,33 @@ TT_TEST(inst_full_pass_sends_every_led_then_paints)
     }
 }
 
+/* A pass that isn't full paints first, then sends the LED changes (page_leds compares after ui_take, which
+ * sets the EDIT compare and leaves SAVE or GLO): here PLAY's beat, an LED that goes out after the paint,
+ * never before it */
+TT_TEST(inst_pass_sends_led_changes_after_the_paint)
+{
+    uint32_t i, paint_at = REC_MAX, led_at = REC_MAX, k;
+    inst_setup_played();
+    inst_tap(UI_BTN_PLAY, 1000);
+    inst_pass(&inst_i, 0);
+    for (k = 0; k < 64u && paint_at == REC_MAX; k++) {     /* blocks and passes till the PLAY LED moves */
+        inst_render_block();
+        rec_reset();
+        rec_ms = 1100u + 10u * k;
+        inst_pass(&inst_i, 0);
+        for (i = 0; i < rec_n; i++)
+            if (rec[i].kind == REC_LED && rec[i].a == UI_BTN_PLAY && led_at == REC_MAX)
+                led_at = i;
+        if (led_at != REC_MAX)
+            for (i = 0; i < rec_n; i++)
+                if (rec[i].kind == REC_PAINT)
+                    paint_at = i;
+    }
+    rec_none_lost();
+    TT_CHECK(led_at != REC_MAX);
+    TT_CHECK(paint_at != REC_MAX && paint_at < led_at);
+}
+
 /* GLO and the store together, as the passes run them: THEME turned to NIGHT on its page is saved once
  * settled and silent, and a fresh unit loads it back. */
 TT_TEST(settings_glo_change_saves_and_loads_back)
@@ -529,17 +664,18 @@ TT_TEST(settings_glo_change_saves_and_loads_back)
     inst_panel(&inst_i, UI_EV_ENC | UI_ENC_SELECT, 2);       /* G31..G34 */
     rec_ms = ms + 200u;
     inst_panel(&inst_i, UI_EV_ENC | UI_ENC_KNOB4, 1);        /* G34 THEME: NIGHT PANEL */
-    TT_CHECK_EQ(inst_i.u.set.theme, (uint32_t)UI_THEME_NIGHT);
+    rec_reset();
     rec_ms = ms + 1000u;
     inst_pass(&inst_i, 0);
+    TT_CHECK(rec_nth(REC_PAINT, 0) && rec_nth(REC_PAINT, 0)->b == UI_THEME_NIGHT);
     TT_CHECK_EQ(set_host_saves, 0u);                          /* not settled yet */
     rec_ms = ms + 2200u;
     inst_pass(&inst_i, 0);
     TT_CHECK_EQ(set_host_saves, 1u);
     TT_CHECK_EQ(inst_init(&inst_i, 0, &set_fake_io), 0);     /* power off and on */
-    TT_CHECK_EQ(inst_i.u.set.theme, (uint32_t)UI_THEME_MEMBRANE);
+    TT_CHECK_EQ(ui_theme_shown(&inst_i.u), (uint32_t)UI_THEME_MEMBRANE);
     inst_pass(&inst_i, 0);
-    TT_CHECK_EQ(inst_i.u.set.theme, (uint32_t)UI_THEME_NIGHT);
+    TT_CHECK_EQ(ui_theme_shown(&inst_i.u), (uint32_t)UI_THEME_NIGHT);
 }
 
 /* A queued pattern taking over at the pass's end redraws the whole roll and the readout: the main
@@ -556,15 +692,17 @@ TT_TEST(seq_roll_redraws_whole_when_the_next_pattern_takes_over)
     rec_ms = 1200;
     inst_panel(&inst_i, UI_EV_ENC | UI_ENC_PRESETS, 1);      /* NEXT PATTERN 12 */
     inst_render_to(15);
-    (void)ui_take(&inst_i.u, 1300);
-    (void)ui_seq_roll_take(&inst_i.u);
+    rec_ms = 1300;
+    inst_pass(&inst_i, 0);                                    /* (drawn up to here) */
     inst_render_to(0);                                        /* the pass ends: 12 plays */
-    rec_ms = 1350;
+    rec_reset();
+    rec_ms = 1300 + UI_FRAME_MS;
     inst_pass(&inst_i, 0);
     TT_CHECK_EQ(pattern_running(play_patterns(p), 0), 1u);
-    d = ui_take(&inst_i.u, 1400);
+    TT_CHECK_EQ(rec_count(REC_PAINT), 1u);
+    d = rec_nth(REC_PAINT, 0)->c;
     TT_CHECK(d & UI_D_FOCUS);
-    TT_CHECK_EQ(ui_seq_roll_take(&inst_i.u), 0xFFFFu);
+    TT_CHECK(rec_nth(REC_ROLL, 0) && rec_nth(REC_ROLL, 0)->b == 0xFFFFu);   /* (taken: before any refit) */
 }
 
 /* ---------------------------------------------------------------- the boot passes */
@@ -575,6 +713,7 @@ static void inst_setup_flash(void)
     rec_reset();
     rec_ms = 1000;
     rec_idle = 1;
+    rec_busy_after_full = 0;
     TT_CHECK_EQ(inst_init(&inst_i, &store_fake_io, 0), 0);
     rec_reset();
 }
@@ -590,11 +729,26 @@ TT_TEST(inst_boot_reads_a_bank_only_while_the_paint_is_idle)
     TT_CHECK_EQ(play_store_progress(p), 0u);
     TT_CHECK_EQ(rec_count(REC_PAINT), 1u);
     rec_idle = 1;
-    inst_i.u.dirty = 0;
     inst_pass(&inst_i, 0);
     TT_CHECK_EQ(play_store_progress(p), 1u);
     TT_CHECK_EQ(rec_count(REC_PAINT), 2u);
-    TT_CHECK(inst_i.u.dirty & UI_D_FOOT);
+    inst_pass_at(1000 + UI_FRAME_MS);                         /* the next frame draws the load bar */
+    TT_CHECK(rec_nth(REC_PAINT, 2) && (rec_nth(REC_PAINT, 2)->c & UI_D_FOOT));
+}
+
+/* A paint that began a band of several parts (the boot screen's first, FULL) leaves no idle: no bank is
+ * read in that pass, only once the parts are drawn */
+TT_TEST(inst_boot_reads_no_bank_after_a_paint_that_began_a_band)
+{
+    play *p = inst_play(&inst_i);
+    inst_setup_flash();
+    rec_busy_after_full = 1;
+    inst_pass(&inst_i, 0);                                    /* idle going in; the paint draws FULL */
+    TT_CHECK(rec_nth(REC_PAINT, 0) && (rec_nth(REC_PAINT, 0)->c & UI_D_FULL));
+    TT_CHECK_EQ(play_store_progress(p), 0u);
+    rec_idle = 1;                                             /* its parts drawn */
+    inst_pass_at(1000 + UI_FRAME_MS);
+    TT_CHECK_EQ(play_store_progress(p), 1u);
 }
 
 /* A full request (the host's) is painted first: no bank is read in that pass */
@@ -617,15 +771,14 @@ TT_TEST(inst_boot_ends_once_the_banks_are_read)
     play *p = inst_play(&inst_i);
     uint32_t k;
     inst_setup_flash();
-    (void)ui_take(&inst_i.u, 1000);                           /* the boot screen's first draw */
+    inst_pass_at(1000);                                       /* the boot screen's first draw */
+    rec_ms = 1000 + UI_BOOT_MS;                               /* (its time is up: only the banks keep it) */
     for (k = 0; k < 20u && play_store_pending(p); k++)
         inst_pass(&inst_i, 0);
     TT_CHECK_EQ(play_store_progress(p), (uint32_t)PLAY_STORE_BANKS);
-    TT_CHECK_EQ(inst_i.u.boot_loaded, 0u);
+    TT_CHECK_EQ(ui_screen(&inst_i.u), (uint32_t)UI_SCREEN_BOOT);
     inst_pass(&inst_i, 0);
-    TT_CHECK_EQ(inst_i.u.boot_loaded, 1u);
-    (void)ui_take(&inst_i.u, 1000 + UI_BOOT_MS);
-    TT_CHECK_EQ(inst_i.u.boot, 0u);
+    TT_CHECK(ui_screen(&inst_i.u) != UI_SCREEN_BOOT);
     TT_CHECK(patch_now_ready(play_program(p)));
 }
 
@@ -699,7 +852,9 @@ TT_TEST(syx_flush_writes_bank_b_too)
     TT_CHECK_EQ(store_flash.len[5], -1);
     inst_release(&inst_i);
     TT_CHECK_EQ(store_flash.len[5], (int32_t)STORE_BANK_BYTES);
-    TT_CHECK_EQ(inst_i.imp.dirty, 0u);
+    n = store_flash.saves;
+    inst_release(&inst_i);                                    /* nothing left to write */
+    TT_CHECK_EQ(store_flash.saves, n);
 }
 
 /* A refused file shows its first reason and logs it once: the frames after it are refused quietly */
@@ -716,6 +871,18 @@ TT_TEST(inst_data_refusal_shows_its_reason_once)
     TT_CHECK_EQ(inst_data(&inst_i, fr, 9), SYX_E_ORDER);
     TT_CHECK(strcmp(ui_banner(&inst_i.u), syx_refusal(SYX_E_SLOT)) == 0);
     TT_CHECK_EQ(rec_count(REC_LOG), 1u);
+}
+
+/* A file taken whole is logged at its end: the slot it goes into, then how many tones */
+TT_TEST(inst_data_file_end_logs_its_slot_and_tones)
+{
+    uint32_t n;
+    inst_setup_read();
+    n = syx_tones(syx_file, 0, 3);
+    TT_CHECK_EQ(inst_send(syx_file, n, 13, 256), SYX_OK);   /* into A13 */
+    TT_CHECK_EQ(rec_count(REC_LOG), 2u);
+    TT_CHECK_EQ(rec_nth(REC_LOG, 0)->a, 2u);                 /* A13: slot 2 */
+    TT_CHECK_EQ(rec_nth(REC_LOG, 1)->a, 3u);                 /* tones */
 }
 
 /* A file taken waits for silence; the next pass writes it and says so */
@@ -739,6 +906,7 @@ static void run_instrument_tests(void)
     TT_RUN(inst_key_off_goes_on_the_note_ons_channel);
     TT_RUN(inst_key_past_the_keys_is_dropped);
     TT_RUN(inst_key_taken_by_the_keypad_makes_no_sound);
+    TT_RUN(inst_key_taken_by_the_panel_sends_its_leds);
     TT_RUN(inst_panel_knob_turn_sends_its_cc);
     TT_RUN(inst_leds_go_out_only_when_they_change);
     TT_RUN(inst_oct_up_moves_the_keys_and_lights_both_leds);
@@ -754,13 +922,16 @@ static void run_instrument_tests(void)
     TT_RUN(inst_first_pass_loads_settings_once);
     TT_RUN(inst_pass_sends_the_velocity_curve_once_per_change);
     TT_RUN(inst_full_pass_sends_every_led_then_paints);
+    TT_RUN(inst_pass_sends_led_changes_after_the_paint);
     TT_RUN(settings_glo_change_saves_and_loads_back);
     TT_RUN(seq_roll_redraws_whole_when_the_next_pattern_takes_over);
     TT_RUN(inst_boot_reads_a_bank_only_while_the_paint_is_idle);
+    TT_RUN(inst_boot_reads_no_bank_after_a_paint_that_began_a_band);
     TT_RUN(inst_boot_paints_a_full_request_before_a_bank);
     TT_RUN(inst_boot_ends_once_the_banks_are_read);
     TT_RUN(inst_release_sends_one_stop);
     TT_RUN(syx_flush_writes_bank_b_too);
     TT_RUN(inst_data_refusal_shows_its_reason_once);
+    TT_RUN(inst_data_file_end_logs_its_slot_and_tones);
     TT_RUN(inst_pass_writes_a_waiting_import_when_silent);
 }
