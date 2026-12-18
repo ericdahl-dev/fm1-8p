@@ -190,13 +190,14 @@ jobs:
           key: fm1-deps-${{ hashFiles('firmware/pins.env') }}
 
       - name: Fetch and check pinned inputs
+        id: fetch
         run: tools/fm1-build.sh fetch
 
       - name: Fetch fm1-emu (the emulator steps; emu-pattern gates on it, #474)
         run: tools/fm1-build.sh fetch-emu
 
       - name: Save the pinned inputs
-        if: steps.deps.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.deps.outputs.cache-hit != 'true' && steps.fetch.outcome == 'success' }}
         uses: actions/cache/save@v4
         with:
           path: build/fm1-deps

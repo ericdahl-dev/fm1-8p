@@ -182,5 +182,12 @@ class CiGateTest(unittest.TestCase):
             self.assertNotIn("continue-on-error", self.steps()[i], need)
 
 
+    def test_a_failed_emulator_fetch_keeps_the_other_downloads(self):
+        # the pinned-inputs cache is saved once the main fetch succeeds, even when the emulator's (which
+        # now fails the job) didn't: a pins.env change doesn't download the toolchain again for it
+        save = self.steps()[self.index("actions/cache/save@")]
+        self.assertIn("!cancelled()", save)
+        self.assertIn("steps.fetch.outcome == 'success'", save)
+
 if __name__ == "__main__":
     unittest.main()
