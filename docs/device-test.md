@@ -3,14 +3,14 @@
 This guide runs fm1-8p's CPU test on a real FM-1 and gets the numbers that decide the voice count. It takes
 about 20 minutes. The test itself runs for 50 s (10 steps of 5 s).
 
-Every fm1-dock command and behavior below is quoted from fm1-dock at the commit we pin, `9e6e08e`
+Every fm1-dock command and behavior below is quoted from fm1-dock at the commit we pin, `7b2351d` (release v1.1.3)
 (`firmware/pins.env`), with the file and line it comes from.
 
 Set two paths once, in the terminal you use for the whole guide (change them to where yours are):
 
 ```sh
 FM18P=~/Projects/fm1-8p                  # this repo
-DOCK=$FM18P/build/fm1-deps/fm1-dock      # fm1-dock at 9e6e08e, made by tools/fm1-build.sh fetch
+DOCK=$FM18P/build/fm1-deps/fm1-dock      # fm1-dock at 7b2351d, made by tools/fm1-build.sh fetch
 RUN=$FM18P/build/device-run              # where this run's files go
 mkdir -p "$RUN"
 ```
@@ -55,7 +55,7 @@ itself: note it.
 
 ## 2. Before you start: a way back to the stock firmware
 
-fm1-dock at `9e6e08e` has **no tool that reads the installed firmware back** off the FM-1, so the stock firmware
+fm1-dock at `7b2351d` has **no tool that reads the installed firmware back** off the FM-1, so the stock firmware
 can't be copied from the device. Instead:
 
 1. **Write down what is installed.** Plug in the FM-1, then:
@@ -71,14 +71,13 @@ can't be copied from the device. Instead:
    or the official one, with the [FM-1 Firmware Hub](https://fm1.designburgapps.com) in Chrome or Edge: fm1-dock
    answers the hub's updater like every firmware there." Open the hub and confirm it offers the official M-VAVE FM-1
    firmware. If it doesn't list the official one, stop here and tell us.
-3. **Know the safety nets** (fm1-dock README.md:176-186). Hold the key from before you switch on until the screen
+3. **Know the safety nets** (fm1-dock README.md:343-352). Hold the key from before you switch on until the screen
    shows something:
 
    | at power-on | what happens |
    | --- | --- |
    | **OCT-** | the USB rescue: no sound, only the updater, for any install |
    | **OCT+** | safe start: the sine only, and the radio not started |
-   | **HOME** | fm1-dock stays, even with a firmware in its boot slot |
 
    Also from there: "A module that crashes twice in a row is skipped at boot until you pick it again. One that renders
    slower than real time is stopped and the sine plays, so USB and the updater keep working." If a crash happens
@@ -93,16 +92,16 @@ Installing firmware is at your own risk (fm1-dock README.md:78).
 Our module is a `.dock` for fm1-dock's module slots. It needs fm1-dock on the FM-1, but it is never flashed as
 firmware: if it misbehaves, pick another synth or delete it.
 
-1. **Install fm1-dock 0.8** (once). Either the web page (README.md:50-52: open
+1. **Install fm1-dock 1.1.3** (once). Either the web page (README.md:50-52: open
    [the install page](https://joakimeriksson.github.io/fm1-dock/#install), "Connect over USB", then "Install fm1-dock";
    "Nothing is written until you press a button"), or from a terminal with the release file (README.md:66-71):
 
    ```sh
-   uv run --with mido --with python-rtmidi tools/fm1_install.py /path/to/fm1-dock-0.8.fwsc   # asks before it writes
+   uv run --with mido --with python-rtmidi tools/fm1_install.py /path/to/fm1-dock-1.1.3.fwsc   # asks before it writes
    ```
 
-   Our module is built against fm1-dock `9e6e08e` (0.8 plus 19 commits). Both have module ABI 2
-   (`firmware/dock/hb_module.h:17`), so 0.8 runs it.
+   Our module is built against fm1-dock `7b2351d`, the v1.1.3 release, with module ABI 2
+   (`firmware/dock/hb_module.h:17`). Older releases had the same ABI, but install 1.1.3: it is the host we test against.
 2. **Deploy the module** (tools/dock.py:17, its usage line):
 
    ```sh
@@ -111,7 +110,7 @@ firmware: if it misbehaves, pick another synth or delete it.
 
    "the module into its flash, then running". With more than one MIDI device, add `--port NAME`.
 3. The FM-1's screen shows `FM1-8P CPU` and the sweep starts by itself. If it doesn't show, hold **HOME** and pick
-   `FM1-8P CPU` (README.md:54: "hold HOME on the FM-1, pick a synth and play").
+   `FM1-8P CPU` (README.md:54-55: "hold HOME on the FM-1, pick a synth and play").
 
 If the deploy is refused (an ABI or room error), go to route B.
 
@@ -155,8 +154,7 @@ FM1_BUILD_LIB=1 sh -c '. tools/fm1-build.sh; emu_report "$0"' "$RUN/fm1-8p-logs.
 - **modules**: fm1-dock's own measure of the whole render, from tools/dock.py's `modules` command: "render worst N %
   of a block, N overruns", and the second core's line if it runs.
 - **info**: the build, the board, the chips, the free flash and RAM, "as OPTIONS > ABOUT shows them"
-  (tools/dock.py:21). It needs fm1-dock 0.8 plus `c9abe9f`; on 0.8 itself it says "no INFO from this fm1-dock (an
-  older one)": that's fine, skip it.
+  (tools/dock.py:19-20).
 
 ## 6. Route B (only if route A fails): the solo firmware
 
@@ -169,7 +167,7 @@ uv run --with mido --with python-rtmidi tools/fm1_install.py /path/to/fm1-8p-cpu
 ```
 
 It restarts into the test. Then run sections 4 and 5 the same way. Afterwards, go back with the Firmware Hub
-(section 2) or reinstall fm1-dock 0.8.
+(section 2) or reinstall fm1-dock 1.1.3.
 
 ## 7. Back to stock
 
@@ -184,7 +182,7 @@ try again.
 
 - Date:
 - Stock firmware before (fm1_install.py --info, version shown):
-- Route: A (.dock in fm1-dock 0.8) / B (.fwsc FM-1_948)
+- Route: A (.dock in fm1-dock 1.1.3) / B (.fwsc FM-1_948)
 - fm1-8p commit (CI run or `git rev-parse --short HEAD`):
 - Top line during the run: 2CPU / 1CPU
 - Bluetooth: off (OPTIONS > BLUETOOTH)
