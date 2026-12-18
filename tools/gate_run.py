@@ -156,9 +156,9 @@ def host_cc(env, tree=None):
     compiler: #322). Behind it (#480):
     - a wrapper (WRAPPERS) by its binary, then the compiler named after it, found on CCACHE_PATH for
       ccache when that is set (and its value in the key);
-    - the driver's cc1, as, ld, collect2 and libgcc, asked with CFLAGS (-B, -fuse-ld, -m32 choose them),
-      by path and hash; a bare name is looked up on PATH as the driver does, "absent" when not found, so
-      installing one changes the key.
+    - the driver's cc1, as, ld, collect2 and libgcc, asked with CFLAGS (-B and -m32 choose them), and the
+      linker CFLAGS' -fuse-ld picks (ld.<name>, or its path), by path and hash; a bare name is looked up
+      on PATH as the driver does, "absent" when not found, so installing one changes the key.
     System headers and the shared libraries a compiler loads are not hashed. OSError when the compiler
     is not there or can't be read, or when the driver fails a print flag or prints something that isn't
     a program's name or path."""
@@ -197,13 +197,26 @@ def host_cc(env, tree=None):
     if path is None:
         raise OSError(f"{argv[0] if argv else 'CC'}: no such compiler")
     parts.insert(0, f"{G.tool_version([path] + argv[1:] + ['--version'])}; {G.binary_identity(path)}")
-    for flag in DRIVER_PARTS:
+    asks = list(DRIVER_PARTS)
+    fuse = [f.split("=", 1)[1] for f in flags if f.startswith("-fuse-ld=")]
+    if fuse and "/" not in fuse[-1]:            # (the driver prints "ld" whatever -fuse-ld picks: ask for it)
+        asks.append("-print-prog-name=ld." + fuse[-1])
+    for flag in asks:
         name = flag.split("=", 1)[1] if "=" in flag else "libgcc"
         out = G.tool_version([path] + argv[1:] + flags + [flag])   # (OSError: the driver failed it)
-        if not out or any(c.isspace() for c in out):
-            raise OSError(f"{argv[0]} {flag}: printed {out!r}, not a program")
-        found = (out if os.path.isfile(out) else None) if "/" in out else shutil.which(out, path=PATH)
+        if os.path.isabs(out) and os.path.isfile(out):
+            found = out                         # (a path may have a space: "Xcode 16.app")
+        elif not out or "/" in out or any(c.isspace() for c in out):
+            if out.startswith("/"):
+                found = None                    # (a path that isn't there: absent)
+            else:
+                raise OSError(f"{argv[0]} {flag}: printed {out!r}, not a program")
+        else:
+            found = shutil.which(out, path=PATH)
         parts.append(f"{name} {G.binary_identity(found) if found else 'absent'}")
+    if fuse and "/" in fuse[-1]:
+        ld = fuse[-1] if os.path.isfile(fuse[-1]) else None
+        parts.append(f"fuse-ld {G.binary_identity(ld) if ld else 'absent'}")
     return "; ".join(parts)
 
 

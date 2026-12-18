@@ -163,12 +163,12 @@ class HostCcToolsTest(unittest.TestCase):
 
     def driver(self, name="gcc", progs=None, libgcc=None, extra="", folder=None):
         """A driver that prints its version, and for -print-prog-name=X the path in progs (else X bare)."""
-        lines = ['case "$1" in']
+        lines = ['for a; do case "$a" in']        # (the print flag comes after CC's words and CFLAGS)
         for prog, out in (progs or {}).items():
             lines.append(f'  -print-prog-name={prog}) echo "{out}"; exit 0;;')
-        lines.append('  -print-prog-name=*) echo "${1#-print-prog-name=}"; exit 0;;')
+        lines.append('  -print-prog-name=*) echo "${a#-print-prog-name=}"; exit 0;;')
         lines.append(f'  -print-libgcc-file-name) echo "{libgcc or "libgcc.a"}"; exit 0;;')
-        lines.append("esac")
+        lines.append("esac; done")
         lines.append("echo 'gcc version 1'")
         return self.tool(name, "\n".join(lines) + "\n" + extra, folder)
 
@@ -242,14 +242,30 @@ class HostCcToolsTest(unittest.TestCase):
         self.assertNotEqual(R.host_cc(self.env(gcc)), a)
 
     def test_cflags_choose_the_parts_the_driver_names(self):
-        alt = self.tool("ld", folder=os.path.join(self.d, "alt"))
-        gcc = self.tool("gcc", 'for a; do [ "$a" = -fuse-ld=alt ] && alt=1; done\n'
-                        f'case "$*" in *-print-prog-name=ld*) [ -n "$alt" ] && echo {alt} || echo ld; exit 0;;\n'
-                        '*-print-prog-name=*|*-print-libgcc*) echo none; exit 0;; esac\necho "gcc version 1"\n')
-        env = dict(self.env(gcc), CFLAGS="-fuse-ld=alt")
+        lib32 = os.path.join(self.d, "lib", "32", "libgcc.a")
+        os.makedirs(os.path.dirname(lib32))
+        write(lib32, "one")
+        gcc = self.tool("gcc", 'for a; do [ "$a" = -m32 ] && m32=1; done\nfor a; do case "$a" in\n'
+                        f'  -print-libgcc*) [ -n "$m32" ] && echo {lib32} || echo libgcc.a; exit 0;;\n'
+                        '  -print-prog-name=*) echo "${a#-print-prog-name=}"; exit 0;; esac; done\necho "gcc version 1"\n')
+        env = dict(self.env(gcc), CFLAGS="-m32")
         a = R.host_cc(env)
-        self.tool("ld", "# rebuilt\n", folder=os.path.join(self.d, "alt"))
+        write(lib32, "two")
         self.assertNotEqual(R.host_cc(env), a)
+
+    def test_the_linker_fuse_ld_picks_is_in_the_key(self):
+        gcc = self.driver()                     # (prints "ld" for ld whatever -fuse-ld says, as gcc and clang do)
+        self.tool("ld.alt")
+        env = dict(self.env(gcc), CFLAGS="-O2 -fuse-ld=alt")
+        a = R.host_cc(env)
+        self.assertIn("ld.alt " + R.G.binary_identity(os.path.join(self.bin, "ld.alt")), a)
+        self.tool("ld.alt", "# rebuilt\n")
+        self.assertNotEqual(R.host_cc(env), a)
+
+    def test_a_toolchain_path_with_a_space_is_a_path(self):
+        cc1 = self.tool("cc1", folder=os.path.join(self.d, "Xcode 16.app"))
+        gcc = self.driver(progs={"cc1": cc1})
+        self.assertIn("cc1 " + R.G.binary_identity(cc1), R.host_cc(self.env(gcc)))
 
     def test_a_driver_that_prints_something_not_a_program_stops_it(self):
         gcc = self.tool("gcc", 'case "$1" in -print*) echo "warning: spec file odd"; exit 0;; esac\n'
