@@ -25,6 +25,8 @@ static uint32_t ck_n_out;
 static uint32_t ck_tempo_lo, ck_tempo_hi;
 
 static uint32_t ck_host(double s) { return (uint32_t)(uint64_t)llround(s * SEQ_CLK_HZ); }
+/* the main loop's time when it takes: the end of the last block rendered (every tick counted is due) */
+static uint32_t ck_now(void) { return ck.blk_t + ck_host((double)CK_BLOCK / CK_FS); }
 static double ck_rand(void)                    /* 0 .. 1 */
 {
     ck_rng = ck_rng * 1664525u + 1013904223u;
@@ -119,7 +121,7 @@ static void ck_run(double secs)
         done += CK_BLOCK;
         {                                      /* the main loop sends what's due (#286) */
             uint8_t b;
-            while (seq_clock_out_take(&ck, &b) && ck_n_out < 8192u) {
+            while (seq_clock_out_take(&ck, &b, ck_now()) && ck_n_out < 8192u) {
                 ck_out[ck_n_out] = b;
                 ck_out_t[ck_n_out++] = (double)done / CK_FS;
             }
@@ -835,6 +837,190 @@ TT_TEST(clock_out_ticks_with_the_steps)
     TT_CHECK_EQ(j, 8u);
 }
 
+/* #306: G14 on, its own clock, the main loop polling every `poll` s between blocks (none from stall_from
+ * to stall_to s) and taking at the host time `base` + its own: each byte and when it was taken. The
+ * render at fs, PLAY at 0.1 s, a STOP at stop_at s (0: none) */
+static double ck_play_t;                       /* ck_polled: the start of the block PLAY started in, s */
+static void ck_polled(double secs, uint32_t fs, uint32_t base, double poll, double stall_from,
+                      double stall_to, double stop_at)
+{
+    static seq_event ev[SEQ_EVENTS];
+    uint32_t done = 0, frames = (uint32_t)(secs * fs), played = 0, stopped = 0;
+    ck_fresh(SEQ_CLK_AUTO);
+    seq_set_clock_out(&ck, 1);
+    while (done < frames) {
+        double t = (double)done / fs, end = (double)(done + CK_BLOCK) / fs, p;
+        uint32_t k;
+        if (!played && t >= 0.1) {
+            seq_play(&ck);
+            played = 1;
+            ck_play_t = t;                      /* (tick 0 falls due here: frame 0 of this block) */
+        }
+        if (stop_at > 0 && !stopped && t >= stop_at) {
+            seq_stop(&ck);
+            stopped = 1;
+        }
+        seq_block_time(&ck, base + ck_host(t));
+        (void)seq_render(&ck, CK_BLOCK, fs, SEQ_NOTES, ev);
+        for (k = (uint32_t)ceil(t / poll - 1e-9); (p = k * poll) < end - 1e-12; k++) {   /* (on one grid) */
+            uint8_t b;
+            if (p >= stall_from && p < stall_to)
+                continue;
+            while (seq_clock_out_take(&ck, &b, base + ck_host(p)) && ck_n_out < 8192u) {
+                ck_out[ck_n_out] = b;
+                ck_out_t[ck_n_out++] = p;
+            }
+        }
+        done += CK_BLOCK;
+    }
+}
+/* the worst |interval - a tick's time| between clock bytes out, ms, from the first one on */
+static double ck_out_spread_ms(double bpm)
+{
+    double dt = 60.0 / bpm / SEQ_CLK_PPQN, last = -1, worst = 0;
+    uint32_t i;
+    for (i = 0; i < ck_n_out; i++)
+        if (ck_out[i] == 0xF8u) {
+            if (last >= 0) {
+                double d = fabs(ck_out_t[i] - last - dt) * 1000.0;
+                worst = d > worst ? d : worst;
+            }
+            last = ck_out_t[i];
+        }
+    return worst;
+}
+
+/* #306: on its own clock, each tick goes out when it falls due inside the block, not all at the block's
+ * render: polled every 1 ms, 120 BPM ticks 20.83 ms apart come out that far apart, within the poll (they
+ * went out 17.4 or 23.2 ms apart, 3 or 4 blocks, before) */
+TT_TEST(clock_out_ticks_go_when_due_not_per_block)
+{
+    double worst;
+    ck_polled(10.0, CK_FS, 0, 0.001, 1e9, 1e9, 0);
+    TT_CHECK(ck_outs(0xF8u) > 400u);
+    worst = ck_out_spread_ms(120.0);
+    printf("    worst interval off a tick's 20.83 ms: %.2f ms\n", worst);
+    TT_CHECK(worst <= 1.0 + 0.03);   /* (the poll, + a frame: ticks fall due on whole frames) */
+}
+
+/* each clock byte out against its tick's time on the grid from PLAY's block (ck_play_t): never before
+ * it, and at most `late` ms after it; 1 when every one is */
+static int ck_out_on_grid(double bpm, double late)
+{
+    double dt = 60.0 / bpm / SEQ_CLK_PPQN;
+    uint32_t i, k = 0;
+    for (i = 0; i < ck_n_out; i++)
+        if (ck_out[i] == 0xF8u) {
+            double off = (ck_out_t[i] - (ck_play_t + k * dt)) * 1000.0;
+            if (off < -0.01 || off > late + 0.03)    /* (it falls due on a whole frame: + one, 0.023 ms) */
+                return 0;
+            k++;
+        }
+    return k > 0;
+}
+
+/* #306: the ticks' times come from the frames at the render's rate, 44.1 kHz (24 MHz / 44100 isn't whole)
+ * and 48 kHz: two minutes on, every tick still within the 1 ms poll of its place on the grid, none early */
+TT_TEST(clock_out_ticks_stay_on_the_grid_at_44k1_and_48k)
+{
+    ck_polled(120.0, CK_FS, 0, 0.001, 1e9, 1e9, 0);
+    TT_CHECK(ck_outs(0xF8u) > 5700u);
+    TT_CHECK(ck_out_on_grid(120.0, 1.0));
+    ck_polled(120.0, 48000u, 0, 0.001, 1e9, 1e9, 0);
+    TT_CHECK(ck_outs(0xF8u) > 5700u);
+    TT_CHECK(ck_out_on_grid(120.0, 1.0));
+}
+
+/* #306: the host counter wraps (2^32 ticks, ~179 s at 24 MHz) in the middle of a run: the ticks go on as
+ * before it */
+TT_TEST(clock_out_ticks_across_the_host_counter_wrap)
+{
+    ck_polled(10.0, CK_FS, 0u - ck_host(5.0), 0.001, 1e9, 1e9, 0);
+    TT_CHECK(ck_outs(0xF8u) > 400u);
+    TT_CHECK(ck_out_spread_ms(120.0) <= 1.0 + 0.03);   /* (the poll, + a frame: ticks fall due on whole frames) */
+    TT_CHECK(ck_out_on_grid(120.0, 1.0));
+}
+
+/* #306: STOP waits behind the ticks counted before it that aren't due yet (the order kept): it goes
+ * after the last of them, and at most a block after that tick */
+TT_TEST(clock_out_a_stop_waits_behind_its_ticks)
+{
+    uint32_t i, last = 0, fc = 0;
+    ck_polled(3.0, CK_FS, 0, 0.001, 1e9, 1e9, 2.0);
+    TT_CHECK_EQ(ck_outs(0xFCu), 1u);
+    for (i = 0; i < ck_n_out; i++) {
+        if (ck_out[i] == 0xF8u)
+            last = i;
+        if (ck_out[i] == 0xFCu)
+            fc = i;
+    }
+    TT_CHECK(fc > last);                        /* no tick after the stop */
+    TT_CHECK(ck_out_t[fc] >= ck_out_t[last]);
+    TT_CHECK(ck_out_t[fc] - ck_out_t[last] <= (double)CK_BLOCK / CK_FS + 0.001 + 1e-9);
+    TT_CHECK(ck_out_on_grid(120.0, 1.0));
+}
+
+/* #306: the main loop gone for a second (48 ticks, more than SEQ_OUT_DUE): when it's back every tick
+ * counted goes, none lost, and the next ones are on time again */
+TT_TEST(clock_out_ticks_after_a_stalled_main_loop)
+{
+    uint32_t i, n = 0, after = 0;
+    double last = -1, worst = 0, dt = 60.0 / 120.0 / SEQ_CLK_PPQN;
+    ck_polled(4.0, CK_FS, 0, 0.001, 1.0, 2.0, 0);
+    for (i = 0; i < ck_n_out; i++)
+        if (ck_out[i] == 0xF8u) {
+            n++;
+            if (ck_out_t[i] >= 2.1) {           /* past the catch-up: on time again */
+                if (last >= 2.1) {
+                    double d = fabs(ck_out_t[i] - last - dt) * 1000.0;
+                    worst = d > worst ? d : worst;
+                }
+                after++;
+            }
+            last = ck_out_t[i];
+        }
+    TT_CHECK(fabs((double)n - (4.0 - 0.1) * 48.0) <= 2.0);     /* every tick: 48 a second at 120 BPM */
+    TT_CHECK(after > 80u);
+    TT_CHECK(worst <= 1.0 + 0.03);   /* (the poll, + a frame: ticks fall due on whole frames) */
+    {                                           /* the first poll back: every tick due by then goes in it */
+        double back = -1;
+        uint32_t by = 0;
+        for (i = 0; i < ck_n_out; i++)
+            if (ck_out[i] == 0xF8u && ck_out_t[i] >= 2.0 && back < 0)
+                back = ck_out_t[i];
+        for (i = 0; i < ck_n_out; i++)
+            by += ck_out[i] == 0xF8u && ck_out_t[i] <= back;
+        TT_CHECK(back >= 2.0 && back < 2.0011);
+        TT_CHECK(by >= (uint32_t)floor((back - ck_play_t - 0.0001) / dt) + 1u);
+    }
+}
+
+/* #306: let go (release) right after a block whose ticks aren't due yet: its one drain still sends them
+ * and then the stop, now (nothing drains after a release, fm1_8p.c) */
+TT_TEST(clock_out_release_sends_ticks_not_yet_due_then_the_stop)
+{
+    static seq_event ev[SEQ_EVENTS];
+    uint32_t i, sent = 0, t = ck_host(1.0);
+    uint8_t b;
+    ck_polled(1.0, CK_FS, 0, 0.001, 1e9, 1e9, 0);
+    do {                                        /* blocks till one counts a tick, none taken */
+        seq_block_time(&ck, t);
+        (void)seq_render(&ck, CK_BLOCK, CK_FS, SEQ_NOTES, ev);
+        t += ck_host((double)CK_BLOCK / CK_FS);
+    } while (ck.out_ticks == ck.out_sent);
+    seq_clock_out_stop(&ck);                    /* release, as fm1_8p.c's: then seq_stop, then the drain */
+    seq_stop(&ck);
+    ck_n_out = 0;
+    while (seq_clock_out_take(&ck, &b, ck.blk_t) && ck_n_out < 8192u)   /* (at the block's start) */
+        ck_out[ck_n_out++] = b;
+    for (i = 0; i < ck_n_out; i++)
+        sent += ck_out[i] == 0xF8u;
+    TT_CHECK(sent >= 1u);
+    TT_CHECK_EQ(ck.out_sent, ck.out_ticks);     /* every tick counted, sent */
+    TT_CHECK(ck_n_out > 0u && ck_out[ck_n_out - 1u] == 0xFCu);
+    TT_CHECK_EQ(ck_outs(0xFCu), 1u);
+}
+
 /* #373 (FW review): STOP and then PLAY on its own clock before one block, with the interrupt between
  * PLAY's last-ask and its count (gap "play" 1). That block sees the stop's count alone, so it stops; the
  * next takes the play and starts from step 1, once. Clock out (G14) shows it: one stop, one start more,
@@ -924,7 +1110,7 @@ TT_TEST(clock_out_stop_inside_a_pending_ask_sends_one_stop)
             handoff_gap = 0;
             TT_CHECK_EQ(ck_gap_hits, 1u);       /* (it did cut in there) */
             seq_stop(&ck);                      /* then release's seq_stop and its one drain */
-            while (seq_clock_out_take(&ck, &b) && ck_n_out < 8192u)
+            while (seq_clock_out_take(&ck, &b, ck_now()) && ck_n_out < 8192u)
                 ck_out[ck_n_out++] = b;
             if (ck_outs(0xFCu) != 1u || ck_outs(0xFAu) != 1u)
                 printf("    gap %u, %s pending: %u stops, %u starts\n", (unsigned)g, k ? "a restart" : "a stop",
@@ -1012,7 +1198,7 @@ TT_TEST(clock_out_let_go_in_every_order_ends_stopped)
                 seq_stop(&ck);
                 if (where == 4u)
                     ck_mx_block();
-                while (seq_clock_out_take(&ck, &b) && ck_n_out < 8192u)
+                while (seq_clock_out_take(&ck, &b, ck_now()) && ck_n_out < 8192u)
                     ck_out[ck_n_out++] = b;
                 n++;
                 if ((where < 5u && (where != 2u || on) && ck_mx_hits != 1u) || ck_mx_hits > 1u || !ck_alternate() ||
@@ -1460,7 +1646,7 @@ TT_TEST(clock_out_ends_with_a_stop_when_let_go)
     ck_msg_at(0.1, 0, CK_PLAY);
     ck_run(0.5);
     seq_clock_out_stop(&ck);                   /* release */
-    while (seq_clock_out_take(&ck, &b) && ck_n_out < 8192u)
+    while (seq_clock_out_take(&ck, &b, ck_now()) && ck_n_out < 8192u)
         ck_out[ck_n_out++] = b;
     TT_CHECK_EQ(ck_out[ck_n_out - 1u], 0xFCu);
     TT_CHECK_EQ(ck_outs(0xFCu), 1u);
@@ -1487,7 +1673,7 @@ TT_TEST(clock_out_ends_with_a_stop_when_let_go_with_an_ask_pending)
             seq_play(&ck);                     /* PLAY again, not yet taken */
         seq_clock_out_stop(&ck);               /* release, as fm1_8p.c's: then seq_stop, then the drain */
         seq_stop(&ck);
-        while (seq_clock_out_take(&ck, &b) && ck_n_out < 8192u)
+        while (seq_clock_out_take(&ck, &b, ck_now()) && ck_n_out < 8192u)
             ck_out[ck_n_out++] = b;
         TT_CHECK_EQ(ck_outs(0xFCu), 1u);
         TT_CHECK_EQ(ck_out[ck_n_out - 1u], 0xFCu);
@@ -1556,7 +1742,7 @@ TT_TEST(clock_out_let_go_with_a_play_pending)
     seq_block_time(&ck, 0);                    /* (the interrupt cuts in: takes the PLAY) */
     (void)seq_render(&ck, CK_BLOCK, CK_FS, SEQ_NOTES, ev);
     seq_stop(&ck);
-    while (seq_clock_out_take(&ck, &b) && ck_n_out < 8192u)   /* release drains, then nothing more */
+    while (seq_clock_out_take(&ck, &b, ck_now()) && ck_n_out < 8192u)   /* release drains, then nothing more */
         ck_out[ck_n_out++] = b;
     TT_CHECK(ck_n_out == 0u || ck_out[ck_n_out - 1u] == 0xFCu);   /* nothing, or ended with a stop */
     TT_CHECK_EQ(ck_outs(0xFAu), 0u);           /* (nothing started) */
@@ -1570,6 +1756,12 @@ TT_TEST(clock_out_let_go_with_a_play_pending)
 static void run_seq_clock_tests(void)
 {
     TT_RUN(clock_out_ticks_with_the_steps);
+    TT_RUN(clock_out_ticks_go_when_due_not_per_block);
+    TT_RUN(clock_out_ticks_stay_on_the_grid_at_44k1_and_48k);
+    TT_RUN(clock_out_ticks_across_the_host_counter_wrap);
+    TT_RUN(clock_out_a_stop_waits_behind_its_ticks);
+    TT_RUN(clock_out_ticks_after_a_stalled_main_loop);
+    TT_RUN(clock_out_release_sends_ticks_not_yet_due_then_the_stop);
     TT_RUN(clock_out_stop_inside_a_pending_ask_sends_one_stop);
     TT_RUN(clock_out_start_and_stop);
     TT_RUN(clock_source_to_int_with_a_start_pending_sends_one_start);

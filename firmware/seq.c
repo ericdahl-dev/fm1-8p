@@ -82,7 +82,7 @@ void seq_init(seq *s)
     s->blk_seq = s->blk_t = s->blk_u = s->blk_inc = s->blk_fs = 0;
     s->upos = s->fs = 0;
     s->out_want = s->out_on = s->out_block = 0;
-    s->out_acc = s->out_ticks = s->out_sent = s->out_w = s->out_r = 0;
+    s->out_acc = s->out_ticks = s->out_sent = s->out_flush = s->out_w = s->out_r = 0;
     s->out_mw = s->out_mr = 0;
 }
 
@@ -97,19 +97,34 @@ static void out_put(seq *s, uint8_t st)
     s->out_w++;
 }
 
-/* interrupt: its own clock moved on by d (as acc counts it): the clock out's ticks that fell due, 24 a
- * quarter, unswung (a step is fs x 600 of acc at 50 %: six ticks). Moved with acc, step by step, so a
- * tempo change at a step's start can't drift it from the steps */
-static void out_adv(seq *s, uint32_t d, uint32_t xi)
+/* interrupt: the host time (SEQ_CLK_HZ) of frame f of this block, from its start (seq_block_time):
+ * exact to a host tick, so the spacing doesn't drift at any rate (#306) */
+static uint32_t out_at(const seq *s, uint32_t f, uint32_t fs)
 {
-    uint32_t unit = s->fs * 100u;
+    return s->blk_t + f * (SEQ_CLK_HZ / fs) + f * (SEQ_CLK_HZ % fs) / fs;
+}
+
+/* interrupt: a clock out tick falls due at frame f of this block: its time first, then the count that
+ * hands it to the main loop (#306) */
+static void out_tick(seq *s, uint32_t f, uint32_t fs)
+{
+    s->out_due[s->out_ticks % SEQ_OUT_DUE] = out_at(s, f, fs);
+    BARRIER();
+    s->out_ticks++;
+}
+
+/* interrupt: its own clock moved on by `frames` from frame t of this block, inc a frame (as acc counts
+ * it): the clock out's ticks that fell due, 24 a quarter, unswung (a step is fs x 600 of acc at 50 %: six
+ * ticks), each at the frame it falls on (#306). Moved with acc, step by step, so a tempo change at a
+ * step's start can't drift it from the steps */
+static void out_adv(seq *s, uint32_t t, uint32_t frames, uint32_t inc, uint32_t xi)
+{
+    uint32_t unit = s->fs * 100u, d = frames * inc, dist, n = 0;
     if (!s->out_on || xi)
         return;
-    s->out_acc += d;
-    while (s->out_acc >= unit) {
-        s->out_acc -= unit;
-        s->out_ticks++;
-    }
+    for (dist = unit - s->out_acc; dist <= d; dist += unit, n++)
+        out_tick(s, t + (dist + inc - 1u) / inc, s->fs);     /* (the frame acc reaches it on) */
+    s->out_acc += d - n * unit;
 }
 
 /* main loop: a followed clock's byte to pass on (dropped past SEQ_OUT_M untaken) */
@@ -138,6 +153,7 @@ void seq_clock_out_stop(seq *s)
     HANDOFF_GAP("out_stop", 1);
     s->out_on = 0;                              /* (the interrupt counts and stops no more for this run) */
     BARRIER();
+    s->out_flush = s->out_ticks;                /* #306: its ticks not due yet go in this drain too */
     out_pass(s, 0xFCu);
 }
 
@@ -146,7 +162,16 @@ void seq_set_clock_out(seq *s, uint32_t on)
     s->out_want = (uint8_t)(on != 0);
 }
 
-int seq_clock_out_take(seq *s, uint8_t *st)
+/* main loop: the next own-clock tick to send (number out_sent) is due by now (#306). t: out_ticks as
+ * this take read it, once. Past SEQ_OUT_DUE ticks behind, its time is gone (the main loop stalled): now */
+static int out_due_now(const seq *s, uint32_t t, uint32_t now)
+{
+    if ((int32_t)(t - s->out_sent) > (int32_t)SEQ_OUT_DUE || (int32_t)(s->out_flush - s->out_sent) > 0)
+        return 1;
+    return (int32_t)(now - s->out_due[s->out_sent % SEQ_OUT_DUE]) >= 0;
+}
+
+int seq_clock_out_take(seq *s, uint8_t *st, uint32_t now)
 {
     uint32_t t = s->out_ticks, w;               /* the ticks, then the events: an event put after this */
     int m = s->out_mr != s->out_mw;             /* read is stamped at or after t, so never goes before them */
@@ -155,6 +180,8 @@ int seq_clock_out_take(seq *s, uint8_t *st)
     if (s->out_r != w && (!m || (int32_t)(s->out_r - s->out_m[s->out_mr % SEQ_OUT_M].w) < 0)) {
         BARRIER();                              /* (the event's fields after its index) */
         if ((int32_t)(s->out_ev[s->out_r % SEQ_OUT_EV].at - s->out_sent) > 0) {
+            if (!out_due_now(s, t, now))
+                return 0;                       /* (it waits behind them: the order kept) */
             *st = 0xF8u;                        /* the ticks before it, then it */
             s->out_sent++;
             return 1;
@@ -166,6 +193,8 @@ int seq_clock_out_take(seq *s, uint8_t *st)
     }
     if (m) {                                    /* one the main loop queued: the ticks counted before it, then it */
         if ((int32_t)(s->out_m[s->out_mr % SEQ_OUT_M].t - s->out_sent) > 0) {
+            if (!out_due_now(s, t, now))
+                return 0;
             *st = 0xF8u;
             s->out_sent++;
             return 1;
@@ -174,7 +203,7 @@ int seq_clock_out_take(seq *s, uint8_t *st)
         s->out_mr++;
         return 1;
     }
-    if ((int32_t)(t - s->out_sent) > 0) {
+    if ((int32_t)(t - s->out_sent) > 0 && out_due_now(s, t, now)) {
         *st = 0xF8u;
         s->out_sent++;
         return 1;
@@ -959,7 +988,7 @@ uint32_t seq_render(seq *s, uint32_t n, uint32_t fs, uint32_t voices, seq_event 
                     if (s->out_on) {
                         out_put(s, 0xFAu);      /* start, then the first tick, with step 1 */
                         s->out_acc = 0;
-                        s->out_ticks++;
+                        out_tick(s, 0, fs);
                     }
                 } else {                        /* out_on with nothing playing: the main loop has sent this
                                                  * start and its tick 0 already (a followed start's, its source
@@ -1015,12 +1044,12 @@ uint32_t seq_render(seq *s, uint32_t n, uint32_t fs, uint32_t voices, seq_event 
         j = s->acc >= target ? 0 : (target - s->acc + inc - 1u) / inc;
         if (j >= n - t) {                       /* not in this block */
             s->acc += (n - t) * inc;
-            out_adv(s, (n - t) * inc, xi);
+            out_adv(s, t, n - t, inc, xi);
             break;
         }
+        out_adv(s, t, j, inc, xi);
         t += j;
         s->acc += j * inc;
-        out_adv(s, j * inc, xi);
         if (target == glide && glide != thr) {  /* a GLIDE update: where the step's clock has got to */
             uint32_t q = s->acc / (thr >> 10);  /* 0..1024 of the step */
             q = q > 1024u ? 1024u : q;

@@ -81,7 +81,7 @@ static void cc_send(void)
 static void clock_out(void)
 {
     uint8_t b;
-    while (seq_clock_out_take(play_seq(&P), &b))
+    while (seq_clock_out_take(play_seq(&P), &b, H->ticks()))
         H->midi_send(b, 0, 0);
 }
 
