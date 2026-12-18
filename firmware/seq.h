@@ -34,6 +34,7 @@
 #define SEQ_LAST_PLAY_AT(count) ((uint8_t)(SEQ_LAST_PLAY | ((count) & 0x7Fu) << 1))
 #define SEQ_OUT_EV 8u                   /* #286: starts and stops the main loop has yet to send */
 #define SEQ_OUT_M 16u                   /* #286: a followed clock's bytes, between two takes */
+#define SEQ_OUT_DUE 32u                 /* #306: own-clock ticks counted and not yet sent, each with its time */
 #define SEQ_TRANSPOSE_MAX 24            /* transpose, semitones: -24..+24 (interaction.md, S3 PLAY) */
 #define SEQ_VEL_DEF 100u
 /* #38: external MIDI clock: SEQ_CLK_HZ, SEQ_CLK_PPQN and SEQ_CLK_HIST are seq_meter.h's */
@@ -174,8 +175,13 @@ typedef struct {
                                          * ends the own run's clock out (#364); while set the interrupt
                                          * neither writes out_on nor sends a start or stop (docs/handoffs.md) */
     uint32_t out_acc;                   /* interrupt: the clock since the last tick, as acc counts it */
+    uint32_t out_due[SEQ_OUT_DUE];      /* #306, interrupt writes: tick k's host time (SEQ_CLK_HZ) at
+                                         * [k % SEQ_OUT_DUE], written before out_ticks counts it (a barrier
+                                         * between); the main loop reads it after reading out_ticks */
     volatile uint32_t out_ticks;        /* kind D, interrupt writes: ticks due, all told */
     uint32_t out_sent;                  /* main loop: ticks sent */
+    uint32_t out_flush;                 /* #306, main loop: ticks before this count go now, due or not (a
+                                         * let go's drain is its last, seq_clock_out_stop) */
     struct { uint8_t st; uint32_t at; } out_ev[SEQ_OUT_EV];   /* kind A, interrupt: a start or stop, at a
                                          * tick count */
     volatile uint32_t out_w;            /* kind A, interrupt writes: out_ev written */
@@ -285,8 +291,9 @@ uint32_t seq_waiting(const seq *s);
 /* main loop: G14 CLOCK OUT (#286), from the next PLAY: MIDI start, a clock at 24 a quarter, and stop */
 void seq_set_clock_out(seq *s, uint32_t on);
 /* main loop: the next MIDI real-time byte to send (0xF8 clock, 0xFA start, 0xFC stop) into *st, in the
- * order they fell due; 0 when there's none. Call it often (each main loop pass): a tick waits till then */
-int seq_clock_out_take(seq *s, uint8_t *st);
+ * order they fell due; 0 when there's none. now: the host's time (SEQ_CLK_HZ). Call it often (each main
+ * loop pass): a tick waits till then */
+int seq_clock_out_take(seq *s, uint8_t *st, uint32_t now);
 /* main loop: clock out stops now (the module let go, release): a stop after what's due, then nothing */
 void seq_clock_out_stop(seq *s);
 /* audio interrupt, before seq_render: the block's start, at host time t */
