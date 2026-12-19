@@ -9,13 +9,15 @@
  *   KNOB1     pick a step by hand, 1..8, U, F (stops the sweep; a hand-picked U keeps bursting)
  *   PLAY      sweep again from 1 (after a sweep's F, the chord rings and F's row is final)
  * With CPU_UI (firmware/fm1_8p_cpu_ui), the screen is FM1-8P's VCF page instead of the table, its
- * CUTOFF turning a click each way every frame, so the counts are timed with the UI drawing (#47). */
+ * CUTOFF turning a click each way every frame, so the counts are timed with the UI drawing (#47). It runs
+ * the UI as the device does (#457): the instrument (instrument.c) takes the turn and the main loop's
+ * pass, and this file is its host, defining the inst_host_* outputs as fm1_8p.c does. */
 #include "hb_module.h"
 #include "cpu_test.h"
 #ifdef CPU_UI
 #include "draw.h"
-static play UP;                                 /* the page's values: never rendered */
-static ui UU;
+#include "instrument.h"
+static inst I;                                  /* the instrument: its play is the page's values, never rendered */
 static uint32_t turned_ms;
 static int32_t way = 1;
 #endif
@@ -79,10 +81,10 @@ static void draw(uint32_t full)
             H->log_u32("fm1-8p voices/worst permille", v << 16 | pm);
     if (H->ms() - turned_ms >= UI_FRAME_MS) {   /* a turn a frame: CUTOFF up, then down */
         turned_ms = H->ms();
-        ui_event(&UU, UI_EV_ENC | UI_ENC_KNOB2, way, turned_ms);
+        inst_panel(&I, UI_EV_ENC | UI_ENC_KNOB2, way);
         way = -way;
     }
-    ui_draw_frame(full);
+    inst_pass(&I, full);                        /* the device's draw(): the pass, its paint ui_draw_frame */
     (void)cur;
     return;
 #endif
@@ -121,11 +123,12 @@ static int init(const hb_host_t *h)
     }
     cpu_test_sweep(&T, CPU_HOLD_BLOCKS);
 #ifdef CPU_UI
-    if (play_init(&UP) != 0)
+    ui_draw_init(h, inst_play(&I), &I.u);       /* as fm1_8p.c: no flash, no settings record (the defaults) */
+    if (inst_init(&I, 0, 0) != 0)
         return 1;
-    ui_init(&UU, &UP);
-    ui_draw_init(h, &UP, &UU);
-    ui_event(&UU, UI_EV_BTN_DOWN | UI_BTN_ENV, 0, H->ms());   /* page 5A */
+    inst_panel(&I, UI_EV_ENC | UI_ENC_SELECT, 0);   /* past the boot screen */
+    inst_panel(&I, UI_EV_BTN_DOWN | UI_BTN_ENV, 0);   /* page 5A */
+    inst_panel(&I, UI_EV_BTN_UP | UI_BTN_ENV, 0);
     turned_ms = H->ms();
     H->log("fm1-8p cpu: with VCF page 5A redrawing every frame");
 #endif
@@ -134,6 +137,26 @@ static int init(const hb_host_t *h)
 }
 
 #ifdef CPU_UI
+/* the instrument's outputs over the host: fm1_8p.c's */
+uint32_t inst_host_ms(void) { return H->ms(); }
+uint32_t inst_host_ticks(void) { return H->ticks(); }
+void inst_host_midi(uint32_t st, uint32_t d1, uint32_t d2) { H->midi_send(st, d1, d2); }
+void inst_host_led(uint32_t button, uint32_t v) { H->led(button, v); }
+void inst_host_key_led(uint32_t k, uint32_t v) { H->led(HB_LED_KEY(k), v); }
+void inst_host_key_base(int32_t note)
+{
+    if (HB_HOST_HAS(H, key_base))
+        H->key_base((uint32_t)note);
+}
+void inst_host_sense(uint32_t curve)
+{
+    if (HB_HOST_HAS(H, sense_set) && H->sense_set)
+        H->sense_set(1, UI_SENSE_DRIVE_HOST, curve, UI_SENSE_CEIL_HOST);
+}
+void inst_host_paint(uint32_t full) { ui_draw_frame(full); }
+uint32_t inst_host_paint_idle(void) { return ui_draw_idle(); }
+void inst_host_log(const char *s, uint32_t v) { H->log_u32(s, v); }
+
 HB_DESC = {HB_ABI, "FM1-8P CPU", init, release, note, cc, render, panel, draw, 0, 0, HB_F_SCREEN, 0};
 #else
 HB_DESC = {HB_ABI, "FM1-8P CPU", init, release, note, cc, render, panel, draw, 0, 0, 0, 0};
