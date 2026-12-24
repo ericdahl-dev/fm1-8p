@@ -8,8 +8,14 @@ usage:
   tools/patchfile.py get FILE.hbk -o OUT.fm18p [--slots A11-A18,B11]
       the user patches of a .hbk (fm1-dock: tools/dock.py bank-get) into a patch file: all, or those slots'
   tools/patchfile.py put IN.fm18p FILE.hbk -o NEW.hbk [--to A21-A28] [--replace] [--add-missing-bank]
-      a patch file's patches into a copy of FILE.hbk (for bank-put): each into its own slot, or into the
-      --to slots in order. Every other slot and every other bank keep their bytes.
+  tools/patchfile.py put IN.fm18p --new-unit -o NEW.hbk [--to A21-A28]
+      an update for bank-put: a patch file's patches, each in its own slot or in the --to slots in order,
+      among FILE.hbk's own. It holds only the user banks that change, so the patterns and every other bank
+      stay as they are on the FM-1. It is not a backup: keep FILE.hbk. --new-unit is for an FM-1 with nothing
+      saved, where bank-get says "no presets of FM1-8P on this unit".
+
+A bank that is written is replaced whole: a patch saved in it on the FM-1 since FILE.hbk's bank-get is lost.
+bank-put also restarts the synth, so unsaved edits are lost. Run bank-get straight before.
 
 Nothing is written over: OUT and NEW must not exist yet. A used slot is refused without --replace.
 """
@@ -98,7 +104,7 @@ def pack(patches):
 
 
 def unpack(blob):
-    """a patch file: ([Patch], [Skipped]); Refused when any of it is not as docs/patch-file.md has it"""
+    """a patch file: ([Patch], [Skipped]); any fault docs/patch-file.md lists raises Refused"""
     if blob[:4] != MAGIC:
         raise Refused("not a patch file (no F18P at its start)")
     if len(blob) < HEAD.size + CRC.size:
@@ -163,16 +169,17 @@ def notes(patches, skipped, own):
 
 
 class Hbk:
-    """A .hbk held as its bytes: only the slots set change (and their bank's CRC), all else stays."""
+    """The user banks of a .hbk; update() makes a .hbk of those that changed."""
 
     def __init__(self, blob):
         if len(blob) < HBK_HEAD.size or blob[:4] != b"HBKF":
             raise Refused("not a preset file of fm1-dock (.hbk)")
-        _, fmt, self.count = HBK_HEAD.unpack_from(blob)
+        _, fmt, count = HBK_HEAD.unpack_from(blob)
         if fmt != 1:
             raise Refused("a .hbk of format %d: this tool reads format 1" % fmt)
-        self.blob, self.at, self.version, at = bytearray(blob), {}, 0, HBK_HEAD.size    # at: a user bank's place
-        for _ in range(self.count):
+        self.rest, self.version, at = blob[8:HBK_HEAD.size], 0, HBK_HEAD.size
+        self.was, self.now = {}, {}     # a bank's bytes by its idx: the file's, and with the patches put
+        for _ in range(count):
             if at + HBK_BANK.size > len(blob):
                 raise Refused("the .hbk is cut short")
             name, idx, _, version, size, crc = HBK_BANK.unpack_from(blob, at)
@@ -182,44 +189,46 @@ class Hbk:
             if name.split(b"\0")[0] == MODULE.encode():
                 self.version = version
                 if idx in BANK_IDX:
-                    if idx in self.at:
+                    if idx in self.was:
                         raise Refused("the .hbk has %s's bank %d twice" % (MODULE, idx))
                     if size != BANK_BYTES:
                         raise Refused("%s's bank %d is %d bytes, not %d" % (MODULE, idx, size, BANK_BYTES))
-                    self.at[idx] = at
+                    self.was[idx], self.now[idx] = data, bytearray(data)
             at += HBK_BANK.size + size
-        self.end = at
-
-    def _place(self, s):
-        """slot s's first byte, or None when the .hbk lacks its bank"""
-        at = self.at.get(BANK_IDX[s // BANK_SLOTS])
-        return None if at is None else at + HBK_BANK.size + SLOT_BYTES * (s % BANK_SLOTS)
 
     def slot(self, s):
-        """slot s's bytes; None when it is empty"""
-        at = self._place(s)
-        if at is None or self.blob[at] in (0, 0xFF):
-            return None
-        return bytes(self.blob[at:at + SLOT_BYTES])
+        """slot s's bytes; None when it is empty or the .hbk lacks its bank"""
+        at = SLOT_BYTES * (s % BANK_SLOTS)
+        data = bytes(self.now.get(BANK_IDX[s // BANK_SLOTS], b"")[at:at + SLOT_BYTES])
+        return None if not data or data[0] in (0, 0xFF) else data
 
-    def has_bank(self, s):
-        return self._place(s) is not None
+    def has_bank(self, b):
+        return BANK_IDX[b] in self.now
 
-    def add_bank(self, s):
-        """slot s's bank, every slot empty, after the others"""
-        idx, data = BANK_IDX[s // BANK_SLOTS], bytes(BANK_BYTES)
-        self.at[idx] = self.end
-        new = HBK_BANK.pack(MODULE.encode(), idx, 0, self.version, BANK_BYTES, zlib.crc32(data)) + data
-        self.blob[self.end:self.end] = new
-        self.end += len(new)
-        self.count += 1
-        struct.pack_into("<H", self.blob, 6, self.count)
+    def add_bank(self, b):
+        """user bank b, every slot empty"""
+        self.now[BANK_IDX[b]] = bytearray(BANK_BYTES)
 
     def set_slot(self, s, rec):
-        at, bank = self._place(s), self.at[BANK_IDX[s // BANK_SLOTS]]
-        self.blob[at:at + SLOT_BYTES] = rec.ljust(SLOT_BYTES, b"\0")
-        data = bank + HBK_BANK.size
-        struct.pack_into("<I", self.blob, data - 4, zlib.crc32(self.blob[data:data + BANK_BYTES]))
+        at = SLOT_BYTES * (s % BANK_SLOTS)
+        self.now[BANK_IDX[s // BANK_SLOTS]][at:at + SLOT_BYTES] = rec.ljust(SLOT_BYTES, b"\0")
+
+    def changed(self):
+        """the user banks (0..2) that differ from the file's"""
+        return [b for b, idx in enumerate(BANK_IDX) if idx in self.now and self.now[idx] != self.was.get(idx)]
+
+    def update(self):
+        """a .hbk of the changed banks: bank-put leaves every bank that isn't in it as it is on the unit"""
+        out = HBK_HEAD.pack(b"HBKF", 1, len(self.changed()))[:8] + self.rest
+        for b in self.changed():
+            data = bytes(self.now[BANK_IDX[b]])
+            out += HBK_BANK.pack(MODULE.encode(), BANK_IDX[b], 0, self.version, BANK_BYTES, zlib.crc32(data)) + data
+        return out
+
+
+def bank_name(b):
+    """user bank b's slots"""
+    return "%s..%s" % (slot_name(b * BANK_SLOTS), slot_name(b * BANK_SLOTS + BANK_SLOTS - 1))
 
 
 def get(hbk_blob, slots=None):
@@ -240,7 +249,8 @@ def get(hbk_blob, slots=None):
 
 
 def put(patches, hbk_blob, to=None, replace=False, add_missing_bank=False):
-    """hbk_blob with the patches in their slots, or in to's in order: (the new .hbk, the slots)"""
+    """the patches in their slots, or in to's in order, among hbk_blob's own:
+    (a .hbk of the banks that change, the slots, the changed banks)"""
     if not patches:
         raise Refused("no patch to put")
     if to is None:
@@ -250,21 +260,23 @@ def put(patches, hbk_blob, to=None, replace=False, add_missing_bank=False):
     if len(patches) > len(to):
         raise Refused("%d patches don't fit the %d slots chosen" % (len(patches), len(to)))
     hbk, to = Hbk(hbk_blob), to[:len(patches)]
-    lacking = sorted({s // BANK_SLOTS for s in to if not hbk.has_bank(s)})
+    lacking = sorted({s // BANK_SLOTS for s in to if not hbk.has_bank(s // BANK_SLOTS)})
     if lacking and not add_missing_bank:
         b = lacking[0]
-        raise Refused("the .hbk lacks the bank of %s..%s. If the FM-1 has patches there, bank-put of an added "
-                      "bank erases them: run bank-get straight before. If a fresh bank-get lacks it too, the "
-                      "FM-1 has none there: pass --add-missing-bank"
-                      % (slot_name(b * BANK_SLOTS), slot_name(b * BANK_SLOTS + BANK_SLOTS - 1)))
+        raise Refused("the .hbk lacks the bank of %s. If the FM-1 has patches there, bank-put of an added "
+                      "bank erases them: run bank-get straight before. If that .hbk lacks it too, and "
+                      "fm1-dock's tools/dock.py banks lists no %s #%d, pass --add-missing-bank"
+                      % (bank_name(b), MODULE, BANK_IDX[b]))
     used = [slot_name(s) for s in to if hbk.slot(s) is not None]
     if used and not replace:
         raise Refused("used already: %s. Pass --replace to put patches over them" % ", ".join(used))
     for b in lacking:
-        hbk.add_bank(b * BANK_SLOTS)
+        hbk.add_bank(b)
     for p, s in zip(patches, to):
         hbk.set_slot(s, p.record)
-    return bytes(hbk.blob), to
+    if not hbk.changed():
+        raise Refused("nothing to change: the .hbk has those patches in those slots already")
+    return hbk.update(), to, hbk.changed()
 
 
 def read(path):
@@ -292,11 +304,14 @@ def main(argv):
     p.add_argument("--slots")
     p = sub.add_parser("put")
     p.add_argument("file")
-    p.add_argument("hbk")
+    p.add_argument("hbk", nargs="?")
     p.add_argument("-o", required=True)
-    p.add_argument("--to")
-    p.add_argument("--replace", action="store_true")
-    p.add_argument("--add-missing-bank", action="store_true")
+    p.add_argument("--to", help="the slots to put them in, in order (A21-A28,B11), in place of their own")
+    p.add_argument("--replace", action="store_true", help="put patches over slots that are used")
+    p.add_argument("--add-missing-bank", action="store_true",
+                   help="add a bank the .hbk lacks: if the FM-1 has patches in it, bank-put erases them")
+    p.add_argument("--new-unit", action="store_true",
+                   help="in place of the .hbk, for an FM-1 with no saved patch: any it has in these banks are erased")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "get":
@@ -317,12 +332,23 @@ def main(argv):
                 if a.hex:
                     print(record_hex(q.record))
             return 0
-        blob, to = put(patches, read(a.hbk), parse_slots(a.to) if a.to is not None else None, a.replace,
-                       a.add_missing_bank)
+        if a.new_unit == (a.hbk is not None):
+            raise Refused("put needs either FILE.hbk or --new-unit")
+        base = HBK_HEAD.pack(b"HBKF", 1, 0) if a.new_unit else read(a.hbk)
+        blob, to, banks = put(patches, base, parse_slots(a.to) if a.to is not None else None, a.replace,
+                              a.add_missing_bank or a.new_unit)
         write_new(a.o, blob)
         for q, s in zip(patches, to):
             print("%s  %s" % (slot_name(s), record_name(q.record)))
         print("%s: %d patches put" % (a.o, len(patches)))
+        names = ", ".join(bank_name(b) for b in banks)
+        print("It is an update, not a backup: it holds only %s.%s"
+              % (names, "" if a.new_unit else " For a backup, keep %s." % a.hbk))
+        print("bank-put replaces %s on the FM-1: %s is lost, and so are unsaved edits. Patterns and other banks "
+              "stay as they are." % (names, "any patch there" if a.new_unit else "a patch saved there since that bank-get"))
+        if any(not Hbk(base).has_bank(b) for b in banks):
+            print("A bank is added. If fm1-dock has none free, it takes the presets of a synth that was removed: "
+                  "look at tools/dock.py banks first.")
         return 0
     except (Refused, OSError) as e:
         print("patchfile: %s" % e, file=sys.stderr)

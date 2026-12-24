@@ -41,7 +41,8 @@ A reader **refuses the whole file** for:
 
 A reader **leaves out one patch**, says which, and loads the rest when the record's version (its byte 1) is one
 it doesn't know. Its length may be anything from 1 to 4096; a record of 1 byte has no version, so it is left out
-too. Inside a record, unknown tags are skipped and missing ones load at their default, as in the firmware.
+too. Inside a record, unknown tags are skipped, missing ones load at their default, and of a tag that is there
+twice the last one counts, as in the firmware.
 
 Name bytes are as the slot holds them, up to the first 0. A reader shows what it can.
 
@@ -70,17 +71,42 @@ own checksum beside it.
 tools/dock.py bank-get FM1-8P -o now.hbk          # in fm1-dock v1.1.3 or later: the FM-1's patches
 tools/patchfile.py get now.hbk -o mine.fm18p      # into a patch file (--slots A11-A18,B11 for some)
 tools/patchfile.py show mine.fm18p                # what is in it (--hex: each one's text form)
-tools/patchfile.py put new.fm18p now.hbk -o next.hbk --to A21-A28
-tools/dock.py bank-put next.hbk FM1-8P            # in fm1-dock: onto the FM-1
+tools/patchfile.py put new.fm18p now.hbk -o update.hbk --to A21-A28
+tools/dock.py bank-put update.hbk FM1-8P          # in fm1-dock: onto the FM-1
 ```
 
 - `put` places each patch in its own slot, or in the `--to` slots in order. More patches than slots is refused.
-- It writes a new `.hbk`. Slots not chosen, the patterns' banks and other synths' banks keep their bytes.
+- It writes **an update, not a backup**: a `.hbk` with only the user banks that change. `bank-put` leaves a bank that
+  isn't in the file as it is on the FM-1: the patterns, the other user banks and other synths' presets. Keep the
+  `.hbk` from `bank-get` as the backup.
+- In a bank that changes, slots not chosen keep the bytes they have in the `.hbk` it was given.
 - A used slot is refused without `--replace`.
 - `get` stores sound revision 0: a `.hbk` doesn't say which engine a patch was made on.
 - Neither writes over a file that exists.
 
-**Run `bank-get` straight before.** `bank-put` replaces whole banks of 32 slots, so patches saved on the FM-1 since
-the `.hbk` was made are lost. A `.hbk` has no bank the FM-1 never saved to. `put` refuses to add one unless
-`--add-missing-bank` is given: right after a full `bank-get` the FM-1 has no patches there, but with an older or
-partial `.hbk` it may, and the added bank would erase them.
+**Run `bank-get` straight before.** `bank-put` replaces each bank in the update whole, 32 slots, and restarts the
+synth. **A patch saved in one of those banks since the `bank-get` is lost, and so are unsaved edits.** `put` prints
+which banks they are. (`bank-put` of the backup itself writes all of its banks, the patterns' too.)
+
+**If `bank-put` fails or is cut off,** run it again with the same update, before anything else: the bank it was writing
+may be gone from the FM-1. Keep the `.hbk` from `bank-get` until it has succeeded.
+
+**An FM-1 with nothing saved.** There `bank-get` says "no presets of FM1-8P on this unit" and writes no file. Give `put`
+`--new-unit` in place of the `.hbk`:
+
+```sh
+tools/patchfile.py put new.fm18p --new-unit -o update.hbk
+```
+
+Once the FM-1 has patches, use a `.hbk` from `bank-get` instead: `--new-unit` erases any in the banks it writes.
+
+**A missing bank.** A `.hbk` has no bank the FM-1 never saved to, and `put` refuses to add one unless
+`--add-missing-bank` is given. With an older or partial `.hbk` the FM-1 may have patches there, and the added bank
+would erase them. So run `bank-get` straight before, and look at `tools/dock.py banks` in fm1-dock:
+
+- it must not list the bank (`FM1-8P #1` for A11 to A48, `FM1-8P #2` for A51 to A88, `FM1-8P #5` for B11 to B48);
+- a bank the FM-1 lacks takes a free one of fm1-dock's 9. With none free it takes one "of no synth on this unit", the
+  presets of a synth that was removed, and they are lost.
+
+**Not tried on an FM-1 yet.** The tool's `.hbk` files read back in fm1-dock v1.1.3's own code, but none has been
+sent to a unit so far.

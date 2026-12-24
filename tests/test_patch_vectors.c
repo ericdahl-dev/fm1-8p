@@ -26,22 +26,25 @@ TT_TEST(patch_vectors_load_as_they_say)
     static int32_t want[FM_PARAM_COUNT];
     static char line[1024], id[64], key[64];
     FILE *f = fopen("tests/vectors/records.txt", "r");
-    uint32_t n = 0, records = 0, i;
+    uint32_t n = 0, records = 0, names = 0, hexes = 0, ends = 0, i;
     int bad = 0, v;
     TT_CHECK(f != NULL);
     while (fgets(line, sizeof line, f)) {
         line[strcspn(line, "\n")] = 0;
         if (!line[0] || line[0] == '#') continue;
         if (sscanf(line, "record %63s", id) == 1) {
+            records++;
             for (i = 0; i < FM_PARAM_COUNT; i++) want[i] = fm_param_info_get((uint16_t)i)->def;
         } else if (strncmp(line, "hex ", 4) == 0) {
+            hexes++;
             n = pv_hex(line + 4, rec, sizeof rec);
             memset(&p, 0x55, sizeof p);
             if (n != rec[0] || store_decode(rec, n, &p) != 0) bad++, printf("  %s: refused\n", id);
         } else if (strncmp(line, "name ", 5) == 0) {
+            names++;
             if (strcmp(p.name, line + 5) != 0) bad++, printf("  %s: name \"%s\"\n", id, p.name);
         } else if (strcmp(line, "end") == 0) {
-            records++;
+            ends++;
             for (i = 0; i < FM_PARAM_COUNT; i++)
                 if (p.v[i] != want[i])
                     bad++, printf("  %s: %s %d, not %d\n", id, fm_param_info_get((uint16_t)i)->name, (int)p.v[i], (int)want[i]);
@@ -53,7 +56,10 @@ TT_TEST(patch_vectors_load_as_they_say)
     }
     fclose(f);
     TT_CHECK_EQ(bad, 0);
-    TT_CHECK(records >= 38u);                   /* the first ones: 32 factory tones and 6 more */
+    TT_CHECK(records >= 40u);                   /* the first ones: 32 factory tones and 8 more */
+    TT_CHECK_EQ(names, records);
+    TT_CHECK_EQ(hexes, records);
+    TT_CHECK_EQ(ends, records);
 }
 
 static void run_patch_vectors_tests(void)

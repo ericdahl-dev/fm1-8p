@@ -26,3 +26,4 @@ refuse refused/record-length.fm18p a version 1 record of 18 bytes that says 21
 refuse refused/record-count.fm18p a version 1 record of 18 bytes that counts 2 entries
 refuse refused/record-short.fm18p a version 1 record of 14 bytes, less than its header
 refuse refused/record-249.fm18p a version 1 record of 249 bytes, consistent but over 248
+load one-byte-record.fm18p 1 1

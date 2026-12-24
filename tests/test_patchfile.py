@@ -70,6 +70,16 @@ BACKUP = [("OTHER", 1, 3, noise(500, 3)),
           ("FM1-8P CPU", 1, 1, noise(64, 11))]
 
 
+def apply(backup, update):
+    """the unit's banks after bank-put of the update: it writes the banks that are in the file, no other"""
+    out, at = {b[:2]: b[3] for b in backup}, 16
+    for _ in range(struct.unpack_from("<H", update, 6)[0]):
+        name, idx, _, _, size, _ = struct.unpack_from("<24sHHIII", update, at)
+        out[name.rstrip(b"\0").decode(), idx] = update[at + 40:at + 40 + size]
+        at += 40 + size
+    return out
+
+
 def patch(slot, rid="factory-03"):
     return pf.Patch(slot, 1, REC[rid])
 
@@ -126,8 +136,7 @@ class VectorsTest(unittest.TestCase):
                              ["patch 2 (A12) left out: its record is of version 2, which this tool doesn't know"])
 
     def test_a_record_of_one_byte_has_no_version_and_is_left_out(self):
-        blob = pf.pack([pf.Patch(0, 0, b"\x01"), patch(1)])
-        patches, skipped = pf.unpack(blob)
+        patches, skipped = pf.unpack(read(VECTORS, "one-byte-record.fm18p"))
         self.assertEqual((len(patches), skipped), (1, [pf.Skipped(1, 0, None)]))
 
     def test_every_cut_of_a_file_is_refused(self):
@@ -176,17 +185,35 @@ class HbkTest(unittest.TestCase):
         self.assertEqual([p.slot for p in patches], [67])
         self.assertEqual([s[:8] for s in unread], ["slot B11", "slot B12"])
 
-    def test_put_changes_only_the_chosen_slots(self):
+    def test_put_writes_the_banks_it_changed_and_no_other(self):
+        first = bank({0: REC["factory-01"], 1: REC["factory-03"], 9: REC["factory-02"]})
+        second = bank({8: REC["older"], 31: REC["all-max"]})
         before = hbk(BACKUP, head=b"12345678", tail=b"tail")
-        after, slots = pf.put([patch(1), patch(40, "older")], before)
-        want = list(BACKUP)
-        want[1] = ("FM1-8P", 1, 1, bank({0: REC["factory-01"], 1: REC["factory-03"], 9: REC["factory-02"]}))
-        want[3] = ("FM1-8P", 2, 1, bank({8: REC["older"], 31: REC["all-max"]}))
-        self.assertEqual(after, hbk(want, head=b"12345678", tail=b"tail"))
-        self.assertEqual(slots, [1, 40])
+        after, slots, _ = pf.put([patch(1)], before)       # (no patterns, no A51..A88, no other synth's)
+        self.assertEqual(after, hbk([("FM1-8P", 1, 1, first)], head=b"12345678"))
+        self.assertEqual(slots, [1])
+        after, slots, banks = pf.put([patch(40, "older"), patch(1)], before)
+        self.assertEqual(after, hbk([("FM1-8P", 1, 1, first), ("FM1-8P", 2, 1, second)], head=b"12345678"))
+        self.assertEqual((slots, banks), ([40, 1], [0, 1]))
+
+    def test_what_was_saved_since_in_other_banks_stays_on_the_unit(self):
+        now = list(BACKUP)      # (since its bank-get: a pattern saved, and a patch in A51..A88)
+        now[2] = ("FM1-8P", 3, 1, noise(7936, 6))
+        now[3] = ("FM1-8P", 2, 1, bank({0: REC["older"], 31: REC["all-max"]}))
+        unit = apply(now, pf.put([patch(1), patch(66)], hbk(BACKUP), add_missing_bank=True)[0])
+        want = {b[:2]: b[3] for b in now}
+        want["FM1-8P", 1] = bank({0: REC["factory-01"], 1: REC["factory-03"], 9: REC["factory-02"]})
+        want["FM1-8P", 5] = bank({2: REC["factory-03"]})
+        self.assertEqual(unit, want)
+
+    def test_a_bank_that_already_has_its_patches_is_left_out(self):
+        after, _, _ = pf.put([patch(0, "factory-01"), patch(40)], hbk(BACKUP), replace=True)
+        self.assertEqual(after, hbk([("FM1-8P", 2, 1, bank({8: REC["factory-03"], 31: REC["all-max"]}))]))
+        with self.assertRaisesRegex(pf.Refused, "nothing to change"):
+            pf.put([patch(0, "factory-01")], hbk(BACKUP), replace=True)
 
     def test_put_into_the_slots_chosen_in_order(self):
-        after, slots = pf.put([patch(255), patch(255, "older")], hbk(BACKUP), to=[20, 2, 3])
+        after, slots, _ = pf.put([patch(255), patch(255, "older")], hbk(BACKUP), to=[20, 2, 3])
         self.assertEqual(slots, [20, 2])
         self.assertEqual([p.record for p in pf.get(after, [20, 2])[0]], [REC["factory-03"], REC["older"]])
         self.assertRaises(pf.Refused, pf.get, after, [3])
@@ -202,10 +229,9 @@ class HbkTest(unittest.TestCase):
     def test_put_over_a_used_slot_needs_replace(self):
         with self.assertRaisesRegex(pf.Refused, "used already: A11, A22. Pass --replace"):
             pf.put([patch(0), patch(1), patch(9)], hbk(BACKUP))
-        after, _ = pf.put([patch(0, "no-entries")], hbk(BACKUP), replace=True)
-        want = list(BACKUP)     # (a shorter record: nothing of the one before it stays)
-        want[1] = ("FM1-8P", 1, 1, bank({0: REC["no-entries"], 9: REC["factory-02"]}))
-        self.assertEqual(after, hbk(want))
+        after, _, _ = pf.put([patch(0, "no-entries")], hbk(BACKUP), replace=True)
+        # (a shorter record: nothing of the one before it stays)
+        self.assertEqual(after, hbk([("FM1-8P", 1, 1, bank({0: REC["no-entries"], 9: REC["factory-02"]}))]))
 
     def test_a_slot_the_tool_cannot_read_counts_as_used(self):
         blob = hbk([("FM1-8P", 1, 1, bank({4: b"\x20\x02" + bytes(30)}))])
@@ -214,14 +240,19 @@ class HbkTest(unittest.TestCase):
 
     def test_a_missing_bank_is_refused(self):
         with self.assertRaisesRegex(pf.Refused, "lacks the bank of B11..B48.*run bank-get straight before.*"
-                                                "--add-missing-bank"):
+                                                "FM1-8P #5.*--add-missing-bank"):
             pf.put([patch(64)], hbk(BACKUP), replace=True)
 
-    def test_a_missing_bank_is_added_when_asked_and_nothing_else_moves(self):
-        after, _ = pf.put([patch(66)], hbk(BACKUP, tail=b"tail"), add_missing_bank=True)
-        self.assertEqual(after, hbk(BACKUP + [("FM1-8P", 5, 1, bank({2: REC["factory-03"]}))], tail=b"tail"))
-        after, _ = pf.put([patch(1)], hbk(BACKUP), add_missing_bank=True)   # none missing for it: none added
-        self.assertEqual(struct.unpack_from("<H", after, 6)[0], len(BACKUP))
+    def test_a_missing_bank_is_added_when_asked(self):
+        after, _, _ = pf.put([patch(66)], hbk(BACKUP), add_missing_bank=True)
+        self.assertEqual(after, hbk([("FM1-8P", 5, 1, bank({2: REC["factory-03"]}))]))
+        after, _, _ = pf.put([patch(1)], hbk(BACKUP), add_missing_bank=True)   # none missing for it: none added
+        self.assertEqual(struct.unpack_from("<H", after, 6)[0], 1)
+
+    def test_an_update_does_not_pass_for_a_backup(self):
+        update, _, _ = pf.put([patch(1)], hbk(BACKUP))
+        with self.assertRaisesRegex(pf.Refused, "lacks the bank of A51..A88"):
+            pf.put([patch(40)], update)
 
     def test_a_damaged_hbk_is_refused(self):
         good = hbk(BACKUP)
@@ -234,10 +265,11 @@ class HbkTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertRaises(pf.Refused, pf.Hbk, blob)
 
-    def test_out_and_back_gives_the_same_bank(self):
+    def test_out_and_back_gives_the_same_banks(self):
         patches, _ = pf.get(hbk(BACKUP))
         empty = [b if b[:1] != ("FM1-8P",) or b[1] not in (1, 2) else b[:3] + (bank(),) for b in BACKUP]
-        self.assertEqual(pf.put(pf.unpack(pf.pack(patches))[0], hbk(empty))[0], hbk(BACKUP))
+        update = pf.put(pf.unpack(pf.pack(patches))[0], hbk(empty))[0]
+        self.assertEqual(update, hbk([BACKUP[1], BACKUP[3]]))
 
 
 class CommandTest(unittest.TestCase):
@@ -258,9 +290,39 @@ class CommandTest(unittest.TestCase):
             self.assertIn("A11", out)
             self.assertIn("sound revision unknown", out)
             self.assertIn(REC["all-max"].hex() + "\n", out)
-            self.assertEqual(self.run_tool("put", mine, src, "-o", new, "--to", "A21,A23")[0], 0)
-            self.assertEqual([p.slot for p in pf.get(read(new))[0]], [0, 8, 9, 10, 63])
+            status, out, _ = self.run_tool("put", mine, src, "-o", new, "--to", "A21,A23")
+            self.assertEqual(status, 0)
+            self.assertIn("an update, not a backup: it holds only A11..A48", out)
+            self.assertIn("keep %s" % src, out)
+            self.assertIn("a patch saved there since", out)
+            self.assertEqual([p.slot for p in pf.get(read(new))[0]], [0, 8, 9, 10])
             self.assertEqual(read(src), hbk(BACKUP))
+
+    def test_put_for_a_unit_with_no_patches_needs_no_hbk(self):
+        with tempfile.TemporaryDirectory() as d:
+            new, factory = os.path.join(d, "new.hbk"), os.path.join(VECTORS, "factory.fm18p")
+            status, out, _ = self.run_tool("put", factory, "--new-unit", "-o", new, "--to", "B11-B48")
+            self.assertEqual(status, 0)
+            tones = {i: REC["factory-%02d" % (i + 1)] for i in range(32)}
+            self.assertEqual(read(new), hbk([("FM1-8P", 5, 0, bank(tones))]))
+            self.assertNotIn("keep", out)
+            other = os.path.join(d, "other.hbk")
+            for argv in ((), (new, "--new-unit")):      # (one of the two, never both)
+                status, _, err = self.run_tool("put", factory, *argv, "-o", other)
+                self.assertEqual(status, 1)
+                self.assertIn("either FILE.hbk or --new-unit", err)
+            self.assertFalse(os.path.exists(other))
+
+    def test_put_says_what_an_added_bank_can_take(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, one = os.path.join(d, "now.hbk"), os.path.join(d, "one.fm18p")
+            for path, blob in ((src, hbk(BACKUP)), (one, pf.pack([patch(66)]))):
+                with open(path, "wb") as f:
+                    f.write(blob)
+            _, out, _ = self.run_tool("put", one, src, "-o", os.path.join(d, "a.hbk"), "--add-missing-bank")
+            self.assertIn("a synth that was removed", out)
+            _, out, _ = self.run_tool("put", one, src, "-o", os.path.join(d, "b.hbk"), "--to", "A12")
+            self.assertNotIn("a synth that was removed", out)
 
     def test_a_refusal_writes_nothing_and_no_file_is_written_over(self):
         with tempfile.TemporaryDirectory() as d:

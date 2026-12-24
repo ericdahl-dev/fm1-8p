@@ -187,6 +187,7 @@ Version 1:
   one tag, so a new param needs one or it is never saved.
 - **Older records**, from before a param existed, load that param at its engine default.
 - **Newer records** may carry tags this firmware doesn't know: those entries are skipped.
+- **A tag there twice:** the last one counts. The firmware never writes one.
 - **Out of range:** a value outside the param's range loads clamped into it.
 - **Damaged:** a wrong version, a length that disagrees with the count, or a record longer than the
   bytes read is an empty slot.
