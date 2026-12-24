@@ -196,6 +196,8 @@ Version 1:
 - **The codec** (`patch_codec.c`, `patch_codec.h`, `patch_store_tags.h`) needs `engine/` and nothing else
   of `firmware/`, and keeps no state, so another program can take those files (#494,
   `tests/test_patch_codec.sh`). `patch_store.c` has the slots and their flash.
+- **As a file**, or as text: [docs/patch-file.md](patch-file.md), with records to test a reader on in
+  [tests/vectors](../tests/vectors/README.md).
 <!-- generated: tools/jx8p.py from tools/params.py (make generate) -->
 - **Room:** 59 params take 192 bytes; a slot has room for 77.
 <!-- end generated -->

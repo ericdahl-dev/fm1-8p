@@ -1,0 +1,28 @@
+# The patch files here (README.md): load FILE LOADED LEFT-OUT, or refuse FILE WHAT IS WRONG. Frozen: add to the end, change none.
+load factory.fm18p 32 0
+load edges.fm18p 6 0
+load unknown-version.fm18p 2 1
+load unknown-version-long.fm18p 2 1
+load no-slot-100.fm18p 100 0
+load sound-revision.fm18p 3 0
+refuse refused/magic.fm18p another magic
+refuse refused/format.fm18p format 2
+refuse refused/count-0.fm18p a count of 0
+refuse refused/count-4097.fm18p a count of 4097, all there
+refuse refused/cut-header.fm18p cut in the header
+refuse refused/cut-entry.fm18p a second patch counted and not there
+refuse refused/cut-record.fm18p cut in the record
+refuse refused/extra-bytes.fm18p a byte after the last patch
+refuse refused/after-crc.fm18p a byte after the CRC-32
+refuse refused/crc.fm18p a wrong CRC-32
+refuse refused/slot-96.fm18p slot 96
+refuse refused/slot-254.fm18p slot 254
+refuse refused/slot-twice.fm18p slot 0 twice
+refuse refused/reserved-1.fm18p byte 1 of a patch not 0
+refuse refused/reserved-6.fm18p bytes 6 and 7 of a patch not 0
+refuse refused/length-0.fm18p a record length of 0
+refuse refused/length-4097.fm18p a record length of 4097, all there
+refuse refused/record-length.fm18p a version 1 record of 18 bytes that says 21
+refuse refused/record-count.fm18p a version 1 record of 18 bytes that counts 2 entries
+refuse refused/record-short.fm18p a version 1 record of 14 bytes, less than its header
+refuse refused/record-249.fm18p a version 1 record of 249 bytes, consistent but over 248
