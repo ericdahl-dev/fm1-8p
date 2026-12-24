@@ -363,8 +363,58 @@ TT_TEST(extreme_input_stays_bounded)
     }
 }
 
+/*
+ * fm_filter_block is fm_filter_process a sample at a time: the same output and the same state after every
+ * block, over every highpass position, resonances to and past the handover, cutoffs from low through the
+ * fade to open (the wire), and input within the pair's level, loud, and over the whole int32 range.
+ */
+TT_TEST(block_matches_a_sample_at_a_time)
+{
+    static const int32_t cuts[] = { 0, 4000, 9000, 11800, 12600, 13500, 14100, 14399, 14400,
+                                    14399, 14100, 13500, 12600, 11800, 9000, 4000, 0 }; /* and back: it leaves the wire */
+    static const int32_t ress[] = { 0, 60, 90, 100, 112, 500, 700, 935, 1000 };
+    static const int shifts[] = { 6, 3, 0 }; /* +-2.0, +-16.0, +-128.0 */
+    static fm_filter one, blk;
+    int32_t rate = fm_filter_rate_cents(ORACLE_RATE), in[16];
+    uint32_t rnd = 1, n, i, k, faded = 0, wires = 0;
+    size_t c, r, l;
+    int hp, same = 1;
+    for (l = 0; l < sizeof shifts / sizeof shifts[0]; l++)
+        for (hp = 0; hp < FM_FILTER_HIGHPASS_STEPS; hp++)
+            for (r = 0; r < sizeof ress / sizeof ress[0]; r++) {
+                fm_filter_reset(&one);
+                fm_filter_set_resonance(&one, ress[r]);
+                fm_filter_set_highpass(&one, (uint8_t)hp, rate);
+                blk = one;
+                for (c = 0; c < sizeof cuts / sizeof cuts[0]; c++) {
+                    fm_filter_set_cutoff(&one, cuts[c], rate);
+                    fm_filter_set_cutoff(&blk, cuts[c], rate);
+                    wires += (uint32_t)fm_filter_is_wire(&one);
+                    faded += one.fade > 0 && one.fade < (1 << 30);
+                    for (k = 0; k < 24; k++) {
+                        n = k < 17 ? k : 16; /* 0 to a whole control period */
+                        for (i = 0; i < n; i++) {
+                            rnd = rnd * 1664525u + 1013904223u;
+                            in[i] = (int32_t)rnd >> shifts[l];
+                        }
+                        {
+                            int32_t want[16];
+                            for (i = 0; i < n; i++) want[i] = fm_filter_process(&one, in[i]);
+                            fm_filter_block(&blk, in, n);
+                            for (i = 0; i < n; i++) same &= in[i] == want[i];
+                        }
+                        same &= memcmp(&one, &blk, sizeof one) == 0;
+                    }
+                }
+            }
+    TT_CHECK(same);
+    TT_CHECK(wires > 0); /* the sweep reached both ends of the output's paths */
+    TT_CHECK(faded > 0);
+}
+
 static void run_filter_oracle_tests(void)
 {
+    TT_RUN(block_matches_a_sample_at_a_time);
     TT_RUN(loud_input_matches_the_reference_exactly);
     TT_RUN(loud_input_matches_the_reference_at_the_resonant_top);
     TT_RUN(input_beyond_32_matches_the_reference_exactly);

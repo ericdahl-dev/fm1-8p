@@ -470,6 +470,12 @@ divisions and no 64-bit divisions in the render path. The four stages form a
 serial chain of dependent multiplies, so on the device this is latency more
 than throughput. The device numbers come with the CPU spike.
 
+A voice that plays its whole chunk, with the mix at rest, runs the filter from one control point to the
+next at once (`fm_filter_block`, up to 16 samples): nothing sets the filter in between, so each stage
+keeps its states in registers instead of loading and storing them every sample. The output and the state
+are exactly those of `fm_filter_process`, sample by sample, which a releasing voice (it may stop inside
+the chunk) and a moving mix still use.
+
 Two cases cost almost nothing, so the default patch costs what it did
 before the filter:
 
