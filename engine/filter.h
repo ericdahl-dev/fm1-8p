@@ -170,7 +170,7 @@ void fm_filter_set_highpass(fm_filter *f, uint8_t step, int32_t rate_cents);
  * output of the same filter computed in 64 bits. */
 int32_t fm_filter_process(fm_filter *f, int32_t in);
 
-/* fm_filter_process over the `n` samples of x[], in place, `n` at most FM_FILTER_BLOCK_MAX: exactly its
+/* fm_filter_process over the `n` samples of x[], in place, `n` 0 to FM_FILTER_BLOCK_MAX: exactly its
  * output and state, with the settings standing (a run between two control points). */
 #define FM_FILTER_BLOCK_MAX 16
 void fm_filter_block(fm_filter *f, int32_t *x, uint32_t n);

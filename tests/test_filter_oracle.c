@@ -370,7 +370,8 @@ TT_TEST(extreme_input_stays_bounded)
  */
 TT_TEST(block_matches_a_sample_at_a_time)
 {
-    static const int32_t cuts[] = { 0, 4000, 9000, 11800, 12600, 13500, 14100, 14399, 14400 };
+    static const int32_t cuts[] = { 0, 4000, 9000, 11800, 12600, 13500, 14100, 14399, 14400,
+                                    14399, 14100, 13500, 12600, 11800, 9000, 4000, 0 }; /* and back: it leaves the wire */
     static const int32_t ress[] = { 0, 60, 90, 100, 112, 500, 700, 935, 1000 };
     static const int shifts[] = { 6, 3, 0 }; /* +-2.0, +-16.0, +-128.0 */
     static fm_filter one, blk;
