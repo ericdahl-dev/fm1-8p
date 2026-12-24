@@ -187,6 +187,7 @@ Version 1:
   one tag, so a new param needs one or it is never saved.
 - **Older records**, from before a param existed, load that param at its engine default.
 - **Newer records** may carry tags this firmware doesn't know: those entries are skipped.
+- **A tag there twice:** the last one counts. The firmware never writes one.
 - **Out of range:** a value outside the param's range loads clamped into it.
 - **Damaged:** a wrong version, a length that disagrees with the count, or a record longer than the
   bytes read is an empty slot.
@@ -196,6 +197,8 @@ Version 1:
 - **The codec** (`patch_codec.c`, `patch_codec.h`, `patch_store_tags.h`) needs `engine/` and nothing else
   of `firmware/`, and keeps no state, so another program can take those files (#494,
   `tests/test_patch_codec.sh`). `patch_store.c` has the slots and their flash.
+- **As a file**, or as text: [docs/patch-file.md](patch-file.md), with records to test a reader on in
+  [tests/vectors](../tests/vectors/README.md).
 <!-- generated: tools/jx8p.py from tools/params.py (make generate) -->
 - **Room:** 59 params take 192 bytes; a slot has room for 77.
 <!-- end generated -->

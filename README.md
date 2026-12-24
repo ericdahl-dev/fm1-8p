@@ -174,6 +174,10 @@ the same way while the warning shows (1.5 s) discards them and loads. What the k
 meter, the filter curve and what to redraw are plain C in `firmware/ui.[ch]`, also tested by
 `make test`; the module draws what it says.
 
+Saved patches can leave the FM-1 as a file and come back, or go to another program that runs this engine:
+[docs/patch-file.md](docs/patch-file.md). [CHANGELOG.md](CHANGELOG.md) says when a change alters how an
+existing patch sounds.
+
 ## FM-1 CPU-test firmware
 
 `firmware/fm1_8p_cpu/` runs the unchanged engine on the FM-1 as an
