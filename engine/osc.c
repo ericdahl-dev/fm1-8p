@@ -423,8 +423,8 @@ void fm_osc_pair_reset(fm_osc_pair *p, uint32_t seed)
 /* osc1 at full alone with nothing special: fm_osc_pair_next's fast path */
 static void update_only1(fm_osc_pair *p)
 {
-    p->only1 = (uint8_t)(p->level[0] == FM_OSC_LEVEL_FULL && p->level[1] == 0 &&
-                         !p->special);
+    p->only1 = (p->level[0] == FM_OSC_LEVEL_FULL && p->level[1] == 0 &&
+                         !p->special) ? 1 : 0;
 }
 
 /*

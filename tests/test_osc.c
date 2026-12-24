@@ -1740,6 +1740,14 @@ TT_TEST(sync_comes_back_when_osc2_leaves_noise)
     TT_CHECK_EQ(restarts(&p, 4800), 0);
 }
 
+/* The FM-1's engine is close to its RAM budget (FM_ENGINE_BUDGET_32), which only the 32-bit build checks. The
+ * pair's flags fill two words: one byte more takes a third in each of the 8 pairs, and the FM-1 build
+ * failed (#498). */
+TT_TEST(osc_pair_flags_fill_two_words)
+{
+    TT_CHECK_EQ(offsetof(fm_osc_pair, sync_after) - offsetof(fm_osc_pair, wave), 8);
+}
+
 /* osc2's wave turned to noise and back on a synced pair that sounds: the DC taken off the synced saw is right again
  * from its first whole cycle on, at full level (osc2 a fifth up: 0.17 of full when it isn't taken off). */
 TT_TEST(synced_pair_back_from_noise_has_no_dc)
@@ -3273,6 +3281,7 @@ static void run_osc_tests(void)
     TT_RUN(sync_does_nothing_while_osc2_plays_noise);
     TT_RUN(sync_comes_back_when_osc2_leaves_noise);
     TT_RUN(synced_pair_back_from_noise_has_no_dc);
+    TT_RUN(osc_pair_flags_fill_two_words);
     TT_RUN(synced_dc_follows_a_sync_sweep);
     TT_RUN(synced_osc2_settles_to_no_dc_under_the_step);
     TT_RUN(synced_osc2_retuned_mid_note_has_no_dc);

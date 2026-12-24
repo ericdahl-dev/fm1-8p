@@ -71,12 +71,12 @@ typedef struct {
     int32_t pw_mod;    /* pulse width modulation (LFO), Q0.32 of a cycle */
     uint32_t noise;    /* xorshift32 state, never 0 */
     uint8_t wave[2];   /* fm_wave */
-    uint8_t sync_set;  /* SYNC as set (fm_osc_pair_set_sync) */
     uint8_t sync;      /* 1: osc2 restarts with every cycle of osc1: SYNC set, and osc2 not noise (#498) */
     uint8_t sync_pend; /* a restart's correction is due on the next osc2 sample */
     uint8_t recip0_sh;
     uint8_t special;   /* sync acting, cross-mod on, or a ring that is heard */
-    uint8_t only1;     /* osc1 at full, osc2 at 0, nothing special: the fast path */
+    unsigned only1 : 1; /* osc1 at full, osc2 at 0, nothing special: the fast path */
+    unsigned sync_set : 1; /* SYNC as set (fm_osc_pair_set_sync); one byte with only1, for the RAM budget */
     uint8_t ring;      /* 1: osc2 times osc1, the JX-8P's SYNC 2 and X-MOD */
     int32_t sync_after; /* polyBLEP terms due on osc2's sample after a restart, Q8.24 */
     int64_t dc_sum;    /* synced: the pair's samples so far in this osc1 cycle, Q8.24 */
