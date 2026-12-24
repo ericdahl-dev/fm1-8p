@@ -574,7 +574,9 @@ sounds at osc1's pitch and osc2's tuning shapes the tone: sweep `osc2_octave`
 and `osc2_fine_cents` for the classic sync sound. The restart falls between
 samples, at the point where osc1 wrapped, and osc2's jump there gets a
 polyBLEP on the samples either side of it, like a saw's wrap (see
-[Aliasing threshold](#aliasing-threshold)).
+[Aliasing threshold](#aliasing-threshold)). While osc2 plays noise sync does
+nothing, as on PG-8X 2.0.13 (#498): the setting is kept, and acts again when
+osc2 gets another wave.
 
 `osc_xmod_permille` (0 to 1000) is cross-modulation: osc1's output moves
 osc2's frequency every sample, by up to +-100 % of it at 1000. That is

@@ -396,6 +396,7 @@ void fm_osc_pair_reset(fm_osc_pair *p, uint32_t seed)
     p->pw_mod = 0;
     p->level[0] = p->req[0] = FM_OSC_LEVEL_FULL;
     p->level[1] = p->req[1] = 0;
+    p->sync_set = 0;
     p->sync = 0;
     p->sync_after = 0;
     p->sync_pend = 0;
@@ -636,14 +637,23 @@ static FM_NOINLINE void update_special(fm_osc_pair *p)
     update_derived(p);
 }
 
+/* Whether SYNC acts, after a change to it or to osc2's wave: PG-8X's does nothing to a noise DCO-2 (SYNC 1 is
+ * the pair unsynced, SYNC 2 the ring alone; #498) */
+static void update_sync(fm_osc_pair *p)
+{
+    uint8_t on = p->sync_set && p->wave[1] != FM_WAVE_NOISE;
+    if (p->sync == on) return;
+    p->sync = on;
+    update_special(p);
+}
+
 /* SYNC, RING and X-MOD: set to the value they have, nothing (update_special's
  * work is not needed; it once dropped a restart's pending correction on every
  * set, #350; now only SYNC off drops it) */
 void fm_osc_pair_set_sync(fm_osc_pair *p, uint8_t on)
 {
-    if (p->sync == (on ? 1 : 0)) return;
-    p->sync = on ? 1 : 0;
-    update_special(p);
+    p->sync_set = on ? 1 : 0;
+    update_sync(p);
 }
 
 void fm_osc_pair_set_ring(fm_osc_pair *p, uint8_t on)
@@ -700,6 +710,7 @@ void fm_osc_pair_set_wave(fm_osc_pair *p, uint8_t which, uint8_t wave)
     if (which >= 2 || wave >= FM_WAVE_COUNT) return;
     p->wave[which] = wave;
     apply_level(p, which);
+    update_sync(p);
     if (wave == FM_WAVE_PULSE) update_pw(p, which); /* any LFO offset */
     if (wave == FM_WAVE_SPIKE) update_spike(p, which);
 }
