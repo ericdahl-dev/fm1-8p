@@ -183,8 +183,52 @@ TT_TEST(rolloff_state_carries_into_the_next_note)
     TT_CHECK(worst > 100);
 }
 
+/*
+ * Every path a voice renders by runs the rolloff once on each sample: held and releasing (chunks, or a sample at a
+ * time) with the filter a wire and running. Over a block, its state moves as fm_filter_rolloff moves it over the
+ * oscillators' own samples, so a path that skips it, or runs it twice, fails here. The filter's own steps leave
+ * the state alone, and with no LFO and no glide the oscillators are at rest.
+ */
+TT_TEST(rolloff_runs_once_a_sample_on_every_voice_path)
+{
+    static fm_osc_pair osc;
+    static fm_filter want;
+    static int16_t out[2 * 64];
+    int path, i, b;
+    for (path = 0; path < 4; path++) {
+        int same = 1, moved = 0, releasing = path & 1, filtered = path >> 1;
+        fm_voice *v = &ro_eng.voices[0];
+        fm_engine_init(&ro_eng, RO_RATE, 1);
+        fm_engine_set_param(&ro_eng, FM_PARAM_OSC2_LEVEL, 700);
+        fm_engine_set_param(&ro_eng, FM_PARAM_AMP_RELEASE_MS, 1000);
+        if (filtered) {
+            fm_engine_set_param(&ro_eng, FM_PARAM_FILTER_CUTOFF_CENTS, 9000);
+            fm_engine_set_param(&ro_eng, FM_PARAM_FILTER_RESONANCE, 700);
+        }
+        fm_engine_note_on(&ro_eng, 36, 100);
+        fm_engine_render(&ro_eng, out, 64);
+        if (releasing) fm_engine_note_off(&ro_eng, 36);
+        for (b = 0; b < 40; b++) {
+            osc = v->osc;
+            want = v->vf.f;
+            fm_engine_render(&ro_eng, out, 64);
+            for (i = 0; i < 64; i++) (void)fm_filter_rolloff(&want, fm_osc_pair_next(&osc));
+            same &= memcmp(want.ro, v->vf.f.ro, sizeof want.ro) == 0 &&
+                    memcmp(want.ro_c, v->vf.f.ro_c, sizeof want.ro_c) == 0;
+            moved |= want.ro[0] != 0 && want.ro[1] != 0;
+        }
+        TT_CHECK_EQ(v->amp_env.stage == FM_ENV_RELEASE, releasing);
+        TT_CHECK_EQ(fm_vfilter_is_wire(&v->vf), !filtered);
+        TT_CHECK(moved);
+        printf("    rolloff on every sample, %s, filter %s: %s\n", releasing ? "releasing" : "held",
+               filtered ? "running" : "a wire", same ? "yes" : "NO");
+        TT_CHECK(same);
+    }
+}
+
 static void run_rolloff_tests(void)
 {
+    TT_RUN(rolloff_runs_once_a_sample_on_every_voice_path);
     TT_RUN(rolloff_flat_beat_falls_as_pg8x);
     TT_RUN(rolloff_boost_beat_falls_as_pg8x);
     TT_RUN(rolloff_dc_settles_to_nothing);

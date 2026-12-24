@@ -11,7 +11,7 @@ Rules:
 - id: stable, the list's order from 0. Never reorder, renumber or remove a param: append.
 - enum: FM_PARAM_<enum>. name: the host's and tests' name (fm1-8p-render -s name=value).
 - min, max, default: C integer expressions over engine/*.h's constants, in the units the name gives.
-- tag: its store tag (firmware/patch_store.c): explicit and frozen. A new param takes the next free
+- tag: its store tag (firmware/patch_codec.c): explicit and frozen. A new param takes the next free
   tag; a tag is never reused or moved (docs/patches.md, Storage).
 - doc: the enum member's comment ("" for none).
 """

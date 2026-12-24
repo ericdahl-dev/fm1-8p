@@ -24,6 +24,10 @@
 typedef char fm_require_ctrl_samples_power_of_two[
     (FM_VFILTER_CTRL_SAMPLES & (FM_VFILTER_CTRL_SAMPLES - 1)) == 0 ? 1 : -1];
 
+/* a run between two control points is one fm_filter_block */
+typedef char fm_require_ctrl_samples_fit_a_block[
+    FM_VFILTER_CTRL_SAMPLES <= FM_FILTER_BLOCK_MAX ? 1 : -1];
+
 typedef struct {
     fm_filter f;
     int32_t rate_cents; /* fm_filter_rate_cents(sample rate) */
@@ -161,6 +165,15 @@ static inline int32_t fm_vfilter_run(fm_vfilter *vf, int32_t in)
 static inline int32_t fm_vfilter_rolloff(fm_vfilter *vf, int32_t in)
 {
     return fm_filter_rolloff(&vf->f, in);
+}
+
+/* `n` samples through the filter, in place, none of them past the next control point: as fm_vfilter_run
+ * and fm_vfilter_due for each: the cadence moves on past them. */
+static inline void fm_vfilter_block(fm_vfilter *vf, int32_t *x, uint32_t n)
+{
+    vf->phase = (uint8_t)((vf->phase - n) & (FM_VFILTER_CTRL_SAMPLES - 1));
+    fm_filter_rolloff_block(&vf->f, x, n); /* first, as in fm_vfilter_run */
+    FM_FAR(fm_filter_block)(&vf->f, x, n);
 }
 
 #endif /* FM_VFILTER_H */

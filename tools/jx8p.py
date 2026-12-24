@@ -234,7 +234,7 @@ def emit_store_tags_h():
     by_tag = sorted(params.PARAMS, key=lambda p: p.tag)
     out = ["/* fm1-8p store tags: tag n is the param TAG_PARAM[n]. GENERATED from tools/params.py by",
            " * tools/jx8p.py (make generate): edit the list, not this file. Tags are frozen: append only,",
-           " * never reorder, reuse or remove one (docs/patches.md, Storage). Included by patch_store.c. */",
+           " * never reorder, reuse or remove one (docs/patches.md, Storage). Included by patch_codec.c. */",
            "static const uint8_t TAG_PARAM[] = {"]
     out += ["    FM_PARAM_%s,   /* %d */" % (p.enum, p.tag) for p in by_tag]
     out += ["};", ""]
@@ -252,7 +252,7 @@ def emit_patches_md():
         text = f.read()
     n_fields, n_params = len(params.PATCH_FIELDS), len(params.PARAMS)
     patch_bytes = NAME_MAX + 1 + (NAME_MAX + 1) % 2 + 2 * n_fields   # the name, its pad, the fields
-    header, entry = _c_define("firmware/patch_store.c", "HEADER"), _c_define("firmware/patch_store.c", "ENTRY")
+    header, entry = _c_define("firmware/patch_codec.c", "HEADER"), _c_define("firmware/patch_codec.c", "ENTRY")
     slot = _c_define("firmware/slot_bank.h", "SB_SLOT_BYTES")
     blocks = [
         "Each patch is its name (12 characters and the end) and one `uint16_t` per field, %d fields:\n"

@@ -193,10 +193,39 @@ static FM_BOTH int32_t fm_filter_rolloff(fm_filter *f, int32_t x)
     return x;
 }
 
+/* fm_filter_rolloff over the `n` samples of x[], in place: exactly its output and state, which stays in registers
+ * for the run. */
+static inline void fm_filter_rolloff_block(fm_filter *f, int32_t *x, uint32_t n)
+{
+    int32_t a = f->ro[0], b = f->ro[1], ac = f->ro_c[0], bc = f->ro_c[1];
+    const int32_t ag = f->ro_g[0], bg = f->ro_g[1];
+    uint32_t i;
+    for (i = 0; i < n; i++) {
+        int32_t v = x[i];
+        int64_t p = (int64_t)(v - a) * ag + ac;
+        a += (int32_t)(p >> 30);
+        ac = (int32_t)(p & 0x3FFFFFFF);
+        v -= a;
+        p = (int64_t)(v - b) * bg + bc;
+        b += (int32_t)(p >> 30);
+        bc = (int32_t)(p & 0x3FFFFFFF);
+        x[i] = v - b;
+    }
+    f->ro[0] = a;
+    f->ro[1] = b;
+    f->ro_c[0] = ac;
+    f->ro_c[1] = bc;
+}
+
 /* Filters one Q8.24 sample: highpass, then lowpass. Any int32 input (the
  * whole +-128.0) is valid: no overflow, a bounded output, and exactly the
  * output of the same filter computed in 64 bits. */
 int32_t fm_filter_process(fm_filter *f, int32_t in);
+
+/* fm_filter_process over the `n` samples of x[], in place, `n` 0 to FM_FILTER_BLOCK_MAX: exactly its
+ * output and state, with the settings standing (a run between two control points). */
+#define FM_FILTER_BLOCK_MAX 16
+void fm_filter_block(fm_filter *f, int32_t *x, uint32_t n);
 
 /* Nonzero while the filter is a wire (fully open, highpass off, and its fade
  * 0: at 44.1 to 48 kHz that is no more resonance than the low top's, 90, as

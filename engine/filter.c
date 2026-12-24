@@ -866,3 +866,124 @@ FM_HOT int32_t fm_filter_process(fm_filter *f, int32_t in)
         return x + mul_q30(y - x, f->fade);     /* (the top of the range: to the input, held as a wire's) */
     }
 }
+
+/*
+ * A pass over the block for each stage, so each loop keeps its states and coefficients in registers: a
+ * sample at a time they are loaded and stored each sample, all of them live at once. The arithmetic is
+ * fm_filter_process's, term by term (tests/test_filter_oracle.c holds the two together, state and all).
+ */
+FM_HOT static void block_highpass(fm_filter *f, int32_t *x, uint32_t n)
+{
+    int32_t hp = f->hp, g = f->hp_g;
+    uint32_t i;
+    if (!g) {
+        for (i = 0; i < n; i++) x[i] = hold(clamp_in(x[i]));
+        return;
+    }
+    if (g < 0) {
+        g = -g;
+        for (i = 0; i < n; i++) {
+            int32_t in = x[i];
+            if (WITHIN_16(in) && WITHIN_16(hp)) {
+                hp += mul_q30(in - hp, g);
+                x[i] = hold(in + mul_q30(in, BOOST_HI) + mul_q30(hp, BOOST_LO));
+            } else {
+                int64_t d;
+                hp += (int32_t)((((int64_t)in - hp) * g) >> 30);
+                d = (int64_t)in + (((int64_t)in * BOOST_HI) >> 30) + (((int64_t)hp * BOOST_LO) >> 30);
+                x[i] = hold(d > IN_MAX ? IN_MAX : d < -IN_MAX ? -IN_MAX : (int32_t)d);
+            }
+        }
+    } else {
+        for (i = 0; i < n; i++) {
+            int32_t in = x[i];
+            if (WITHIN_32(in) && WITHIN_32(hp)) {
+                hp += mul_q30(in - hp, g);
+                x[i] = hold(in - hp);
+            } else {
+                int64_t d;
+                hp += (int32_t)((((int64_t)in - hp) * g) >> 30);
+                d = (int64_t)in - hp;
+                x[i] = hold(d > IN_MAX ? IN_MAX : d < -IN_MAX ? -IN_MAX : (int32_t)d);
+            }
+        }
+    }
+    f->hp = hp;
+}
+
+/* Section 1 with its zeros: x[] (Q8.24, held) to u[] (Q9.23), which may be x. */
+FM_HOT static void block_section1(fm_filter *f, const int32_t *x, int32_t *u, uint32_t n)
+{
+    int32_t a1 = f->a1, a2 = f->a2, a3 = f->a3, a = f->a, z3 = f->z3, zt = f->zt;
+    int32_t i1 = f->s[0], i2 = f->s[1], c0 = f->c[0], c1 = f->c[1];
+    uint32_t i;
+    for (i = 0; i < n; i++) {
+        int32_t v3 = (mul_q30(x[i], a) >> 1) - i2, v1, dv;
+        int64_t p = (int64_t)a1 * i1 + (int64_t)a2 * v3 + c0;
+        v1 = (int32_t)(p >> 30);
+        c0 = (int32_t)(p & 0x3FFFFFFF);
+        p = (int64_t)a2 * i1 + (int64_t)a3 * v3 + c1;
+        dv = (int32_t)(p >> 30);
+        c1 = (int32_t)(p & 0x3FFFFFFF);
+        u[i] = i2 + dv + (int32_t)(((int64_t)dv * z3) >> 30) - (int32_t)(((int64_t)i1 * zt) >> 27);
+        i1 = 2 * v1 - i1;
+        i2 += 2 * dv;
+    }
+    f->s[0] = i1;
+    f->s[1] = i2;
+    f->c[0] = c0;
+    f->c[1] = c1;
+}
+
+/* Section 2 with its zeros and the output's hold: u[] (Q9.23) to Q8.24, in place. */
+FM_HOT static void block_section2(fm_filter *f, int32_t *u, uint32_t n)
+{
+    int32_t a1 = f->a1, a2 = f->a2, a3 = f->a3, t = f->t;
+    int32_t i1 = f->s[2], i2 = f->s[3], c2 = f->c[2], c3 = f->c[3];
+    uint32_t i;
+    for (i = 0; i < n; i++) {
+        int32_t v3 = u[i] - i2, v1, dv, y;
+        int64_t p = (int64_t)a1 * i1 + (int64_t)a2 * v3 + c2;
+        v1 = (int32_t)(p >> 30);
+        c2 = (int32_t)(p & 0x3FFFFFFF);
+        p = (int64_t)a2 * i1 + (int64_t)a3 * v3 + c3;
+        dv = (int32_t)(p >> 30);
+        c3 = (int32_t)(p & 0x3FFFFFFF);
+        y = ((i2 - (int32_t)(((int64_t)t * i1) >> 27)) >> 1) + 2 * dv;
+        i1 = 2 * v1 - i1;
+        i2 += 2 * dv;
+        if ((((uint32_t)i1 + SEC2_MAX) | ((uint32_t)i2 + SEC2_MAX)) > 2u * SEC2_MAX) {
+            i1 = sec_hold(i1);
+            i2 = sec_hold(i2);
+        }
+        if ((uint32_t)y + (U_MAX >> 2) <= (uint32_t)U_MAX >> 1)
+            u[i] = y * 4;
+        else
+            u[i] = y < 0 ? -U_MAX : U_MAX;
+    }
+    f->s[2] = i1;
+    f->s[3] = i2;
+    f->c[2] = c2;
+    f->c[3] = c3;
+}
+
+FM_HOT void fm_filter_block(fm_filter *f, int32_t *x, uint32_t n)
+{
+    uint32_t i;
+    if (!n) return;
+    if (fm_filter_is_wire(f)) {
+        for (i = 0; i < n; i++) x[i] = hold(clamp_in(x[i]));
+        f->s[3] = x[n - 1];
+        return;
+    }
+    block_highpass(f, x, n);
+    if (f->fade == ONE_Q30) {
+        block_section1(f, x, x, n);
+        block_section2(f, x, n);
+    } else { /* the top of the range: to the input, kept beside the sections' run */
+        int32_t y[FM_FILTER_BLOCK_MAX], fade = f->fade;
+        block_section1(f, x, y, n);
+        block_section2(f, y, n);
+        for (i = 0; i < n; i++) x[i] += mul_q30(y[i] - x[i], fade);
+    }
+}
