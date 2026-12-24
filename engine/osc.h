@@ -76,7 +76,8 @@ typedef struct {
     uint8_t recip0_sh;
     uint8_t special;   /* sync acting, cross-mod on, or a ring that is heard */
     unsigned only1 : 1; /* osc1 at full, osc2 at 0, nothing special: the fast path */
-    unsigned sync_set : 1; /* SYNC as set (fm_osc_pair_set_sync); one byte with only1, for the RAM budget */
+    unsigned sync_set : 1; /* SYNC as set (fm_osc_pair_set_sync); one byte with only1, for the RAM
+                            * budget: write the pair from one context only (the FM-1's audio interrupt) */
     uint8_t ring;      /* 1: osc2 times osc1, the JX-8P's SYNC 2 and X-MOD */
     int32_t sync_after; /* polyBLEP terms due on osc2's sample after a restart, Q8.24 */
     int64_t dc_sum;    /* synced: the pair's samples so far in this osc1 cycle, Q8.24 */

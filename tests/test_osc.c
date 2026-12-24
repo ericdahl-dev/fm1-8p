@@ -1742,7 +1742,7 @@ TT_TEST(sync_comes_back_when_osc2_leaves_noise)
 
 /* The FM-1's engine is close to its RAM budget (FM_ENGINE_BUDGET_32), which only the 32-bit build checks. The
  * pair's flags fill two words: one byte more takes a third in each of the 8 pairs, and the FM-1 build
- * failed (#498). */
+ * failed (#498). That build's own check is the guard; this pins the layout on the host. */
 TT_TEST(osc_pair_flags_fill_two_words)
 {
     TT_CHECK_EQ(offsetof(fm_osc_pair, sync_after) - offsetof(fm_osc_pair, wave), 8);
