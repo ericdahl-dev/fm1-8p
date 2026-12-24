@@ -48,5 +48,6 @@ echo "ok   the codec builds and runs with engine/ alone"
 
 $NM "$T/patch_codec.o" >"$T/nm" || fail "nm"
 grep -q ' T _*store_decode$' "$T/nm" || fail "nm lists no store_decode"
-if grep ' [BbCDdGgSs] ' "$T/nm"; then fail "the codec keeps writable data"; fi
+# (not S or s: Mach-O's nm gives them to read-only tables too. A Mac may miss a global nm calls S; Linux has it as B.)
+if grep ' [BbCDdGg] ' "$T/nm"; then fail "the codec keeps writable data"; fi
 echo "ok   the codec keeps no writable data"

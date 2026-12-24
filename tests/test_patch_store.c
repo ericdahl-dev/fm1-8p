@@ -227,6 +227,20 @@ TT_TEST(store_record_cut_short_is_refused)
     TT_CHECK_EQ(store_decode_exact(store_rec, used, &out), 0);
 }
 
+/* Fewer bytes than a header are refused whatever length they give, their entry count (past the end) unread. */
+TT_TEST(store_record_shorter_than_its_header_is_refused)
+{
+    static store_patch out;
+    uint32_t n, len;
+    memset(store_rec, 0, sizeof store_rec);
+    store_rec[1] = 1;
+    for (n = 0; n < 15u; n++)
+        for (len = 0; len < 256u; len++) {
+            store_rec[0] = (uint8_t)len;
+            TT_CHECK_EQ(store_decode_exact(store_rec, n, &out), -1);
+        }
+}
+
 /* Every length with every entry count, in a whole slot's bytes: only a length that is its count's loads
  * (15 + 3 a count, within the slot). Every version but 1 is refused. */
 TT_TEST(store_record_takes_only_its_own_length_count_and_version)
@@ -259,7 +273,7 @@ TT_TEST(store_refused_record_leaves_the_patch_alone)
     (void)store_encode(&in, store_rec);
     store_rec[14]--;
     memset(&out, 0x55, sizeof out);
-    before = out;
+    memcpy(&before, &out, sizeof out);
     TT_CHECK_EQ(store_decode(store_rec, sizeof store_rec, &out), -1);
     TT_CHECK(memcmp(&out, &before, sizeof out) == 0);
 }
@@ -644,6 +658,7 @@ static void run_patch_store_tests(void)
     TT_RUN(store_empty_or_damaged_slot_reads_empty);
     TT_RUN(store_record_bytes_are_as_documented);
     TT_RUN(store_record_cut_short_is_refused);
+    TT_RUN(store_record_shorter_than_its_header_is_refused);
     TT_RUN(store_record_takes_only_its_own_length_count_and_version);
     TT_RUN(store_refused_record_leaves_the_patch_alone);
     TT_RUN(store_any_entries_load_in_range);

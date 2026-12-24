@@ -18,8 +18,8 @@ typedef struct {
 /* Writes p as a record into rec (PATCH_REC_BYTES); returns the bytes used. */
 uint32_t store_encode(const store_patch *p, uint8_t *rec);
 /* Reads a record of up to n bytes into p: 0, or -1 (p as it was) when the slot is empty or not a record.
- * It reads none past n. The values come clamped into their ranges, the name's bytes as saved, whatever
- * they are: SAVE writes only STORE_NAME_LEN's set, an import any the display font has. */
+ * It reads none past n. The values come clamped into their ranges, the name's bytes as saved, up to the
+ * first 0, whatever they are: SAVE writes only STORE_NAME_LEN's set, an import any the display font has. */
 int store_decode(const uint8_t *rec, uint32_t n, store_patch *p);
 /* 1 when rec (n bytes) is a record this firmware reads; 0, 0xFF and damaged ones are not */
 int store_is_record(const uint8_t *rec, uint32_t n);
