@@ -5,6 +5,7 @@
  * the host plays them.
  */
 #include "../engine/fm1_8p.h"
+#include "../engine/osc.h"
 
 /* Sets up a held note on osc1 alone (osc2 at level 0). */
 static void osc_init(void)
@@ -2982,6 +2983,49 @@ static int32_t rising_saw(uint32_t t, uint32_t dt)
 }
 
 /*
+ * The saw's polyBLEP does its sums in 32 bits (#259): the same samples as in
+ * rising_saw's 64, over the increments' whole range, at and next to both edges and the
+ * wrap, a sample at a time and as a chunk.
+ */
+TT_TEST(saw_in_32_bits_is_the_64_bit_one)
+{
+    static const uint32_t near_edge[] = { 0u, 1u, 2u, 0xFFFFu, 0x10000u, 0x10001u };
+    static fm_osc_pair p;
+    uint32_t s = 1, k, i, bad = 0, on_edge = 0;
+    fm_osc_pair_reset(&p, 1);
+    for (k = 0; k < 400000u; k++) {
+        uint32_t dt, t;
+        int32_t one, chunk;
+        s ^= s << 13; s ^= s >> 17; s ^= s << 5;
+        dt = k & 8u ? s % FM_OSC_MAX_INC + 1u : (s >> (1u + (k >> 4) % 31u)) + 1u;
+        if (dt > FM_OSC_MAX_INC) dt = FM_OSC_MAX_INC;
+        s ^= s << 13; s ^= s >> 17; s ^= s << 5;
+        i = near_edge[(k >> 4) % 6u];
+        switch (k & 7u) {
+        case 0: t = i; break;                  /* on the wrap and just after */
+        case 1: t = 0u - i; break;
+        case 2: t = dt - i; break;             /* the polyBLEP's far edges */
+        case 3: t = dt + i; break;
+        case 4: t = 0u - dt + i; break;
+        case 5: t = 0u - dt - i; break;
+        case 6: t = s % dt; break;
+        default: t = 0u - s % dt; break;
+        }
+        on_edge += t < dt || t > 0u - dt;
+        fm_osc_set_inc(&p.osc[0], dt);
+        p.osc[0].phase = t;
+        one = fm_osc_pair_next(&p);
+        p.osc[0].phase = t;
+        fm_osc_pair_render(&p, &chunk, 1);
+        if ((one != -rising_saw(t, dt) || chunk != one) && bad++ < 3)
+            printf("  t %u dt %u: %d and %d, not %d\n", (unsigned)t, (unsigned)dt, (int)one, (int)chunk,
+                   (int)-rising_saw(t, dt));
+    }
+    TT_CHECK_EQ(bad, 0);
+    TT_CHECK(on_edge > 200000u);
+}
+
+/*
  * A saw running free, on either DCO, is the rising saw negated bit for
  * bit, per sample and as a block: only its direction changes.
  */
@@ -3105,6 +3149,7 @@ static void run_osc_tests(void)
     TT_RUN(ring_leaves_no_dc_at_any_level);
     TT_RUN(synced_saw_and_square_mix_follows_pg8x);
     TT_RUN(sync2_saw_ringing_a_spike_follows_pg8x);
+    TT_RUN(saw_in_32_bits_is_the_64_bit_one);
     TT_RUN(free_saw_falls_and_is_the_rising_saw_negated);
     TT_RUN(pairs_without_a_saw_are_unchanged_by_the_saw_flip);
     TT_RUN(cross_mod_by_a_saw_bends_osc2_as_before);
