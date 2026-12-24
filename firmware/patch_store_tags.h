@@ -1,6 +1,6 @@
 /* fm1-8p store tags: tag n is the param TAG_PARAM[n]. GENERATED from tools/params.py by
  * tools/jx8p.py (make generate): edit the list, not this file. Tags are frozen: append only,
- * never reorder, reuse or remove one (docs/patches.md, Storage). Included by patch_store.c. */
+ * never reorder, reuse or remove one (docs/patches.md, Storage). Included by patch_codec.c. */
 static const uint8_t TAG_PARAM[] = {
     FM_PARAM_AMP_ATTACK_MS,   /* 0 */
     FM_PARAM_AMP_DECAY_MS,   /* 1 */
