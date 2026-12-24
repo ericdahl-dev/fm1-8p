@@ -1740,32 +1740,39 @@ TT_TEST(sync_comes_back_when_osc2_leaves_noise)
     TT_CHECK_EQ(restarts(&p, 4800), 0);
 }
 
-/* osc2's wave turned between a saw and noise on a synced pair that sounds steps no DC in: osc1's mean
- * over each cycle around the turns, osc2 low in the mix so its noise's own mean is small, stays at 0. */
-TT_TEST(synced_pair_turned_to_noise_and_back_steps_no_dc)
+/* osc2's wave turned to noise and back on a synced pair that sounds: the DC taken off the synced saw is right again
+ * from its first whole cycle on, at full level (osc2 a fifth up: 0.17 of full when it isn't taken off). */
+TT_TEST(synced_pair_back_from_noise_has_no_dc)
 {
     static fm_osc_pair p;
-    uint32_t last = 0;
     double sum = 0, worst = 0;
-    int i, n = 0;
+    int i, n = 0, whole = 0, cycles = 0;
     fm_osc_pair_reset(&p, 1);
-    fm_osc_pair_set_level(&p, 1, FM_OSC_LEVEL_FULL / 8);
+    fm_osc_pair_set_level(&p, 1, FM_OSC_LEVEL_FULL);
     fm_osc_pair_set_sync(&p, 1);
     fm_osc_pair_set_pitch(&p, 57 << 16, 48000);
     fm_osc_pair_set_tune(&p, 1, 7 << 16, 57 << 16, 48000);
     for (i = 0; i < 96000; i++) {
-        if (i && i % 9600 == 0) fm_osc_pair_set_wave(&p, 1, (i / 9600) & 1 ? FM_WAVE_NOISE : FM_WAVE_SAW);
+        uint32_t t0 = p.osc[0].phase;
+        if (i && i % 9600 == 0) {
+            fm_osc_pair_set_wave(&p, 1, (i / 9600) & 1 ? FM_WAVE_NOISE : FM_WAVE_SAW);
+            whole = 0; /* the cycle the wave turns in is part of each */
+        }
         sum += fm_osc_pair_next(&p) / 16777216.0;
         n++;
-        if (p.osc[0].phase < last) {
-            if (i > 4800 && fabs(sum / n) > worst) worst = fabs(sum / n);
+        if (p.osc[0].phase < t0) {
+            if (whole && i > 9600 && p.wave[1] == FM_WAVE_SAW) {
+                cycles++;
+                if (fabs(sum / n) > worst) worst = fabs(sum / n);
+            }
+            whole = 1;
             sum = 0;
             n = 0;
         }
-        last = p.osc[0].phase;
     }
-    printf("    saw <-> noise under SYNC: worst cycle mean %.4f of full\n", worst);
-    TT_CHECK(worst < 0.05);
+    printf("    synced saw back from noise: worst cycle mean %.4f of full\n", worst);
+    TT_CHECK(cycles > 100);
+    TT_CHECK(worst < 0.03);
 }
 
 /*
@@ -3265,7 +3272,7 @@ static void run_osc_tests(void)
     TT_RUN(sync_off_drops_the_restart_correction);
     TT_RUN(sync_does_nothing_while_osc2_plays_noise);
     TT_RUN(sync_comes_back_when_osc2_leaves_noise);
-    TT_RUN(synced_pair_turned_to_noise_and_back_steps_no_dc);
+    TT_RUN(synced_pair_back_from_noise_has_no_dc);
     TT_RUN(synced_dc_follows_a_sync_sweep);
     TT_RUN(synced_osc2_settles_to_no_dc_under_the_step);
     TT_RUN(synced_osc2_retuned_mid_note_has_no_dc);
