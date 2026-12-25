@@ -108,9 +108,12 @@ static inline void fm_mod_set_source(fm_mod *m, unsigned src, int32_t value)
 #define FM_MOD_TICK_DESTS ((1u << FM_MOD_PITCH1) | (1u << FM_MOD_PW) | \
                            (1u << FM_MOD_LEVEL) | (1u << FM_MOD_PITCH2))
 /* Sums the voice's sources, as last set, through the routes `r` into the
- * tick's destinations (FM_MOD_TICK_DESTS). Returns the destinations whose
- * sum changed, bit 1 << dest. */
-static inline uint32_t fm_mod_tick(fm_mod *m, const fm_mod_routes *r)
+ * tick's destinations (FM_MOD_TICK_DESTS), with `pitch` (Q16.16 octaves, a
+ * few at most) added to both oscillators' pitch: the mod wheel's vibrato,
+ * the same for every voice, so no voice keeps it (#502). Returns the
+ * destinations whose sum changed, bit 1 << dest. */
+static inline uint32_t fm_mod_tick_pitch(fm_mod *m, const fm_mod_routes *r,
+                                         int32_t pitch)
 {
     uint32_t changed = 0;
     unsigned d;
@@ -118,10 +121,17 @@ static inline uint32_t fm_mod_tick(fm_mod *m, const fm_mod_routes *r)
         int32_t v;
         if (!(FM_MOD_TICK_DESTS & (1u << d))) continue;
         v = fm_mod_dest_sum(r->depth, m->src, FM_MOD_SRC_COUNT, d);
+        if (d == FM_MOD_PITCH1 || d == FM_MOD_PITCH2) v += pitch;
         if (v != m->sum[d]) changed |= 1u << d;
         m->sum[d] = v;
     }
     return changed;
+}
+
+/* The same with nothing added to the pitch. */
+static inline uint32_t fm_mod_tick(fm_mod *m, const fm_mod_routes *r)
+{
+    return fm_mod_tick_pitch(m, r, 0);
 }
 
 /* Sums destination `dest` alone from the voice's sources, as last set,

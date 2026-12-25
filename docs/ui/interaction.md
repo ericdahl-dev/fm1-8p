@@ -224,7 +224,7 @@ but LFO's ring and SELECT do. The LED window shows only the digit (a 7-segment W
 
 | No. | Knob | Engine parameter | Label | Shown as | Step / fast |
 | --- | --- | --- | --- | --- | --- |
-| W1 | K1 | `wheel_pitch_cents`: the wheel at full adds this to the vibrato depth | PITCH | 0..1200 ct | 1 / 10 |
+| W1 | K1 | `wheel_pitch_cents`: the wheel at full adds a triangle vibrato this deep, with no LFO delay (#502) | PITCH | 0..1200 ct | 1 / 10 |
 | W2 | K2 | `wheel_pw_pct`: the wheel at full adds this to the PW depth | PW | 0..49 % | 1 / 5 |
 | W3 | K3 | `wheel_cutoff_cents`: the wheel at full adds this to the VCF LFO's depth (#172) | CUTOFF | 0..5600 ct | 10 / 100 |
 
