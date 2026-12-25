@@ -238,7 +238,7 @@ void fm_filter_reset(fm_filter *f)
     f->hp_g = 0;
 }
 
-/* both sides call it: fm_filter_process in RAM text, and apply() and the resonant top's readers in flash (#168),
+/* both sides call it: fm_filter_block's stages in RAM text, and apply() and the resonant top's readers in flash (#168),
  * which can't reach RAM text by a direct call (#391): inlined into each */
 static FM_BOTH int32_t mul_q30(int32_t a, int32_t b)
 {
@@ -257,7 +257,7 @@ static FM_BOTH int32_t hold(int32_t u)
 
 /*
  * Wide open (fade 0) with the highpass off the filter is a wire, and the
- * fast path in fm_filter_process keeps only the last sample, in s[3]
+ * fast path in fm_filter_block keeps only the last sample, in s[3]
  * (Q8.24). This sets both lowpasses at that sample and the bandpasses at
  * 0, so the output carries on from where the wire left it, with no step,
  * and settles to the passband's level (Q0 / Q) at the sections' own pace.
@@ -421,7 +421,7 @@ static int32_t k_of(int32_t pm)
  *
  * Flash code and flash data: nothing of this is read per sample, and nothing is in RAM but the int16 f->ur.
  * With the per-sample loops in RAM text (#304, #391), apply(), rt_read, rt_get, k_of and tan_of are flash
- * functions and the tables flash data; mul_q30, which fm_filter_process uses too, is FM_BOTH, inlined into
+ * functions and the tables flash data; mul_q30, which fm_filter_block's stages use too, is FM_BOTH, inlined into
  * each side.
  */
 #define RT_C0 11500
@@ -775,95 +775,11 @@ FM_HOT static inline int32_t sec_hold(int32_t v)
     return v > SEC2_MAX ? SEC2_MAX : v < -SEC2_MAX ? -SEC2_MAX : v;
 }
 
-FM_HOT int32_t fm_filter_process(fm_filter *f, int32_t in)
-{
-    int32_t x;
-    if (fm_filter_is_wire(f)) { /* the default patch: a wire (see leave_open) */
-        f->s[3] = hold(clamp_in(in));
-        return f->s[3];
-    }
-    /* hp_g < 0: the bass boost; 0: off; > 0: a highpass. Each test here
-     * costs about 0.9 % of the FM-1 at full load (emu F), so the boost,
-     * the costliest path and the one most factory tones take (23 of 32),
-     * is tested first: worst case 49.3 %, against 49.4 % highpass first
-     * and 50.0 % off first. */
-    if (f->hp_g < 0) {
-        if (WITHIN_16(in) && WITHIN_16(f->hp)) { /* 1.26 x + 1.02 lowpass(x) */
-            f->hp += mul_q30(in - f->hp, -f->hp_g);
-            x = in + mul_q30(in, BOOST_HI) + mul_q30(f->hp, BOOST_LO);
-        } else {
-            int64_t d;
-            f->hp += (int32_t)((((int64_t)in - f->hp) * -f->hp_g) >> 30);
-            d = (int64_t)in + (((int64_t)in * BOOST_HI) >> 30) + (((int64_t)f->hp * BOOST_LO) >> 30);
-            x = d > IN_MAX ? IN_MAX : d < -IN_MAX ? -IN_MAX : (int32_t)d;
-        }
-    } else if (!f->hp_g) {
-        x = clamp_in(in);
-    } else {
-        if (WITHIN_32(in) && WITHIN_32(f->hp)) { /* input minus a one-pole lowpass of it */
-            f->hp += mul_q30(in - f->hp, f->hp_g);
-            x = in - f->hp;
-        } else { /* louder than any oscillator: the same in 64 bits */
-            int64_t d;
-            f->hp += (int32_t)((((int64_t)in - f->hp) * f->hp_g) >> 30);
-            d = (int64_t)in - f->hp;
-            x = d > IN_MAX ? IN_MAX : d < -IN_MAX ? -IN_MAX : (int32_t)d;
-        }
-    }
-    {
-        int32_t a1 = f->a1, a2 = f->a2, a3 = f->a3, i1, i2, v1, dv, v3, y, u;
-        int64_t p;
-        x = hold(x);                             /* the input held to 16.0 (an input past it acts as it) */
-        v3 = (mul_q30(x, f->a) >> 1) - f->s[1];  /* its level (at most 1.2: 19.2 at most), Q9.23 */
-        i1 = f->s[0];
-        i2 = f->s[1];
-        p = (int64_t)a1 * i1 + (int64_t)a2 * v3 + f->c[0];
-        v1 = (int32_t)(p >> 30);
-        f->c[0] = (int32_t)(p & 0x3FFFFFFF);
-        p = (int64_t)a2 * i1 + (int64_t)a3 * v3 + f->c[1];
-        dv = (int32_t)(p >> 30);                 /* v2 - i2 */
-        f->c[1] = (int32_t)(p & 0x3FFFFFFF);
-        f->s[0] = 2 * v1 - i1;
-        f->s[1] = i2 + 2 * dv;
-        /* section 1's output with its zeros z1 of the way to the origin: v2 + z1 (3 (v2 - i2) - t i1),
-         * by 3 z1 and t z1 from apply */
-        u = i2 + dv + (int32_t)(((int64_t)dv * f->z3) >> 30) - (int32_t)(((int64_t)i1 * f->zt) >> 27);
-        i1 = f->s[2];                            /* section 2, on section 1's */
-        i2 = f->s[3];
-        v3 = u - i2;
-        p = (int64_t)a1 * i1 + (int64_t)a2 * v3 + f->c[2];
-        v1 = (int32_t)(p >> 30);
-        f->c[2] = (int32_t)(p & 0x3FFFFFFF);
-        p = (int64_t)a2 * i1 + (int64_t)a3 * v3 + f->c[3];
-        dv = (int32_t)(p >> 30);
-        f->c[3] = (int32_t)(p & 0x3FFFFFFF);
-        /* zeros at the origin, v2 + 3 (v2 - i2) - t i1 = i2 + 4 dv - t i1, in Q10.22: within 359 (above),
-         * under 512; 4 dv is even, so halving i2 - t i1 alone is exact */
-        u = ((i2 - (int32_t)(((int64_t)f->t * i1) >> 27)) >> 1) + 2 * dv;
-        v1 = 2 * v1 - i1;
-        dv = i2 + 2 * dv;
-        /* held to +-SEC2_MAX: one test for both (each within it is each + SEC2_MAX within 2 SEC2_MAX
-         * unsigned, and so is their OR; an OR past it with both within only takes the exact hold) */
-        if ((((uint32_t)v1 + SEC2_MAX) | ((uint32_t)dv + SEC2_MAX)) > 2u * SEC2_MAX) {
-            v1 = sec_hold(v1);
-            dv = sec_hold(dv);
-        }
-        f->s[2] = v1;
-        f->s[3] = dv;
-        if ((uint32_t)u + (U_MAX >> 2) <= (uint32_t)U_MAX >> 1)   /* within +-U_MAX / 4: one test */
-            y = u * 4;                                            /* Q8.24 */
-        else
-            y = u < 0 ? -U_MAX : U_MAX;
-        if (f->fade == ONE_Q30)
-            return y;
-        return x + mul_q30(y - x, f->fade);     /* (the top of the range: to the input, held as a wire's) */
-    }
-}
-
 /*
  * A pass over the block for each stage, so each loop keeps its states and coefficients in registers: a
- * sample at a time they are loaded and stored each sample, all of them live at once. The arithmetic is
- * fm_filter_process's, term by term (tests/test_filter_oracle.c holds the two together, state and all).
+ * sample at a time they would be loaded and stored each sample, all of them live at once. The arithmetic is
+ * that of the per-sample form the tests keep (tests/filter_sample.c), term by term: tests/test_filter_oracle.c
+ * holds the two together, state and all.
  */
 FM_HOT static void block_highpass(fm_filter *f, int32_t *x, uint32_t n)
 {

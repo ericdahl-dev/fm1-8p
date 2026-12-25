@@ -479,9 +479,9 @@ Every voice runs the filter from one control point to the next at once (`fm_filt
 samples): nothing sets the filter in between, so each stage keeps its states in registers instead of
 loading and storing them every sample. That holds with the mix moving (the oscillators render the same
 run first) and in the chunk a release ends in: the voice plays up to the sample its amp envelope lands
-on (`fm_env_release_plays`) and nothing after it. The output and the state are exactly those of
-`fm_filter_process`, sample by sample, which the render path no longer calls; the tests hold the two
-together.
+on (`fm_env_release_plays`) and nothing after it. The output and the state are exactly those of the
+filter a sample at a time, which the engine no longer carries: that form is test-only now
+(`tests/filter_sample.c`), and the tests hold the two together.
 
 Two cases cost almost nothing, so the default patch costs what it did
 before the filter:
@@ -491,8 +491,8 @@ before the filter:
   44.1 to 48 kHz): PG-8X keeps the resonance's level cut there, and the
   filter runs, at the cost it has one cent lower. Every stage
   passes its input through exactly, so the render skips the filter
-  (`fm_filter_run`, inline: four compares, for the fade, the highpass and
-  the input's range) and keeps only the last sample.
+  (`render_plain` in `engine/voice.c`: the oscillators straight to the mix,
+  `fm_vfilter_pass` for the cadence) and keeps only the last sample.
   When a setting ends that, the stages are filled from it, exactly the state
   running the filter would have left, so the change is bit for bit the same
   as if the filter had run all along.

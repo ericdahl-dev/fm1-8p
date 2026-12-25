@@ -25,7 +25,7 @@
 typedef struct {
     /* the sections' states, Q9.23: section 1's ic1 (bandpass) and ic2
      * (lowpass), then section 2's; while the filter is a wire, s[3] keeps
-     * the last sample instead (Q8.24, fm_filter_run) */
+     * the last sample instead (Q8.24, fm_filter_block) */
     int32_t s[4];
     int32_t c[4];  /* each state's carried remainder (under 2^30) */
     int32_t a1, a2, a3; /* the sections' coefficients, Q1.30 */
@@ -165,13 +165,12 @@ int fm_filter_handover_step(fm_filter *f);
 #define FM_FILTER_HIGHPASS_BOOST 4
 void fm_filter_set_highpass(fm_filter *f, uint8_t step, int32_t rate_cents);
 
-/* Filters one Q8.24 sample: highpass, then lowpass. Any int32 input (the
- * whole +-128.0) is valid: no overflow, a bounded output, and exactly the
- * output of the same filter computed in 64 bits. */
-int32_t fm_filter_process(fm_filter *f, int32_t in);
-
-/* fm_filter_process over the `n` samples of x[], in place, `n` 0 to FM_FILTER_BLOCK_MAX: exactly its
- * output and state, with the settings standing (a run between two control points). */
+/* Filters the `n` Q8.24 samples of x[], in place, `n` 0 to FM_FILTER_BLOCK_MAX, with the settings standing
+ * (a run between two control points): highpass, then lowpass. Any int32 input (the whole +-128.0) is
+ * valid: no overflow, a bounded output, and exactly the output of the same filter computed in 64 bits,
+ * whatever the run lengths (the tests hold it to a sample at a time, tests/filter_sample.c). Open (fade 0)
+ * with the highpass off the filter is a wire for any input within its hold, and keeps only the last
+ * sample as its state. */
 #define FM_FILTER_BLOCK_MAX 16
 void fm_filter_block(fm_filter *f, int32_t *x, uint32_t n);
 
@@ -189,23 +188,8 @@ static FM_BOTH int fm_filter_is_wire(const fm_filter *f)
  * spike) through the bass boost (2.28 x) at the input level's 1.0, 8.8. */
 #define FM_FILTER_HOLD (16 << 24)
 
-/*
- * fm_filter_process with its wide-open case inline, for the render loop:
- * open (fade 0) with the highpass off, the filter is a wire for any input
- * within its hold (+-16.0), and keeps only the last sample as its state.
- * Exactly the same output and state as the call.
- */
-static inline int32_t fm_filter_run(fm_filter *f, int32_t in)
-{
-    if (fm_filter_is_wire(f) && in <= FM_FILTER_HOLD && in >= -FM_FILTER_HOLD) {
-        f->s[3] = in;
-        return in;
-    }
-    return FM_FAR(fm_filter_process)(f, in);
-}
-
 /* `last`, the last of samples that passed the filter as a wire without
- * running it (the voice's fast path): kept as fm_filter_run keeps it, so a
+ * running it (the voice's fast path): kept as fm_filter_block keeps it, so a
  * filter that closes carries on from it. Only while it is a wire. */
 static inline void fm_filter_pass_wire(fm_filter *f, int32_t last)
 {
