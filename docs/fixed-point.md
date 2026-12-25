@@ -784,6 +784,11 @@ on a held C3 saw (level, L/R correlation and sweep rate).
   The most one call adds to a sample is 8.2 (16.4 times full scale; the
   header says 17): each voice is at most the filter's hold, 16.0, the voices'
   sum times the mix gain at most 5.77, and the chorus adds at most 2.42.
+  With no voice sounding the mix ends at exactly 0, within
+  `FM_RENDER_ADD_TAIL` frames: the source lowpass holds one sample, the
+  chorus's taps reach back less than its 1024-frame line, and its 1-poles
+  step at least one unit toward 0. The longest measured is 154 frames (the
+  32 factory tones, every chorus mode, 44.1 and 48 kHz).
 - All state lives in the caller-owned `fm_engine` struct; the engine has no
   globals other than `const` tables, and allocates nothing.
 - On the device, `fm_engine_render` runs in the audio interrupt, which has

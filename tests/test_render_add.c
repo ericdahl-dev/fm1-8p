@@ -153,10 +153,50 @@ TT_TEST(the_mix_stays_within_the_largest_value_the_header_gives)
     TT_CHECK(top <= FM_RENDER_ADD_MAX);
 }
 
+/* 5. its end: from FM_RENDER_ADD_TAIL frames after the last voice stops the mix is exactly 0 and stays there. Every
+ * factory tone (its release cut to 300 ms at most: what is left when a voice stops doesn't depend on it) in every
+ * chorus mode at 48 kHz, and at the lowest and highest rates in a few */
+TT_TEST(the_mix_is_exactly_0_soon_after_the_last_voice)
+{
+    static const uint32_t rate[] = {48000, 8000, 192000};
+    uint32_t r, tone, longest = 0;
+    int chorus;
+    for (r = 0; r < 3; r++)
+        for (tone = 0; tone < PATCH_COUNT; tone += r ? 8 : 1)
+            for (chorus = 0; chorus < FM_CHORUS_MODE_COUNT; chorus++) {
+                static int32_t v[FM_PARAM_COUNT];
+                uint32_t f, i, last = 0, k;
+                uint16_t id;
+                patch_values(&PATCHES[tone], v);
+                v[FM_PARAM_CHORUS_MODE] = chorus;
+                if (v[FM_PARAM_AMP_RELEASE_MS] > 300) v[FM_PARAM_AMP_RELEASE_MS] = 300;
+                fm_engine_init(&ra_a, rate[r], 4);
+                for (id = 0; id < FM_PARAM_COUNT; id++) fm_engine_set_param(&ra_a, id, v[id]);
+                for (k = 0; k < 4; k++) fm_engine_note_on(&ra_a, (uint8_t)(48 + 5 * k), 127);
+                for (f = 0; f < rate[r] / 4; f += 500) fm_engine_render_add(&ra_a, ra_mix, 500);
+                fm_engine_controller(&ra_a, 123, 0);
+                for (f = 0; fm_engine_active_voices(&ra_a) && f < rate[r] * 10; f++) fm_engine_render_add(&ra_a, ra_mix, 1);
+                if (fm_engine_active_voices(&ra_a))
+                    printf("    F%u, chorus %d, %u Hz: a voice sounds 10 s after key-up\n", (unsigned)tone + 1, chorus, (unsigned)rate[r]);
+                TT_CHECK_EQ(fm_engine_active_voices(&ra_a), 0);
+                for (f = 0; f < 3 * FM_RENDER_ADD_TAIL; f += 512) {
+                    memset(ra_mix, 0, sizeof ra_mix);
+                    fm_engine_render_add(&ra_a, ra_mix, 512);
+                    for (i = 0; i < 1024; i++)
+                        if (ra_mix[i]) last = f + i / 2 + 1;
+                }
+                TT_CHECK(last <= FM_RENDER_ADD_TAIL);
+                if (last > longest) longest = last;
+            }
+    printf("    the mix is 0 at most %u frames after the last voice\n", (unsigned)longest);
+    TT_CHECK(longest > 0);
+}
+
 static void run_render_add_tests(void)
 {
     TT_RUN(the_added_mix_through_the_output_stage_is_the_render);
     TT_RUN(the_mix_is_added_to_what_the_buffer_holds);
     TT_RUN(the_mix_is_the_renders_level_under_the_knee);
     TT_RUN(the_mix_stays_within_the_largest_value_the_header_gives);
+    TT_RUN(the_mix_is_exactly_0_soon_after_the_last_voice);
 }
