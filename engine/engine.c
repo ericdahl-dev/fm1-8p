@@ -79,7 +79,7 @@ static int spare_res_barred(const fm_engine *e)
     if (lo < FM_FILTER_TOP_RES_HI && hi > FM_FILTER_TOP_RES_LO) return 1;
     if (lo < SPARE_DEAR_RES && dear_waves(e)) return 1;
     for (i = 0; i < sounding_voices(e); i++)    /* a sounding filter turned from inside it takes 512 samples to leave */
-        if (fm_voice_active(&e->voices[i]) && fm_filter_handover_moving(&e->voices[i].vf.f)) return 1;
+        if (fm_voice_active(&e->voices[i]) && fm_vfilter_handover_moving(&e->voices[i].vf)) return 1;
     return 0;
 }
 
