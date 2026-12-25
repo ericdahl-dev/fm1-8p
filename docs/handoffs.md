@@ -60,6 +60,8 @@ Writes in `play_init` and `seq_init` come before the interrupt runs and are left
 | `loading` | C (the gate) | main: `play_load_begin`, `play_load_end`, `play_load_prog` | interrupt | |
 | `loads` | C (the generation) | main: `play_load_end` | interrupt, against `loads_seen` | |
 | `sounding` | D | interrupt: `play_render` | main: `play_silent` | |
+| `voiced[]`, `voiced_upto` | payload of `voiced_gen` (C) | interrupt: `play_render`, after each block | main: `play_key_voiced` | #452: the notes held with the key down, and the tail they cover. |
+| `voiced_gen` | C (a seqlock generation, odd while written) | interrupt: `play_render` | main: `play_key_voiced`, which reads the record again if the generation is odd or moved | Test: `play_key_voiced_reads_again_after_a_block_inside_it`. |
 
 ### seq
 
