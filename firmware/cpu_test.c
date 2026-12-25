@@ -20,9 +20,12 @@ static const cpu_test_param FULL_PATCH[] = {
     {FM_PARAM_LFO_PW_PCT, 25},
     {FM_PARAM_AMP_VELOCITY, 100},
     /* the filter never on fm_filter_run's wide-open fast path: a resonant lowpass whose envelope sweeps
-     * it from 10500 up to 14100 cents, into the fade at the top of its range (the costlier general path),
-     * and the highpass's bass boost (step 4, the JX-8P's HPF 0: 23 of 32 factory tones, and its costliest path). The envelope adds in linear cents (#253): 3030 of them on 10500's
-     * base come to 14100, as 3600 cents did before */
+     * it from 10500 up to 14100 cents, into the top of its range, and the highpass's bass boost (step 4,
+     * the JX-8P's HPF 0: 23 of 32 factory tones, and its costliest path). The envelope adds in linear cents
+     * (#253): 3030 of them on 10500's base come to 14100, as 3600 cents did before.
+     * Resonance 700, as since the F rows began, so they read across history. Since #168 the top of the
+     * range with resonance is PG-8X's resonant one, which has no fade to the input; the fade's path is
+     * timed by its own row, at resonance 100, inside the handover (cpu_test_use_fade_patch) */
     {FM_PARAM_FILTER_CUTOFF_CENTS, 10500},
     {FM_PARAM_FILTER_RESONANCE, 700},
     {FM_PARAM_FILTER_ENV_AMOUNT_CENTS, 3030},
@@ -73,7 +76,7 @@ static int start(cpu_test *t, uint8_t voices, patch_kind patch)
     uint8_t engine_voices = voices == CT_FULL ? CT_SEQ_VOICES
                             : voices > FM_MAX_VOICES ? FM_MAX_VOICES : voices;
 #else
-    uint8_t engine_voices = voices == CT_FULL ? CT_FULL_VOICES
+    uint8_t engine_voices = voices == CT_FULL ? (uint8_t)(CT_FULL_VOICES + t->release)
                             : voices > FM_MAX_VOICES ? FM_MAX_VOICES : voices;
 #endif
     t->held = 0;
@@ -84,9 +87,14 @@ static int start(cpu_test *t, uint8_t voices, patch_kind patch)
         rc = FM_ERR_ARG;
     else if (patch == PATCH_UNISON)
         rc = fm_engine_set_param(&t->engine, FM_PARAM_VOICE_MODE, FM_VOICE_MODE_UNISON);
-    else if (patch == PATCH_FULL)
+    else if (patch == PATCH_FULL) {
         for (i = 0; i < t->patch_n && rc == FM_OK; i++)
             rc = fm_engine_set_param(&t->engine, t->patch[i].id, t->patch[i].value);
+        if (rc == FM_OK && t->fade)             /* the fade row: the patch at CT_FADE_RESONANCE */
+            rc = fm_engine_set_param(&t->engine, FM_PARAM_FILTER_RESONANCE, CT_FADE_RESONANCE);
+        if (rc == FM_OK && t->release)
+            rc = fm_engine_set_param(&t->engine, FM_PARAM_AMP_RELEASE_MS, CT_RELEASE_MS);
+    }
     if (rc != FM_OK) {
         t->failed = t->failed | (1u << voices);
         return -1;
@@ -133,6 +141,8 @@ int cpu_test_init(cpu_test *t)
     t->done_seq = t->taken = 0;
     t->fresh = 0;
     t->chord_full = 0;
+    t->fade = 0;
+    t->release = 0;
     t->failed = 0;
     cpu_test_set_full_patch(t, NULL, 0);
 #ifdef CPU_SEQ
@@ -170,6 +180,12 @@ void cpu_test_render(cpu_test *t, int32_t *out, uint32_t n)
         uint8_t next = (uint8_t)(t->voices + 1u);
         (void)start(t, next, patch_of(t, next));
         t->fresh = 1;
+    }
+    if (t->release && t->voices == CT_FULL) {   /* the release row: its fifth key up, and no block timed before */
+        if (t->held < CT_RELEASE_BLOCK)
+            t->fresh = 1;
+        else if (t->held == CT_RELEASE_BLOCK)
+            fm_engine_note_off(&t->engine, CHORD[CT_FULL_VOICES]);
     }
     t->held++;
     if (t->voices == CT_BURST && !t->fresh)
@@ -224,6 +240,10 @@ uint32_t cpu_test_worst_permille(const cpu_test *t, uint32_t voices)
 void cpu_test_sweep(cpu_test *t, uint32_t hold) { t->hold = hold; }
 
 void cpu_test_use_full_patch(cpu_test *t, int on) { t->chord_full = (uint8_t)(on != 0); }
+
+void cpu_test_use_fade_patch(cpu_test *t, int on) { t->fade = (uint8_t)(on != 0); }
+
+void cpu_test_use_release_patch(cpu_test *t, int on) { t->release = (uint8_t)(on != 0); }
 
 int cpu_test_failed(const cpu_test *t, uint32_t voices)
 {

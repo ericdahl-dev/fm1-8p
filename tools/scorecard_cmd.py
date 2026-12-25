@@ -1,6 +1,7 @@
 """The scorecard's render command (#342), apart from tools/scorecard.py so a test can check it without numpy:
-TREE's build/fm1-8p-render at 48 kHz, a 3 s tail, 6 voices, and no -d. The scorecard scores PG-8X against the
-engine's own level, not the FM-1 module's output gain, so a change to that gain (#320) leaves the ruler alone."""
+TREE's build/fm1-8p-render at 48 kHz, a 3 s tail, the device's 4 voices (#466), and no -d. The scorecard scores
+PG-8X against the engine's own level, not the FM-1 module's output gain, so a change to that gain (#320) leaves
+the ruler alone."""
 import os
 
 SR = 48000
@@ -12,6 +13,12 @@ OFFSETS_MILLI = (0, 125, 250, 375, 500, 625, 750, 875)
 
 
 PER_LEAD = 4
+
+
+# #484: s15's headline score is at the device's 4 voices; the same tones are also scored at 6, PG-8X's fewest
+# (its references' count), where no scorecard note steals a sounding voice. The two are never compared.
+HEADLINE_VOICES = 4
+VOICE_COUNTS = (HEADLINE_VOICES, 6)
 
 
 def draw_plan(leads):
@@ -30,9 +37,11 @@ def draw_plan(leads):
             for j, t in enumerate(leads) for m in range(PER_LEAD)]
 
 
-def render_command(tree, args, mid, path, offset_milli=None):
+def render_command(tree, args, mid, path, offset_milli=None, voices=HEADLINE_VOICES):
     """The argv that renders MID to PATH with TREE's renderer and the tone's ARGS (its -s settings); with
-    OFFSET_MILLI, DCO-2 started that far on (-o)."""
+    OFFSET_MILLI, DCO-2 started that far on (-o); at VOICES voices, one of VOICE_COUNTS (#484)."""
+    if voices not in VOICE_COUNTS:
+        raise ValueError(f"scorecard: {voices} voices: the scorecard scores at {' or '.join(map(str, VOICE_COUNTS))}")
     o = [] if offset_milli is None else ["-o", str(offset_milli)]
-    return [os.path.join(tree, "build", "fm1-8p-render"), "-r", str(SR), "-t", "3000", "-v", "6", *o, *args,
+    return [os.path.join(tree, "build", "fm1-8p-render"), "-r", str(SR), "-t", "3000", "-v", str(voices), *o, *args,
             mid, path]

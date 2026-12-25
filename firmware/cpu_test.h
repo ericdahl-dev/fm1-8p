@@ -33,6 +33,17 @@
 /* F's voices: PLAY_VOICES (play.h), the device's polyphony (#13; 6 until #269; tests/test_cpu_test.c ties them) */
 #define CT_FULL_VOICES 4u
 #define CT_LAST CT_FULL                 /* the sweep's last step: counts run 1..CT_LAST */
+/* The fade row's resonance (#168): inside the handover between the two tops (90..112), so with the cutoff near
+ * the top every voice works out both, the low-resonance top's fade to the input (one multiply more a sample)
+ * and the resonant top's tables: the costliest path (the firmware review's M1). F's own 700 reaches the
+ * resonant top alone. A tree from before #168 has no handover and plays its old top here, as at 90. */
+#define CT_FADE_RESONANCE 100
+/* The release row: F's four notes and a fifth, whose key goes up after CT_RELEASE_BLOCK blocks (23 ms, past the
+ * attack) with a release of CT_RELEASE_MS, so it is still releasing when the hold ends. Only the blocks from the key
+ * up on are timed. One voice more than the device plays (PLAY_VOICES): the load of a spare voice finishing a cut
+ * tail. The block a release ends in is not in it. */
+#define CT_RELEASE_BLOCK 4u
+#define CT_RELEASE_MS 1000
 
 /* One param of a patch: fm_param_id and its value. */
 typedef struct {
@@ -50,11 +61,14 @@ typedef struct {
     volatile uint32_t hold;             /* sweep: blocks per voice count, 0 = off */
     volatile uint32_t held;             /* ISR writes (blocks at the current count), main loop reads */
     volatile uint32_t worst[CT_LAST + 1];   /* ISR writes, main loop reads; [voices] */
-    uint8_t fresh;                      /* ISR only: this block started a count (setup: not timed) */
+    uint8_t fresh;                      /* ISR only: this block is not timed (it started a count, or the release row's
+                                         * fifth key is still down) */
     volatile uint8_t done[CT_LAST];     /* ISR writes: counts whose hold completed, a ring */
     volatile uint32_t done_seq;         /* ISR: +1 per completed hold, after done[] */
     uint32_t taken;                     /* main loop only: completions already taken */
     uint8_t chord_full;                 /* counts 1..8 play the full patch too (the desktop bench) */
+    uint8_t fade;                       /* the full patch plays at CT_FADE_RESONANCE (the fade row) */
+    uint8_t release;                    /* the full patch plays a fifth, releasing voice (the release row) */
     const cpu_test_param *patch;        /* the full patch's params, patch_n of them */
     uint32_t patch_n;
     volatile uint32_t failed;           /* ISR writes, main loop reads: bit v, count v failed to start */
@@ -90,6 +104,13 @@ uint32_t cpu_test_chord(uint32_t k, uint8_t *notes);
 /* Counts 1..FM_MAX_VOICES play the full patch (F's params and velocities, on their own chord) when on
  * is nonzero, from the next count started. For the desktop bench; the FM-1 module never sets it. */
 void cpu_test_use_full_patch(cpu_test *t, int on);
+/* The full patch plays at resonance CT_FADE_RESONANCE when on is nonzero, from the next count started, so
+ * F times the top's fade to the input (the gate's "fade" row). cpu_test_init turns it off. */
+void cpu_test_use_fade_patch(cpu_test *t, int on);
+/* Step F plays a fifth voice when on is nonzero, from the next count started: its key goes up CT_RELEASE_BLOCK blocks
+ * in, with a release of CT_RELEASE_MS, so F times four held voices and one releasing (the gate's "rel" row). Not
+ * with the sequencer (CPU_SEQ). cpu_test_init turns it off. */
+void cpu_test_use_release_patch(cpu_test *t, int on);
 /* Nonzero if count `voices` failed to start when it last started (its engine refused a param): it
  * plays whatever the engine was left with, and none of its blocks are timed. */
 int cpu_test_failed(const cpu_test *t, uint32_t voices);

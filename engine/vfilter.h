@@ -24,6 +24,10 @@
 typedef char fm_require_ctrl_samples_power_of_two[
     (FM_VFILTER_CTRL_SAMPLES & (FM_VFILTER_CTRL_SAMPLES - 1)) == 0 ? 1 : -1];
 
+/* a run between two control points is one fm_filter_block */
+typedef char fm_require_ctrl_samples_fit_a_block[
+    FM_VFILTER_CTRL_SAMPLES <= FM_FILTER_BLOCK_MAX ? 1 : -1];
+
 typedef struct {
     fm_filter f;
     int32_t rate_cents; /* fm_filter_rate_cents(sample rate) */
@@ -55,8 +59,16 @@ void fm_vfilter_set_key(fm_vfilter *vf, uint8_t note);
  * note), keeping the settings and the cutoff. */
 void fm_vfilter_clear(fm_vfilter *vf);
 
-/* Resonance, per mille: at once (fm_filter_set_resonance). */
+/* Resonance, per mille: at once (fm_filter_set_resonance), for a voice that isn't sounding. */
 void fm_vfilter_set_resonance(fm_vfilter *vf, int32_t permille);
+
+/* Resonance on a sounding voice (fm_filter_turn_resonance): at once but for the resonant top's handover
+ * (#168), which fm_vfilter_update then moves, a step a control point (fm_filter_handover_advance). */
+void fm_vfilter_turn_resonance(fm_vfilter *vf, int32_t permille);
+
+/* The handover where its resonance says, at once (a note starts on a voice that wasn't sounding). Returns 1 if
+ * the filter was set. */
+int fm_vfilter_handover_snap(fm_vfilter *vf);
 
 /* The highpass position 0..4 (fm_filter_set_highpass): at once. */
 void fm_vfilter_set_highpass(fm_vfilter *vf, uint8_t step);
@@ -64,8 +76,11 @@ void fm_vfilter_set_highpass(fm_vfilter *vf, uint8_t step);
 /*
  * Composes the cutoff from the settings, the key and `mod_cents` (the
  * voice's modulation of the cutoff, engine/mod.h) and sets the filter to
- * it if it moved. The one place the cutoff is composed. Returns 1 if the
- * filter was set, 0 if its coefficients stand.
+ * it if it moved. The one place the cutoff is composed. It also moves the
+ * resonant top's handover a step on while that is on its way (#168,
+ * fm_filter_handover_advance). Returns 0 if the filter's coefficients stand,
+ * else 1 (the filter was set), plus 2 while the handover has further to
+ * go: the voice then keeps its control points coming.
  */
 int fm_vfilter_update(fm_vfilter *vf, int32_t mod_cents);
 
@@ -128,6 +143,12 @@ static inline const fm_filter *fm_vfilter_filter(const fm_vfilter *vf)
     return &vf->f;
 }
 
+/* Nonzero while the resonant top's handover is on its way (fm_filter_handover_moving). */
+static inline int fm_vfilter_handover_moving(const fm_vfilter *vf)
+{
+    return fm_filter_handover_moving(&vf->f);
+}
+
 /* Nonzero while the filter is a wire. */
 static inline int fm_vfilter_is_wire(const fm_vfilter *vf)
 {
@@ -138,6 +159,14 @@ static inline int fm_vfilter_is_wire(const fm_vfilter *vf)
 static inline int32_t fm_vfilter_run(fm_vfilter *vf, int32_t in)
 {
     return fm_filter_run(&vf->f, in);
+}
+
+/* `n` samples through the filter, in place, none of them past the next control point: as fm_vfilter_run
+ * and fm_vfilter_due for each: the cadence moves on past them. */
+static inline void fm_vfilter_block(fm_vfilter *vf, int32_t *x, uint32_t n)
+{
+    vf->phase = (uint8_t)((vf->phase - n) & (FM_VFILTER_CTRL_SAMPLES - 1));
+    FM_FAR(fm_filter_block)(&vf->f, x, n);
 }
 
 #endif /* FM_VFILTER_H */

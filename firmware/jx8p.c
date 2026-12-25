@@ -157,3 +157,16 @@ void jx8p_tone(const uint8_t d[JX8P_APR_DATA], patch *t)
     set(t, PATCH_FILTER_ENV_DYNA, (int32_t)sw(d, VCF_DYNA));
     set(t, PATCH_AMP_LEVEL_PERMILLE, JX8P_AT(JX8P_AMP_LEVEL, b7(d, VCA_LEVEL)));
 }
+
+int32_t jx8p_lfo_pitch_cents(uint32_t byte)
+{
+    return JX8P_AT(JX8P_LFO_PITCH, byte < 127u ? byte : 127u);
+}
+
+uint32_t jx8p_lfo_pitch_byte(int32_t cents)
+{
+    uint32_t i;
+    for (i = 0; i < 127u && JX8P_AT(JX8P_LFO_PITCH, i + 1u) <= cents; i++)
+        ;
+    return i;
+}

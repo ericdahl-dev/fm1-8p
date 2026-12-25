@@ -67,6 +67,14 @@ static void pn_seen(pattern_now *n, pattern_seen *v)
     v->edited = seq_edited(n->s);
 }
 
+char *pattern_number(char *s, uint32_t q)
+{
+    *s++ = (char)('1' + q / 8u % 8u);
+    *s++ = (char)('1' + q % 8u);
+    *s = 0;
+    return s;
+}
+
 void pattern_init(pattern_now *n, seq *s)
 {
     n->s = s;

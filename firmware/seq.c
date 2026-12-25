@@ -75,10 +75,9 @@ void seq_init(seq *s)
     s->step_now = -1;
     s->steps = 0;
     s->clk_src = SEQ_CLK_AUTO;
-    s->clk_present = s->clk_pending = s->clk_running = s->clk_armed = s->clk_started = 0;
+    s->clk_pending = s->clk_running = s->clk_armed = s->clk_started = 0;
     s->clk_pend_t = 0;
-    s->clk_n = s->clk_dt = s->clk_shown = s->clk_target = s->clk_k = s->clk_view = s->clk_whole = s->clk_win = s->clk_far = s->clk_late = s->clk_raw = 0;
-    s->clk_freq = 0;
+    seq_meter_init(&s->meter);
     s->ext = s->ext_inc = s->ext_t0 = s->ext_cont = s->ext_hold = 0;
     s->blk_seq = s->blk_t = s->blk_u = s->blk_inc = s->blk_fs = 0;
     s->upos = s->fs = 0;
@@ -378,7 +377,7 @@ void seq_nudge(seq *s, uint32_t what, uint32_t i, int32_t delta)
 void seq_play(seq *s)
 {
     s->out_block = 0;                           /* (#286: a PLAY after a let-go sends again) */
-    if (s->clk_src == SEQ_CLK_MIDI || (s->clk_src == SEQ_CLK_AUTO && s->clk_present)) {
+    if (s->clk_src == SEQ_CLK_MIDI || (s->clk_src == SEQ_CLK_AUTO && seq_meter_present(&s->meter))) {
         s->want = 1;                            /* #38: the clock's in charge, so this arms (the interrupt
                                                  * acts on asks only); a second press (seq_stop) disarms.
                                                  * MIDI: it starts on a MIDI start or continue. AUTO, with a
@@ -596,25 +595,9 @@ uint32_t seq_steps(const seq *s)
  * The clock's ticks reach the module in the main loop (fm1-dock's midi()), late and jittered by as much as
  * a render block, so the steps don't start on them. Each tick is stamped on the host counter, and the
  * interrupt stamps each block's start on it too, with where its clock (upos, units since the start's tick
- * 0) had got to. So the main loop sees how far the steps are from the ticks, and sets the rate they play
- * at (ext_inc, units a frame): the tick length measured over the last beat, plus a share of that
- * distance, made up over a beat (CLK_PULL ticks). The steps still start on exact frames. The units are
- * the internal clock's (a step is fs x 600): a tick is fs x 100, and a tick of dt counts is
- * 100 x SEQ_CLK_HZ / dt units a frame (fs drops out). */
-#define CLK_UNITS_HZ (100u * SEQ_CLK_HZ)       /* 2.4e9: a tick's units a frame are this / dt */
-#define CLK_TENTHS_COUNTS (600u * (SEQ_CLK_HZ / SEQ_CLK_PPQN))   /* 6e8: a tick's counts x tempo in tenths */
-/* the loop, tuned against tests/test_seq_clock.c (+-1.5 ms jitter, a 120 -> 140 jump, a 100 -> 160 ramp) */
-#define CLK_PULL 24u                           /* ticks a distance is made up in, riding the jitter */
-#define CLK_PULL_MIN 3u                        /* ... from a start or a hard pull, widening to CLK_PULL */
-#define CLK_PULL_RAMP 4u                       /* ... a tick wider every this many ticks */
-#define CLK_FAR_US 2000u                       /* the steps this far off the ticks ... */
-#define CLK_FAR_N 2u                           /* ... this many ticks running: the tempo moved, pull hard */
-#define CLK_CHANGE_TICKS 6u                    /* a tempo change is seen in the last this many ticks ... */
-#define CLK_CHANGE_PCT 4u                      /* ... past this % of the length: taken at once */
-#define CLK_SMOOTH 16u                         /* the length is smoothed 1/this a tick */
-#define CLK_VIEW 16u                           /* and again 1/this, for the tempo shown */
-#define CLK_DT_MIN (SEQ_CLK_HZ / 1000u)         /* the shortest tick taken: 1 ms */
-#define CLK_GONE_MIN (SEQ_CLK_HZ / 4u)         /* gone: no tick for 250 ms, or 3 ticks if longer */
+ * 0) had got to. The tick meter (seq_meter.c, #449) measures the ticks and turns the distance between the
+ * steps and the ticks into the rate they play at (ext_inc); seq keeps the transport and writes ext_inc.
+ * The steps still start on exact frames. */
 
 void seq_set_clock_source(seq *s, uint32_t src)
 {
@@ -625,7 +608,7 @@ void seq_set_clock_source(seq *s, uint32_t src)
         return;
     }
     if (s->clk_armed && !s->clk_running && s->clk_src == SEQ_CLK_AUTO) {
-        if (s->clk_present) {
+        if (seq_meter_present(&s->meter)) {
             if (!s->clk_pending)                /* armed, now AUTO: on the clock's next tick, from step 1, */
                 s->clk_pending = 1;             /* or a start or continue come in already, as it says */
         } else {
@@ -667,137 +650,14 @@ static void block_read(const seq *s, uint32_t *t, uint32_t *u, uint32_t *inc, ui
     } while ((a & 1u) || a != s->blk_seq);
 }
 
-/* frames in `counts` of the host counter at fs, Q8 (counts within +-2^23: 0.35 s). A frame is taken
- * as a whole number of counts (544 at 44.1 kHz for 544.2): 4e-4 off, 2 us over a block. 32-bit. */
-static int32_t frames_q8(int32_t counts, uint32_t fs)
-{
-    uint32_t per = SEQ_CLK_HZ / (fs ? fs : 44100u);
-    int32_t c = counts > (1 << 23) ? (1 << 23) : counts < -(1 << 23) ? -(1 << 23) : counts;
-    return c < 0 ? -(int32_t)(((uint32_t)-c << 8) / per) : (int32_t)(((uint32_t)c << 8) / per);
-}
-
-/* the clock's rate, a second-order loop on the distance e (units the ticks are ahead of the steps):
- * the frequency (clk_freq, units a frame, Q4) follows e at 1 / (4 pull^2) a tick, and the rate is it
- * plus e made up over `pull` ticks: critically damped. The frequency starts from the measured length (a
- * start, a tempo change). From a start, or the steps far off the ticks for CLK_FAR_N ticks running, the
- * pull is tight (CLK_PULL_MIN) and widens to CLK_PULL: tick 0's own jitter and a tempo's move are taken
- * out fast, and the jitter is ridden once it's locked. 32-bit, two divides a tick, main loop only. */
-static void set_rate(seq *s, int32_t e, uint32_t fs, int fresh)
-{
-    int32_t fpt = frames_q8((int32_t)s->clk_dt, fs) >> 8, inc;   /* frames a tick */
-    int32_t pull, far = (int32_t)(fs * CLK_FAR_US / 1000000u) * (int32_t)(CLK_UNITS_HZ / s->clk_dt);
-    if (e > far || e < -far) {                  /* off by more than jitter, CLK_FAR_N ticks running: the
-                                                 * tempo moved, pull hard */
-        if (++s->clk_far >= CLK_FAR_N)
-            s->clk_k = 0;
-    } else {
-        s->clk_far = 0;
-    }
-    pull = (int32_t)(s->clk_k / CLK_PULL_RAMP);
-    pull = pull < (int32_t)CLK_PULL_MIN ? (int32_t)CLK_PULL_MIN : pull > (int32_t)CLK_PULL ? (int32_t)CLK_PULL : pull;
-    e = e > (1 << 23) ? (1 << 23) : e < -(1 << 23) ? -(1 << 23) : e;
-    if (fresh || !s->clk_freq)
-        s->clk_freq = (int32_t)((CLK_UNITS_HZ / s->clk_dt) << 4);
-    else if (fpt > 0)
-        s->clk_freq += e * 16 / (4 * pull * pull) / fpt;
-    inc = (s->clk_freq >> 4) + (fpt > 0 ? e / (pull * fpt) : 0);
-    s->ext_inc = (uint32_t)(inc < 1 ? 1 : inc);
-}
-
-/* the mean tick length over the last m lengths (m >= 1, m ticks kept since the window restarted) */
-static uint32_t mean_len(const seq *s, uint32_t t, uint32_t m)
-{
-    return (t - s->clk_t[(s->clk_n - 1u - m) % SEQ_CLK_HIST]) / m;
-}
-
-#define CLK_HOLD 75u                            /* the whole BPM shown moves when the tempo is 0.75 BPM off it */
-
-/* clk_whole from clk_view: the tempo rounded to a whole BPM, held while it is within CLK_HOLD hundredths
- * of the one shown. The edges are compared exactly, in counts (tempo x tick length is a constant), so
- * they are the same up and down: nothing truncated first (Codex: tenths held 0.71 down, 0.8 up) */
-static void hold_whole(seq *s)
-{
-    const uint64_t k = (uint64_t)CLK_TENTHS_COUNTS * 10u;   /* hundredths of a BPM x counts a tick */
-    uint32_t d = (s->clk_view + 8u) >> 4, w;
-    if (!s->clk_present || !s->clk_view || !d)
-        return;
-    w = (uint32_t)((k + (uint64_t)d * 50u) / ((uint64_t)d * 100u)) * 10u;   /* rounded, in tenths */
-    if (!s->clk_whole || k >= (uint64_t)(s->clk_whole * 10u + CLK_HOLD) * d ||
-        k <= (uint64_t)(s->clk_whole * 10u - CLK_HOLD) * d)
-        s->clk_whole = w < 10u ? 10u : w;
-}
-
 static void clock_tick(seq *s, uint32_t t)
 {
-    uint32_t bt, bu, binc, fs, held = 0;
+    uint32_t bt, bu, binc, fs, inc;
+    int held;
     uint8_t blocked;
-    if (!s->clk_present) {
-        s->clk_present = 1;
-        s->clk_win = 0;
-        s->clk_dt = s->clk_shown = s->clk_view = s->clk_whole = 0;
-    }
-    if (!s->clk_win || !s->clk_dt)
-        s->clk_raw = t;
-    if (s->clk_win && s->clk_dt) {
-        /* held up (a USB stall): a tick more than 1.5 lengths after the last is taken a length after it,
-         * where it was due, and so are the ones that come bunched up after it (under a third of a length
-         * apart), none later than it came. If the next comes a length or more on, not bunched, it was the
-         * tempo slowing down: it is taken as it came, and the window starts again from it. */
-        uint32_t prev = s->clk_t[(s->clk_n - 1u) % SEQ_CLK_HIST], gap = t - prev, raw = t - s->clk_raw;
-        s->clk_raw = t;
-        if ((!s->clk_late && gap > s->clk_dt + s->clk_dt / 2u) || (s->clk_late && raw < s->clk_dt / 3u)) {
-            uint32_t due = prev + s->clk_dt;
-            t = (int32_t)(t - due) < 0 ? t : due;
-            s->clk_late = s->clk_late ? 2u : 1u;    /* (2: others came bunched after it) */
-            held = 1;
-        } else if (s->clk_late) {
-            if (s->clk_late == 1u) {            /* it slowed: the length is the one it came after, and
-                                                 * measured again from here */
-                s->clk_win = 0;
-                s->clk_dt = raw < CLK_DT_MIN ? CLK_DT_MIN : raw;
-                s->clk_shown = s->clk_view = s->clk_dt << 4;
-                s->clk_freq = 0;
-                s->clk_k = 0;
-            }
-            s->clk_late = 0;
-        }
-    }
-    s->clk_t[s->clk_n % SEQ_CLK_HIST] = t;
-    s->clk_n++;
-    s->clk_win += s->clk_win < SEQ_CLK_HIST;
-    if (s->clk_win > 1u) {
-        /* the length over the last beat (or the ticks since a change), smoothed (1/CLK_SMOOTH a tick,
-         * Q4); a change past 4 % over the last 6 ticks is a new tempo: taken at once, the window and the
-         * loop's integral start again from it */
-        uint32_t m = s->clk_win - 1u < SEQ_CLK_HIST - 1u ? s->clk_win - 1u : SEQ_CLK_HIST - 1u;
-        uint32_t d = mean_len(s, t, m), now = mean_len(s, t, m < CLK_CHANGE_TICKS ? m : CLK_CHANGE_TICKS);
-        uint32_t was = s->clk_shown >> 4;
-        if (!s->clk_shown || now * 100u > was * (100u + CLK_CHANGE_PCT) || now * (100u + CLK_CHANGE_PCT) < was * 100u) {
-            if (s->clk_shown && m > CLK_CHANGE_TICKS)
-                s->clk_win = CLK_CHANGE_TICKS + 1u;   /* (only the ticks at the new tempo) */
-            s->clk_shown = s->clk_view = (s->clk_shown ? now : d) << 4;
-            s->clk_freq = 0;
-            s->clk_k = 0;                       /* (and the loop pulls hard again) */
-        } else {
-            s->clk_shown += (uint32_t)((int32_t)((d << 4) - s->clk_shown) / (int32_t)CLK_SMOOTH);
-        }
-        s->clk_dt = (s->clk_shown + 8u) >> 4;
-        if (s->clk_dt < CLK_DT_MIN) {           /* (past any clock: 2500 BPM) */
-            s->clk_dt = CLK_DT_MIN;
-            s->clk_shown = CLK_DT_MIN << 4;
-        }
-        if (s->clk_view < CLK_DT_MIN << 4)      /* the tempo shown too: never past 2500.0 BPM */
-            s->clk_view = CLK_DT_MIN << 4;
-        s->clk_view += (uint32_t)((int32_t)(s->clk_shown - s->clk_view) / (int32_t)CLK_VIEW);   /* calmer, to read */
-        hold_whole(s);
-    }
+    t = seq_meter_tick(&s->meter, t, &held);
     block_read(s, &bt, &bu, &binc, &fs);
-    if (s->clk_pending) {                       /* (a clock that starts with the start: its length is
-                                                 * the pattern's tempo's until a second tick) */
-        if (!s->clk_dt) {
-            s->clk_dt = CLK_TENTHS_COUNTS / s->edit.tempo;
-            s->clk_shown = 0;                   /* (the second tick measures it outright) */
-        }                       /* the start's tick 0 */
+    if (s->clk_pending) {                       /* the start's tick 0 */
         s->ask_last = SEQ_LAST_PLAY_AT(s->ask_play + 1u);   /* first: an ask pending now is no start */
         BARRIER();
         s->ext_cont = s->clk_pending == 2u;
@@ -813,10 +673,9 @@ static void clock_tick(seq *s, uint32_t t)
         HANDOFF_GAP("clock_start", 1);
         s->clk_started = 1;
         s->clk_pending = 0;
-        s->clk_target = 0;
-        s->clk_k = 0;
         s->ext_t0 = t;
-        set_rate(s, 0, fs, 1);
+        s->ext_inc = seq_meter_start(&s->meter, s->edit.tempo, fs);   /* (with no length yet, the pattern's
+                                                 * tempo's till a second tick) */
         s->ext = 1;
         BARRIER();                              /* (following now: the interrupt counts no ticks of its own) */
         HANDOFF_GAP("clock_start", 2);
@@ -838,17 +697,11 @@ static void clock_tick(seq *s, uint32_t t)
     }
     if (s->clk_running && !s->clk_pending)
         s->ext_hold = 0;                        /* (a tick: on again) */
-    if (s->clk_running && s->clk_dt && held) {  /* (a held-up tick: counted, the rate left till one comes
-                                                 * as it should) */
-        s->clk_target += fs * 100u;
-        s->clk_k++;
-    } else if (s->clk_running && s->clk_dt) {   /* where the steps were at this tick, against it */
-        int32_t f = frames_q8((int32_t)(t - bt), fs);
-        uint32_t at = bu + (uint32_t)(f >> 8) * binc + (((uint32_t)f & 255u) * binc >> 8);   /* (f < 0: wraps
-                                                 * as the signed sum would, with no overflow) */
-        s->clk_target += fs * 100u;
-        s->clk_k++;
-        set_rate(s, (int32_t)(s->clk_target - at), fs, 0);
+    if (s->clk_running) {                       /* where the steps were at this tick, against it (a
+                                                 * held-up tick: counted, the rate left as it is) */
+        inc = seq_meter_follow(&s->meter, t, bt, bu, binc, fs, held);
+        if (inc)
+            s->ext_inc = inc;
     }
 }
 
@@ -887,20 +740,19 @@ void seq_clock_in(seq *s, uint32_t st, uint32_t t)
 
 void seq_clock_poll(seq *s, uint32_t t)
 {
-    uint32_t gone = 3u * s->clk_dt > CLK_GONE_MIN ? 3u * s->clk_dt : CLK_GONE_MIN;
-    uint32_t since = t - s->clk_t[(s->clk_n - 1u) % SEQ_CLK_HIST];
-    if (!s->clk_present) {                      /* AUTO, a start with no clock after it: given up on (no clock
-                                                 * is its own clock); MIDI waits on */
-        if (s->clk_pending && !s->clk_running && s->clk_src == SEQ_CLK_AUTO && t - s->clk_pend_t > CLK_GONE_MIN)
+    uint32_t when;
+    if (!seq_meter_present(&s->meter)) {        /* AUTO, a start with no clock after it: given up on (no
+                                                 * clock is its own clock); MIDI waits on */
+        if (s->clk_pending && !s->clk_running && s->clk_src == SEQ_CLK_AUTO && t - s->clk_pend_t > SEQ_METER_GONE_MIN)
             s->clk_pending = 0;
         return;
     }
-    if (s->clk_running && since > s->clk_dt + s->clk_dt / 2u)
+    when = seq_meter_poll(&s->meter, t);
+    if (s->clk_running && when != SEQ_METER_ON_TIME)
         s->ext_hold = 1;                        /* a tick late: no step past the clock's (till one comes) */
-    if (since <= gone)
+    if (when != SEQ_METER_GONE)
         return;
-    s->clk_present = 0;                         /* gone: a transport it ran stops (Eric: as MIDI stop) */
-    s->clk_pending = 0;
+    s->clk_pending = 0;                         /* gone: a transport it ran stops (Eric: as MIDI stop) */
     if (s->clk_running || (s->clk_armed && s->clk_src == SEQ_CLK_AUTO)) {
         s->clk_running = 0;                     /* (AUTO armed for its next tick: that won't come, so
                                                  * disarmed as by a stop; MIDI armed waits on, by spec) */
@@ -915,17 +767,17 @@ uint32_t seq_clock_external(const seq *s)
     if (s->want && !s->clk_running && !s->clk_armed && !s->clk_pending)
         return 0;                               /* AUTO playing its own clock: a clock come in since doesn't take
                                                  * over without a start, so the steps are still its own (Codex) */
-    return s->clk_present || s->clk_running;
+    return seq_meter_present(&s->meter) || s->clk_running;
 }
 
 uint32_t seq_clock_tempo(const seq *s)
 {
-    return s->clk_present && s->clk_view ? CLK_TENTHS_COUNTS / ((s->clk_view + 8u) >> 4) : 0;
+    return seq_meter_tempo(&s->meter);
 }
 
 uint32_t seq_clock_tempo_whole(const seq *s)
 {
-    return s->clk_present ? s->clk_whole : 0;
+    return seq_meter_tempo_whole(&s->meter);
 }
 
 uint32_t seq_waiting(const seq *s)
@@ -1086,7 +938,7 @@ uint32_t seq_render(seq *s, uint32_t n, uint32_t fs, uint32_t voices, seq_event 
         cnt = let_go(s, ev, cnt, 0);
         if (go && s->ext) {                     /* #38: the clock's start (or continue) */
             uint32_t late;
-            int32_t f = frames_q8((int32_t)(s->blk_t - s->ext_t0), fs);   /* tick 0 was this long ago */
+            int32_t f = seq_frames_q8((int32_t)(s->blk_t - s->ext_t0), fs);   /* tick 0 was this long ago */
             f = f < 0 ? 0 : f;
             s->pos = s->ext_cont ? s->pos + 1u : 0;     /* (start_step wraps it at the length) */
             late = (uint32_t)(f >> 8) * s->ext_inc + (((uint32_t)f & 255u) * s->ext_inc >> 8);

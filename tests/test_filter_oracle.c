@@ -58,7 +58,7 @@ static double oracle_snr_db(int32_t base, int32_t amount, int32_t res, uint8_t h
     return oracle_snr_db_via(base, amount, res, hp, 0);
 }
 
-/* The full patch (CPU test step F): cutoff 10500 swept +3600 cents, resonance 700, highpass step 1. */
+/* CPU test step F's patch (resonance 700): cutoff 10500 swept +3600 cents, resonance 700, highpass step 1. */
 TT_TEST(filter_matches_the_reference_on_the_full_patch)
 {
     double snr = oracle_snr_db(10500, 3600, 700, 1);
@@ -208,6 +208,43 @@ TT_TEST(loud_input_matches_the_reference_exactly)
     TT_CHECK(same);
 }
 
+/* The resonant top (#168) takes its coefficients from tables, whose z3 reaches 1.890 and t c^2 1.086 (44.1 kHz,
+ * the cutoff knot at 14170, resonance 795): the section-2 input bound of the overflow proof in filter.c rests on
+ * them. A square at +-31.9 through the strongest highpass matches the reference bit for bit at the handover's
+ * end (112), at the table's resonance knots up to 935 and at the knob's 1000, at 44.1 and 48 kHz: a sweep over
+ * the whole range, then one held in the resonant top (11500 cents to open). */
+TT_TEST(loud_input_matches_the_reference_at_the_resonant_top)
+{
+    static const int32_t res[] = { 112, 575, 795, 935, 1000 };
+    static const uint32_t rates[] = { 44100u, 48000u };
+    static fm_filter f;
+    static fm_filter o;
+    size_t r, k, i, differ = 0;
+    for (k = 0; k < sizeof rates / sizeof rates[0]; k++)
+        for (r = 0; r < sizeof res / sizeof res[0]; r++) {
+            int32_t rate = fm_filter_rate_cents(rates[k]);
+            fm_filter_reset(&f);
+            fm_filter_reset(&o);
+            fm_filter_set_resonance(&f, res[r]);
+            fm_filter_set_resonance(&o, res[r]);
+            fm_filter_set_highpass(&f, 3, rate);
+            fm_filter_set_highpass(&o, 3, rate);
+            for (i = 0; i < 2 * (size_t)rates[k]; i++) {
+                int32_t x = (i / 50) % 2 ? (int32_t)(31.9 * 16777216.0) : -(int32_t)(31.9 * 16777216.0);
+                if (i % 16 == 0) {
+                    int32_t c = i < rates[k] ? (int32_t)(i * FM_FILTER_OPEN_CENTS / rates[k])
+                                             : 11500 + (int32_t)((i - rates[k]) * (FM_FILTER_OPEN_CENTS - 11500) / rates[k]);
+                    fm_filter_set_cutoff(&f, c, rate);
+                    fm_filter_set_cutoff(&o, c, rate);
+                }
+                differ += fm_filter_run(&f, x) != oracle_filter_process(&o, x);
+            }
+        }
+    printf("    resonant top, +-31.9: %lu of %lu samples differ from the reference\n", (unsigned long)differ,
+           (unsigned long)(2 * 2 * (44100 + 48000) / 2 * 5));
+    TT_CHECK_EQ(differ, 0);
+}
+
 /* Q8.24 has headroom to +-128.0, and the filter must match the reference bit for bit over all of
  * it: a loud DC offset (40.0) with a 0.5 sine through the strongest highpass, which takes the
  * offset out, at every lowpass setting from open down to a resonant 2400 cents. */
@@ -326,9 +363,60 @@ TT_TEST(extreme_input_stays_bounded)
     }
 }
 
+/*
+ * fm_filter_block is fm_filter_process a sample at a time: the same output and the same state after every
+ * block, over every highpass position, resonances to and past the handover, cutoffs from low through the
+ * fade to open (the wire), and input within the pair's level, loud, and over the whole int32 range.
+ */
+TT_TEST(block_matches_a_sample_at_a_time)
+{
+    static const int32_t cuts[] = { 0, 4000, 9000, 11800, 12600, 13500, 14100, 14399, 14400,
+                                    14399, 14100, 13500, 12600, 11800, 9000, 4000, 0 }; /* and back: it leaves the wire */
+    static const int32_t ress[] = { 0, 60, 90, 100, 112, 500, 700, 935, 1000 };
+    static const int shifts[] = { 6, 3, 0 }; /* +-2.0, +-16.0, +-128.0 */
+    static fm_filter one, blk;
+    int32_t rate = fm_filter_rate_cents(ORACLE_RATE), in[16];
+    uint32_t rnd = 1, n, i, k, faded = 0, wires = 0;
+    size_t c, r, l;
+    int hp, same = 1;
+    for (l = 0; l < sizeof shifts / sizeof shifts[0]; l++)
+        for (hp = 0; hp < FM_FILTER_HIGHPASS_STEPS; hp++)
+            for (r = 0; r < sizeof ress / sizeof ress[0]; r++) {
+                fm_filter_reset(&one);
+                fm_filter_set_resonance(&one, ress[r]);
+                fm_filter_set_highpass(&one, (uint8_t)hp, rate);
+                blk = one;
+                for (c = 0; c < sizeof cuts / sizeof cuts[0]; c++) {
+                    fm_filter_set_cutoff(&one, cuts[c], rate);
+                    fm_filter_set_cutoff(&blk, cuts[c], rate);
+                    wires += (uint32_t)fm_filter_is_wire(&one);
+                    faded += one.fade > 0 && one.fade < (1 << 30);
+                    for (k = 0; k < 24; k++) {
+                        n = k < 17 ? k : 16; /* 0 to a whole control period */
+                        for (i = 0; i < n; i++) {
+                            rnd = rnd * 1664525u + 1013904223u;
+                            in[i] = (int32_t)rnd >> shifts[l];
+                        }
+                        {
+                            int32_t want[16];
+                            for (i = 0; i < n; i++) want[i] = fm_filter_process(&one, in[i]);
+                            fm_filter_block(&blk, in, n);
+                            for (i = 0; i < n; i++) same &= in[i] == want[i];
+                        }
+                        same &= memcmp(&one, &blk, sizeof one) == 0;
+                    }
+                }
+            }
+    TT_CHECK(same);
+    TT_CHECK(wires > 0); /* the sweep reached both ends of the output's paths */
+    TT_CHECK(faded > 0);
+}
+
 static void run_filter_oracle_tests(void)
 {
+    TT_RUN(block_matches_a_sample_at_a_time);
     TT_RUN(loud_input_matches_the_reference_exactly);
+    TT_RUN(loud_input_matches_the_reference_at_the_resonant_top);
     TT_RUN(input_beyond_32_matches_the_reference_exactly);
     TT_RUN(bass_boost_matches_the_reference_exactly);
     TT_RUN(bass_boost_at_the_loudest_level_matches_the_reference);

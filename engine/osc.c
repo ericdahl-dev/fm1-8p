@@ -334,21 +334,21 @@ FM_HOT static int32_t spike_at(const fm_osc_pair *p, uint8_t i, uint32_t t)
 /* polyBLEP rising saw at phase t with increment dt, Q8.24 (the pulse's and square's two). */
 FM_HOT static int32_t saw_at(uint32_t t, uint32_t dt)
 {
-    /* naive saw 2t - 1 as Q0.31: -1.0 at t = 0, rising to +1.0 */
-    int64_t v = (int32_t)(t ^ 0x80000000u);
+    /* naive saw 2t - 1 as Q0.31 (-1.0 at t = 0, rising to +1.0), to Q8.24 */
+    int32_t v = (int32_t)(t ^ 0x80000000u) >> 7;
 
+    /* The polyBLEP in Q16, x under 1.0 there, so x^2 fits 32 bits: 64-bit arithmetic only for the
+     * divide (#259). */
     if (dt) {
-        int64_t blep = 0; /* Q16 */
         if (t < dt) { /* just after the wrap: x = t/dt in [0, 1) */
-            int64_t x = (int64_t)(((uint64_t)t << 16) / dt);
-            blep = 2 * x - ((x * x) >> 16) - 65536;
+            uint32_t x = (uint32_t)(((uint64_t)t << 16) / dt);
+            v -= ((int32_t)(2u * x - ((x * x) >> 16)) - 65536) * 256; /* Q16 -> Q8.24 */
         } else if (t > 0u - dt) { /* just before: x = (1 - t)/dt */
-            int64_t x = (int64_t)(((uint64_t)(0u - t) << 16) / dt);
-            blep = ((x * x) >> 16) - 2 * x + 65536;
+            uint32_t x = (uint32_t)(((uint64_t)(0u - t) << 16) / dt);
+            v -= ((int32_t)((x * x) >> 16) - (int32_t)(2u * x) + 65536) * 256;
         }
-        v -= blep * 32768; /* Q16 -> Q0.31 (no left shift of negatives) */
     }
-    return (int32_t)(v >> 7);
+    return v;
 }
 
 /*
@@ -820,7 +820,8 @@ FM_HOT static int32_t osc2_gain(const fm_osc_pair *p, int64_t v)
  * `t` for a wrap due later in that sample, negated: a restart came first,
  * so that wrap never happens. The same sum saw_at made (one division, as
  * there), times the wave's gain and, for the saw, its falling sign
- * (osc2_gain).
+ * (osc2_gain). In 64 bits, unlike saw_at's: t can be the edge itself, where
+ * x is 65536 and x^2 needs 33 bits.
  */
 FM_HOT static int32_t unwrap_blep(const fm_osc_pair *p, uint32_t t, uint32_t dt)
 {
@@ -1367,4 +1368,67 @@ FM_HOT void fm_osc_pair_render(fm_osc_pair *p, int32_t *out, uint32_t n)
     }
     wave_run(p, 0, out, n, p->level[0], 0);
     wave_run(p, 1, out, n, p->level[1], 1);
+}
+
+/* Oscillator `which`'s next `n` free-running samples at full level. One copy of wave_run for both, out of line. */
+FM_HOT static FM_NOINLINE void raw_run(fm_osc_pair *p, uint8_t which, int32_t *out, uint32_t n)
+{
+    wave_run(p, which, out, n, FM_OSC_LEVEL_FULL, 0);
+}
+
+/*
+ * osc2's level changes neither oscillator's own samples nor its phase (while it is not 0), so both are drawn at
+ * full level first, osc2 with its restarts as in pair_runs, and summed after, with the level moving. A level of 0
+ * is another path in fm_osc_pair_next (osc2's restart correction and a noise's generator left alone), so a run
+ * that touches it is refused. The level moves one way, so its two ends tell.
+ */
+FM_HOT int fm_osc_pair_render_glide(fm_osc_pair *p, int32_t *out, uint32_t n, int32_t step)
+{
+    int32_t raw[FM_OSC_GLIDE_MAX];
+    int32_t g = wave_level[1][p->wave[1]], req = p->req[1], level0 = p->level[0];
+    int64_t first = (int64_t)req + step, last = (int64_t)req + (int64_t)step * (int32_t)n;
+    uint32_t i, m, t, wraps = 0;
+    if (n < 2 || n > FM_OSC_GLIDE_MAX || p->xmod ||
+        (p->wave[0] == FM_WAVE_NOISE && p->wave[1] == FM_WAVE_NOISE) ||
+        first < 0 || first > FM_OSC_LEVEL_FULL || last < 0 || last > FM_OSC_LEVEL_FULL ||
+        ((int64_t)(int32_t)first * g) >> 30 == 0 || ((int64_t)(int32_t)last * g) >> 30 == 0)
+        return 0;
+    t = p->osc[0].phase;
+    if (level0 || p->ring) {
+        raw_run(p, 0, out, n);
+    } else { /* unheard: not drawn, so a noise keeps its generator */
+        for (i = 0; i < n; i++) out[i] = 0;
+        p->osc[0].phase = t + n * p->osc[0].inc;
+    }
+    if (!p->sync) {
+        raw_run(p, 1, raw, n);
+    } else {
+        p->osc[0].phase = t;
+        for (i = 0; i < n; i += m) {
+            m = p->sync_pend ? 0 : until_wrap(p, n - i);
+            if (m) {
+                raw_run(p, 1, raw + i, m);
+                p->osc[0].phase += m * p->osc[0].inc;
+                continue;
+            }
+            /* a restart's next sample, or osc1 wraps in this one */
+            t = p->osc[0].phase;
+            raw[i] = osc2_at(p);
+            raw[i] += advance(p);
+            if (p->osc[0].phase < t) wraps |= 1u << i;
+            m = 1;
+        }
+    }
+    for (i = 0; i < n; i++) {
+        int32_t v = gain(out[i], level0);
+        req += step;
+        if (p->ring) {
+            v += gain(ring(p, raw[i], out[i]), req);
+            v = v > RING_MAX ? RING_MAX : v < -RING_MAX ? -RING_MAX : v;
+        } else {
+            v += gain(raw[i], g == 1 << 30 ? req : (int32_t)(((int64_t)req * g) >> 30));
+        }
+        out[i] = p->sync ? sync_dc(p, v, (int)(wraps >> i & 1u)) : v;
+    }
+    return 1;
 }

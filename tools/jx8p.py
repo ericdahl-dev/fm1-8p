@@ -13,9 +13,35 @@ import re
 import sys
 from collections import namedtuple
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import params  # noqa: E402  (tools/params.py: the param list)
-import cutoff_curve  # noqa: E402  (tools/cutoff_curve.py: VCF FREQ's curve)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # (tools/ for the other modules' bare imports)
+
+
+def _sibling(name):
+    """tools/<name>.py from this file's own folder (#434). Under its plain name the first time, so the rest of
+    the process (`import params`) shares it. When sys.modules already holds one from another tree (a
+    harness loading two trees' jx8p.py in one process), this tree's own is loaded apart, under a name tied
+    to its folder, rather than reusing the other tree's."""
+    import importlib.util
+    here = os.path.dirname(os.path.abspath(__file__))
+    for key in (name, "%s@%s" % (name, here)):
+        mod = sys.modules.get(key)
+        if mod is not None and os.path.dirname(os.path.abspath(getattr(mod, "__file__", "") or "")) == here:
+            return mod
+    key = name if name not in sys.modules else "%s@%s" % (name, here)
+    spec = importlib.util.spec_from_file_location(key, os.path.join(here, name + ".py"))
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[key] = mod
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:                       # (as import does: no half-run module left for a retry)
+        sys.modules.pop(key, None)
+        raise
+    return mod
+
+
+params = _sibling("params")  # (tools/params.py: the param list)
+cutoff_curve = _sibling("cutoff_curve")  # (tools/cutoff_curve.py: VCF FREQ's curve)
+res_top = _sibling("res_top")  # (tools/res_top.py: the resonant top's tables, #168)
 
 Tone = namedtuple("Tone", "name params")   # params: the 59 data bytes, PG-800 / SysEx numbering
 
@@ -208,7 +234,7 @@ def emit_store_tags_h():
     by_tag = sorted(params.PARAMS, key=lambda p: p.tag)
     out = ["/* fm1-8p store tags: tag n is the param TAG_PARAM[n]. GENERATED from tools/params.py by",
            " * tools/jx8p.py (make generate): edit the list, not this file. Tags are frozen: append only,",
-           " * never reorder, reuse or remove one (docs/patches.md, Storage). Included by patch_store.c. */",
+           " * never reorder, reuse or remove one (docs/patches.md, Storage). Included by patch_codec.c. */",
            "static const uint8_t TAG_PARAM[] = {"]
     out += ["    FM_PARAM_%s,   /* %d */" % (p.enum, p.tag) for p in by_tag]
     out += ["};", ""]
@@ -226,7 +252,7 @@ def emit_patches_md():
         text = f.read()
     n_fields, n_params = len(params.PATCH_FIELDS), len(params.PARAMS)
     patch_bytes = NAME_MAX + 1 + (NAME_MAX + 1) % 2 + 2 * n_fields   # the name, its pad, the fields
-    header, entry = _c_define("firmware/patch_store.c", "HEADER"), _c_define("firmware/patch_store.c", "ENTRY")
+    header, entry = _c_define("firmware/patch_codec.c", "HEADER"), _c_define("firmware/patch_codec.c", "ENTRY")
     slot = _c_define("firmware/slot_bank.h", "SB_SLOT_BYTES")
     blocks = [
         "Each patch is its name (12 characters and the end) and one `uint16_t` per field, %d fields:\n"
@@ -306,6 +332,7 @@ def generated_params():
             "firmware/patch_store_tags.h": emit_store_tags_h(),
             "firmware/ui_params.h": emit_ui_params_h(),
             "engine/cutoff_curve.h": cutoff_curve.emit_h(),
+            "engine/res_top_tables.h": res_top.emit_h(),
             "firmware/jx8p_tables.h": emit_jx8p_tables_h(),
             "docs/patches.md": emit_patches_md()}
 

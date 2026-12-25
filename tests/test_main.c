@@ -43,6 +43,7 @@
 #include "test_dyna.c"
 #include "test_glide.c"
 #include "test_patch_store.c"
+#include "test_patch_vectors.c"
 #include "test_pattern_store.c"
 #include "test_ui_save.c"
 #include "test_ui_seq.c"
@@ -51,6 +52,7 @@
 #include "test_seq.c"
 #include "test_seq_play.c"
 #include "test_seq_clock.c"
+#include "test_seq_meter.c"
 #include "test_play_patterns.c"
 #include "test_pattern_now.c"
 #include "test_svf.c"
@@ -61,10 +63,12 @@
 #include "test_ui_format.c"
 #include "test_source_lp.c"
 #include "test_vcf_top.c"
+#include "test_res_top.c"
 #include "test_jx8p.c"
 #include "test_syx_import.c"
 #include "test_slot_bank.c"
 #include "test_patch_now.c"
+#include "test_text.c"
 
 int main(void)
 {
@@ -97,6 +101,7 @@ int main(void)
     run_dyna_tests();
     run_glide_tests();
     run_patch_store_tests();
+    run_patch_vectors_tests();
     run_pattern_store_tests();
     run_ui_save_tests();
     run_ui_seq_tests();
@@ -105,9 +110,11 @@ int main(void)
     run_seq_tests();
     run_seq_play_tests();
     run_seq_clock_tests();
+    run_seq_meter_tests();
     run_play_patterns_tests();
     run_pattern_now_tests();
     run_patch_now_tests();
+    run_text_tests();
     run_svf_tests();
     run_porta_tests();
     run_dfont_tests();
@@ -116,6 +123,7 @@ int main(void)
     run_ui_format_tests();
     run_source_lp_tests();
     run_vcf_top_tests();
+    run_res_top_tests();
     run_jx8p_tests();
     run_syx_import_tests();
     run_slot_bank_tests();

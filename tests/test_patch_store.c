@@ -2,6 +2,8 @@
 #include "../firmware/patch_store.h"
 #include "../firmware/patches.h"
 
+#include <stdlib.h>
+
 static uint8_t store_rec[STORE_SLOT_BYTES];
 
 /* the params the store carries as unsigned 16-bit (the attack times, #437) */
@@ -175,6 +177,140 @@ TT_TEST(store_empty_or_damaged_slot_reads_empty)
     TT_CHECK_EQ(store_decode(store_rec, used - 1u, &out), -1);
     TT_CHECK_EQ(store_decode(store_rec, 10, &out), -1);
     TT_CHECK_EQ(store_decode(store_rec, used, &out), 0);
+}
+
+/* The record's bytes, as docs/patches.md has them: written out here, not taken from the codec, as saved
+ * patches and other programs' files hold them for good (#494). */
+TT_TEST(store_record_bytes_are_as_documented)
+{
+    static const uint8_t HEAD[15] = {192, 1, 'E', '.', ' ', 'B', 'A', 'S', 'S', '-', '1', 0, 0, 0, 59};
+    static store_patch in;
+    uint32_t id, i;
+    memset(&in, 0, sizeof in);
+    memcpy(in.name, "E. BASS-1", 9);
+    for (id = 0; id < FM_PARAM_COUNT; id++) in.v[id] = 0;
+    in.v[FM_PARAM_AMP_ATTACK_MS] = 38840;       /* tag 0: 0x97B8, unsigned */
+    in.v[FM_PARAM_OSC1_FINE_CENTS] = -50;       /* tag 10: 0xFFCE */
+    in.v[FM_PARAM_WHEEL_CUTOFF_CENTS] = 4660;   /* tag 58, the last: 0x1234 */
+    memset(store_rec, 0xA5, sizeof store_rec);
+    TT_CHECK_EQ(store_encode(&in, store_rec), 192);
+    TT_CHECK(memcmp(store_rec, HEAD, sizeof HEAD) == 0);
+    for (i = 0; i < 59u; i++) {
+        const uint8_t *e = store_rec + 15u + 3u * i;
+        TT_CHECK_EQ(e[0], i);
+        TT_CHECK_EQ(e[1], i == 0u ? 0xB8 : i == 10u ? 0xCE : i == 58u ? 0x34 : 0);
+        TT_CHECK_EQ(e[2], i == 0u ? 0x97 : i == 10u ? 0xFF : i == 58u ? 0x12 : 0);
+    }
+    TT_CHECK_EQ(store_rec[192], 0xA5);          /* nothing past the length it returns */
+}
+
+/* rec's first n bytes in a heap block of just n: under CI's address sanitizer a read past n stops the run */
+static int store_decode_exact(const uint8_t *rec, uint32_t n, store_patch *p)
+{
+    uint8_t *b = malloc(n ? n : 1u);
+    int r;
+    if (!b) return -2;
+    memcpy(b, rec, n);
+    r = store_decode(n ? b : b + 1, n, p);
+    free(b);
+    return r;
+}
+
+/* A record cut anywhere is refused, reading none of what is past the cut; whole, it loads. */
+TT_TEST(store_record_cut_short_is_refused)
+{
+    static store_patch in, out;
+    uint32_t n, used;
+    store_from_factory(3, &in);
+    used = store_encode(&in, store_rec);
+    for (n = 0; n < used; n++) TT_CHECK_EQ(store_decode_exact(store_rec, n, &out), -1);
+    TT_CHECK_EQ(store_decode_exact(store_rec, used, &out), 0);
+}
+
+/* Fewer bytes than a header are refused whatever length they give, their entry count (past the end) unread. */
+TT_TEST(store_record_shorter_than_its_header_is_refused)
+{
+    static store_patch out;
+    uint32_t n, len;
+    memset(store_rec, 0, sizeof store_rec);
+    store_rec[1] = 1;
+    for (n = 0; n < 15u; n++)
+        for (len = 0; len < 256u; len++) {
+            store_rec[0] = (uint8_t)len;
+            TT_CHECK_EQ(store_decode_exact(store_rec, n, &out), -1);
+        }
+}
+
+/* Every length with every entry count, in a whole slot's bytes: only a length that is its count's loads
+ * (15 + 3 a count, within the slot). Every version but 1 is refused. */
+TT_TEST(store_record_takes_only_its_own_length_count_and_version)
+{
+    static store_patch in, out;
+    uint32_t len, count, ver, took = 0;
+    store_from_factory(3, &in);
+    (void)store_encode(&in, store_rec);
+    for (len = 0; len < 256u; len++)
+        for (count = 0; count < 256u; count++) {
+            int want = len == 15u + 3u * count && len <= STORE_SLOT_BYTES ? 0 : -1;
+            store_rec[0] = (uint8_t)len;
+            store_rec[14] = (uint8_t)count;
+            TT_CHECK_EQ(store_decode_exact(store_rec, STORE_SLOT_BYTES, &out), want);
+            took += want == 0;
+        }
+    TT_CHECK_EQ(took, 78);                      /* 0..77 entries: the room docs/patches.md gives */
+    for (ver = 0; ver < 256u; ver++) {
+        (void)store_encode(&in, store_rec);
+        store_rec[1] = (uint8_t)ver;
+        TT_CHECK_EQ(store_decode_exact(store_rec, STORE_SLOT_BYTES, &out), ver == 1u ? 0 : -1);
+    }
+}
+
+/* A refused record leaves p as it was. */
+TT_TEST(store_refused_record_leaves_the_patch_alone)
+{
+    static store_patch in, out, before;
+    store_from_factory(3, &in);
+    (void)store_encode(&in, store_rec);
+    store_rec[14]--;
+    memset(&out, 0x55, sizeof out);
+    memcpy(&before, &out, sizeof out);
+    TT_CHECK_EQ(store_decode(store_rec, sizeof store_rec, &out), -1);
+    TT_CHECK(memcmp(&out, &before, sizeof out) == 0);
+}
+
+/* Entries of any bytes load: every value in its param's range, whatever the tags (repeated, unknown). */
+TT_TEST(store_any_entries_load_in_range)
+{
+    static store_patch in, out;
+    uint32_t round, i, id, x = 1;
+    store_from_factory(3, &in);
+    for (round = 0; round < 2000u; round++) {
+        (void)store_encode(&in, store_rec);
+        store_rec[0] = 246;
+        store_rec[14] = 77;
+        for (i = 15; i < 246u; i++) {
+            x = x * 1664525u + 1013904223u;
+            store_rec[i] = (uint8_t)(x >> 24);
+        }
+        TT_CHECK_EQ(store_decode_exact(store_rec, 246, &out), 0);
+        for (id = 0; id < FM_PARAM_COUNT; id++) {
+            const fm_param_info *f = fm_param_info_get((uint16_t)id);
+            TT_CHECK(out.v[id] >= f->min && out.v[id] <= f->max);
+        }
+    }
+}
+
+/* Name bytes are kept as saved, any of them: the codec refuses no patch for its name, and a name of all 12
+ * bytes still ends. (The screen draws a box for a character it has no glyph for.) */
+TT_TEST(store_name_bytes_come_back_as_saved)
+{
+    static store_patch in, out;
+    static const char ODD[13] = "\x01\x7F\x80\xFF az~\n\"%/";
+    store_from_factory(3, &in);
+    memcpy(in.name, ODD, sizeof in.name);
+    TT_CHECK_EQ(store_decode_exact(store_rec, store_encode(&in, store_rec), &out), 0);
+    TT_CHECK(memcmp(out.name, ODD, 13) == 0);
+    TT_CHECK_EQ(out.name[12], 0);
 }
 
 /* A value outside its param's range (a later firmware narrowed it) loads clamped into the range,
@@ -520,6 +656,13 @@ static void run_patch_store_tests(void)
     TT_RUN(store_record_from_older_firmware_loads_new_params_at_their_default);
     TT_RUN(store_record_from_newer_firmware_skips_unknown_params);
     TT_RUN(store_empty_or_damaged_slot_reads_empty);
+    TT_RUN(store_record_bytes_are_as_documented);
+    TT_RUN(store_record_cut_short_is_refused);
+    TT_RUN(store_record_shorter_than_its_header_is_refused);
+    TT_RUN(store_record_takes_only_its_own_length_count_and_version);
+    TT_RUN(store_refused_record_leaves_the_patch_alone);
+    TT_RUN(store_any_entries_load_in_range);
+    TT_RUN(store_name_bytes_come_back_as_saved);
     TT_RUN(store_value_out_of_range_loads_clamped);
     TT_RUN(store_tags_keep_their_params);
     TT_RUN(store_every_param_has_one_tag_and_fits_16_bits);

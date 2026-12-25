@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "ui_seq.h"
+#include "text.h"
 
 static void banner(ui *u, const char *s, uint32_t ms)
 {
@@ -283,8 +284,6 @@ static void turn(ui *u, uint32_t k, int32_t clicks)
 }
 
 #define UI_PATTERNS 64u                 /* pattern slots 11..88 */
-static char *put_slot(char *s, uint32_t q);
-static char *put_s(char *s, const char *t);
 
 /* PRESETS in SEQ view (interaction.md 5, Pattern slots): the next or previous pattern, around (a fast
  * turn: a row, 8). Stopped it loads at once, playing it is queued for the end of the pass (back to the
@@ -308,7 +307,7 @@ static void browse(ui *u, int32_t clicks, uint32_t ms)
     q = ((from + clicks) % (int32_t)UI_PATTERNS + (int32_t)UI_PATTERNS) % (int32_t)UI_PATTERNS;
     pattern_queue(pn, (uint32_t)q);
     if (s->want && pattern_queued(pn, 0) >= 0) {   /* queued: say which */
-        put_slot(put_s(u->seq_msg, "NEXT PATTERN "), (uint32_t)q);
+        pattern_number(put_s(u->seq_msg, "NEXT PATTERN "), (uint32_t)q);
         banner(u, u->seq_msg, ms);
     } else {
         u->banner = "";
@@ -443,29 +442,6 @@ uint32_t ui_key_led(const ui *u, uint32_t k, int down)
     return led;
 }
 
-/* s and then the unsigned number v at the end of it; returns the new end */
-static char *put_u(char *s, uint32_t v)
-{
-    char d[10];
-    uint32_t n = 0;
-    do {
-        d[n++] = (char)('0' + v % 10u);
-        v /= 10u;
-    } while (v);
-    while (n)
-        *s++ = d[--n];
-    *s = 0;
-    return s;
-}
-
-static char *put_s(char *s, const char *t)
-{
-    while (*t)
-        *s++ = *t++;
-    *s = 0;
-    return s;
-}
-
 /* knob k's value as its cell reads it: the number into num, a short unit into unit (UI_VALUE_LEN each):
  * TEMPO 120 / 123.5 BPM, LENGTH 16, SWING and GATE 50 %, VEL 100, TRANSPOSE +3 st; -- waits */
 static void knob_column(const ui *u, uint32_t k, char *num, char *unit)
@@ -592,15 +568,6 @@ static void entry_text(const ui *u, char *s)
     note_names(u->built, u->seq_armed || u->seq_rec ? (u->built_n < PLAY_VOICES ? u->built_n : PLAY_VOICES) : 0u, s);
 }
 
-/* a pattern slot (0..63) as the panel numbers it, 11..88 */
-static char *put_slot(char *s, uint32_t q)
-{
-    *s++ = (char)('1' + q / 8u % 8u);
-    *s++ = (char)('1' + q % 8u);
-    *s = 0;
-    return s;
-}
-
 /* the footer's pattern: left the one playing ("PTN 11 NIGHT DRIVE*", `*` edited), right "NEXT 12" while one
  * is queued, else "" (each UI_SEQ_TEXT_LEN); returns where left's number ends ("PTN 11"), before the name
  * and the `*` */
@@ -609,7 +576,7 @@ static char *pattern_text(const ui *u, char *left, char *right)
     pattern_seen v;                             /* one look: no takeover between its parts */
     char *s = put_s(left, "PTN "), *num;
     pattern_look(play_patterns(u->p), &v);
-    num = s = put_slot(s, v.running);
+    num = s = pattern_number(s, v.running);
     if (*v.name) {
         s = put_s(s, " ");
         s = put_s(s, v.name);
@@ -618,7 +585,7 @@ static char *pattern_text(const ui *u, char *left, char *right)
         put_s(s, "*");
     *right = 0;
     if (v.queued >= 0)
-        put_slot(put_s(right, "NEXT "), (uint32_t)v.queued);
+        pattern_number(put_s(right, "NEXT "), (uint32_t)v.queued);
     return num;
 }
 

@@ -120,9 +120,18 @@ void fm_voice_set_output_level(fm_voice *v, int32_t permille)
     fm_env_set_floor(&v->amp_env, permille > 0 ? FM_ENV_FLOOR * 1000 / permille : FM_ENV_FULL);
 }
 
+/* With resonance the open cutoff is not a wire (#168), so a resonance change can start or stop the filter:
+ * the busy bit follows, as for the cutoff. On a sounding voice the resonant top's handover moves a step a
+ * control point (inside fm_vfilter_update), which FM_BUSY_CUTOFF keeps coming until it is there. */
 void fm_voice_set_resonance(fm_voice *v, int32_t permille)
 {
-    fm_vfilter_set_resonance(&v->vf, permille);
+    if (v->amp_env.stage != FM_ENV_IDLE) {
+        fm_vfilter_turn_resonance(&v->vf, permille);
+        if (fm_vfilter_handover_moving(&v->vf)) fm_voice_mark(v, FM_BUSY_CUTOFF, 1);
+    } else {
+        fm_vfilter_set_resonance(&v->vf, permille);
+    }
+    mark_filter(v);
 }
 
 /*
@@ -166,12 +175,14 @@ static FM_ALWAYS_INLINE void update_cutoff(fm_voice *v, const fm_voice_mod *m,
     fm_mod_set_source(&v->mod, FM_MOD_SRC_ENV1, fenv);
     if (m->routes.depth[FM_MOD_SRC_ENV2][FM_MOD_CUTOFF])
         fm_mod_set_source(&v->mod, FM_MOD_SRC_ENV2, env2);
-    if (fm_vfilter_update(&v->vf, fm_mod_update(&v->mod, &m->routes,
-                                                FM_MOD_CUTOFF)))
-        mark_filter(v); /* else the coefficients stand */
-    fm_voice_mark(v, FM_BUSY_FILTER_ENV,
-                  !fm_mod_at_rest(&v->mod, &m->routes, FM_MOD_CUTOFF));
-    fm_voice_mark(v, FM_BUSY_CUTOFF, 0);
+    {   /* bit 0: the filter was set; bit 1: the resonant top's handover has further to go (#168), so the
+         * control points keep coming. One call, as before: the handover's step is inside it */
+        int set = fm_vfilter_update(&v->vf, fm_mod_update(&v->mod, &m->routes, FM_MOD_CUTOFF));
+        if (set & 1) mark_filter(v); /* else the coefficients stand */
+        fm_voice_mark(v, FM_BUSY_FILTER_ENV,
+                      !fm_mod_at_rest(&v->mod, &m->routes, FM_MOD_CUTOFF));
+        fm_voice_mark(v, FM_BUSY_CUTOFF, set >> 1);
+    }
 }
 
 /* Gates the envelopes on, each from the level it is at: the filter
@@ -184,6 +195,8 @@ static void gate_on(fm_voice *v)
 #ifdef FM_CHECK_ENGINE /* debug builds: restart_lfo came first and took a load's mark */
     assert(!v->new_patch);
 #endif
+    /* a handover left on its way when the voice fell silent: where it goes, before the note sounds (#168) */
+    if (v->amp_env.stage == FM_ENV_IDLE && fm_vfilter_handover_snap(&v->vf)) mark_filter(v);
     fm_env_key(&v->amp_env, v->note);
     fm_env_key(&v->filter_env, v->note);
     fm_env_gate_on(&v->amp_env);
@@ -437,18 +450,24 @@ uint32_t fm_voice_busy_derived(const fm_voice *v, const fm_voice_mod *m)
 }
 
 /*
- * 1 if the oscillators can render the whole chunk at once
- * (fm_osc_pair_render): the voice plays all of it and nothing in it can
- * change them. Not while the amp envelope is idle or in its release (the
- * voice stops mid-chunk), nor with the mix moving (FM_BUSY_MIX).
- * Otherwise the oscillators run a sample at a time, as far as the voice
- * plays. The one rule for both render loops.
+ * 1 if the voice plays the whole chunk, so its oscillators can render more
+ * than a sample at a time (fm_osc_pair_render). Not while the amp
+ * envelope is idle, nor in the chunk its release ends in (the voice stops
+ * there): a copy of the envelope, run over the chunk, tells (landing on the
+ * chunk's last sample counts as ending in it). Otherwise the
+ * oscillators run a sample at a time, as far as the voice plays. The one
+ * rule for both render loops.
  */
-static int osc_chunk_safe(const fm_voice *v)
+static int osc_chunk_safe(const fm_voice *v, uint32_t frames)
 {
     uint8_t stage = v->amp_env.stage;
-    return stage != FM_ENV_IDLE && stage != FM_ENV_RELEASE &&
-           !(fm_voice_busy(v) & FM_BUSY_MIX);
+    if (stage == FM_ENV_IDLE) return 0;
+    if (stage == FM_ENV_RELEASE) {
+        fm_env e = v->amp_env;
+        fm_env_advance(&e, frames);
+        return e.stage != FM_ENV_IDLE;
+    }
+    return 1;
 }
 
 /*
@@ -473,7 +492,7 @@ static int render_plain(fm_voice *v, const fm_voice_mod *m, int32_t *mix,
 #ifdef FM_CHECK_BUSY
     assert(!fm_voice_busy_derived(v, m)); /* the busy word hid a processor */
 #endif
-    if (osc_chunk_safe(v) && frames) {
+    if (osc_chunk_safe(v, frames) && frames) {
         /* the note plays the whole chunk: the oscillators all at once */
         FM_FAR(fm_osc_pair_render)(&v->osc, osc, frames);
         for (i = 0; i < frames; i++)
@@ -510,46 +529,114 @@ void fm_voice_idle_pass(fm_voice *v, uint32_t frames)
     if (v->env2.stage != FM_ENV_IDLE) fm_env_skip(&v->env2, frames);
 }
 
+/*
+ * A control point: the voice's cutoff and mix from its envelopes, the amp envelope already on this sample
+ * at `level`. `n` samples have passed since the lazy envelopes were last told, this one too.
+ */
+static FM_ALWAYS_INLINE void control_point(fm_voice *v, const fm_voice_mod *m,
+                                           int32_t level, uint32_t n)
+{
+    int32_t fenv = 0;
+    /* the filter envelope is read only at the control rate: told
+     * of the samples so far, and caught up exactly when read */
+    lazy_envs_pass(v, n);
+    if ((fm_voice_busy(v) & FM_BUSY_FILTER_ENV) ||
+        m->routes.depth[FM_MOD_SRC_ENV1][FM_MOD_MIX])
+        fenv = filter_env_level(v);
+    /* with no envelope amount the cutoff changes only when a
+     * setting or the note does, which sets FM_BUSY_CUTOFF */
+    if (fm_voice_busy(v) & (FM_BUSY_FILTER_ENV | FM_BUSY_CUTOFF))
+        update_cutoff(v, m, fenv);
+    /* the mix envelope, or a glide back to osc2_level after it (until
+     * it lands: a glide can land exactly with its step still set) */
+    if (fm_voice_busy(v) & FM_BUSY_MIX) /* the divide only if routed */
+        update_mix(v, m, fenv,
+                   m->routes.depth[FM_MOD_SRC_ENV2][FM_MOD_MIX] ?
+                   env2_share(v, level) : 0);
+}
+
+#if FM_VFILTER_CTRL_SAMPLES > FM_OSC_GLIDE_MAX
+#error "a run between control points must fit fm_osc_pair_render_glide"
+#endif
+
+/*
+ * The oscillators' next `n` samples for a voice whose mix is busy, up to the next control point at most: the mix
+ * stands still, or glides by the same step all the way. Out of line, so the voices without one don't pay for it.
+ */
+static FM_NOINLINE void mix_run(fm_voice *v, int32_t *osc, uint32_t n)
+{
+    int32_t step = v->mix_step;
+    uint32_t i;
+    if (!step) {
+        FM_FAR(fm_osc_pair_render)(&v->osc, osc, n);
+    } else if (FM_FAR(fm_osc_pair_render_glide)(&v->osc, osc, n, step)) {
+        fm_osc_pair_set_level(&v->osc, 1, v->osc.req[1] + (int32_t)n * step);
+    } else {
+        for (i = 0; i < n; i++) {
+            fm_osc_pair_set_level(&v->osc, 1, v->osc.req[1] + step);
+            osc[i] = FM_FAR(fm_osc_pair_next)(&v->osc);
+        }
+    }
+}
+
+/*
+ * The full loop for a voice that plays the whole chunk (osc_chunk_safe): the oscillators at once, or a run
+ * at a time with the mix busy (only a control point moves it, and none makes it busy), then the filter a run
+ * at a time, from one control point to the next. Nothing sets the filter inside a run, so it keeps its state
+ * in registers. The same output and state as the loop in fm_voice_render_add.
+ */
+static void render_runs(fm_voice *v, const fm_voice_mod *m, int32_t *mix,
+                        int32_t *osc, uint32_t frames)
+{
+    uint32_t i = 0, told = 0;
+    int mixing = (fm_voice_busy(v) & FM_BUSY_MIX) != 0;
+    if (!mixing) FM_FAR(fm_osc_pair_render)(&v->osc, osc, frames);
+    while (i < frames) {
+        uint32_t n = fm_vfilter_phase(&v->vf), end;
+        int32_t level = fm_env_step(&v->amp_env);
+        if (!n) {
+            control_point(v, m, level, i + 1 - told);
+            told = i + 1;
+            n = FM_VFILTER_CTRL_SAMPLES;
+        }
+        if (n > frames - i) n = frames - i;
+        if (mixing) mix_run(v, osc + i, n);
+        fm_vfilter_block(&v->vf, osc + i, n);
+        end = i + n;
+        for (;;) {
+            /* Q8.24 * Q1.30 -> Q8.24 */
+            mix[i] += (int32_t)(((int64_t)osc[i] * level) >> 30);
+            if (++i == end) break;
+            level = fm_env_step(&v->amp_env);
+        }
+    }
+    lazy_envs_pass(v, frames - told);
+}
+
 void fm_voice_render_add(fm_voice *v, const fm_voice_mod *m,
                          int32_t *mix, int32_t *osc,
                          uint32_t frames)
 {
     uint32_t i, told = 0; /* the lazy envelopes know of samples < told */
-    int whole;
     if (render_plain(v, m, mix, osc, frames)) return;
-    whole = osc_chunk_safe(v);
-    if (whole) FM_FAR(fm_osc_pair_render)(&v->osc, osc, frames);
+    if (osc_chunk_safe(v, frames)) {
+        render_runs(v, m, mix, osc, frames);
+        return;
+    }
     for (i = 0; i < frames; i++) {
-        int32_t level, fenv, out;
+        int32_t level, out;
         if (v->amp_env.stage == FM_ENV_IDLE) { /* the release ended */
             lazy_envs_pass(v, frames - told); /* theirs run on (#396) */
             return;
         }
         level = fm_env_step(&v->amp_env);
         if (fm_vfilter_due(&v->vf)) {
-            /* the filter envelope is read only at the control rate: told
-             * of the samples so far, this one too, and caught up exactly
-             * when read */
-            lazy_envs_pass(v, i + 1 - told);
+            control_point(v, m, level, i + 1 - told);
             told = i + 1;
-            fenv = 0;
-            if ((fm_voice_busy(v) & FM_BUSY_FILTER_ENV) ||
-                m->routes.depth[FM_MOD_SRC_ENV1][FM_MOD_MIX])
-                fenv = filter_env_level(v);
-            /* with no envelope amount the cutoff changes only when a
-             * setting or the note does, which sets FM_BUSY_CUTOFF */
-            if (fm_voice_busy(v) & (FM_BUSY_FILTER_ENV | FM_BUSY_CUTOFF))
-                update_cutoff(v, m, fenv);
-            /* the mix envelope, or a glide back to osc2_level after it (until
-             * it lands: a glide can land exactly with its step still set) */
-            if (fm_voice_busy(v) & FM_BUSY_MIX) /* the divide only if routed */
-                update_mix(v, m, fenv,
-                           m->routes.depth[FM_MOD_SRC_ENV2][FM_MOD_MIX] ?
-                           env2_share(v, level) : 0);
         }
         if (v->mix_step)
             fm_osc_pair_set_level(&v->osc, 1, v->osc.req[1] + v->mix_step);
-        out = fm_vfilter_run(&v->vf, whole ? osc[i] : FM_FAR(fm_osc_pair_next)(&v->osc));
+        out = fm_vfilter_run(&v->vf, FM_FAR(fm_osc_pair_next)(&v->osc));
         /* Q8.24 * Q1.30 -> Q8.24 */
         mix[i] += (int32_t)(((int64_t)out * level) >> 30);
     }
