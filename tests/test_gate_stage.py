@@ -136,10 +136,11 @@ class StageTest(unittest.TestCase):
             "    {FM_PARAM_OSC2_LEVEL, 0},\n    {FM_PARAM_OSC_MIX_ENV, 1000},\n").replace(
             "    t->off = 0;\n", "    t->off = 1;                               /* the short release row */\n"))
 
-    def test_spare_is_the_ring_with_the_mix_moving_and_the_spare_patch_on(self):
+    def test_spare_is_two_pulses_with_the_ring_the_mix_moving_and_the_spare_patch_on(self):
         self.stage("spare")
         self.assertEqual(self.read(CPU_TEST), self.orig(CPU_TEST).replace(
-            HP, HP + "    {FM_PARAM_OSC_RING, 1},\n    {FM_PARAM_OSC2_LEVEL, 0},\n    {FM_PARAM_OSC_MIX_ENV, 1000},\n").replace(
+            HP, HP + "    {FM_PARAM_OSC_RING, 1},\n    {FM_PARAM_OSC2_LEVEL, 0},\n    {FM_PARAM_OSC_MIX_ENV, 1000},\n"
+            "    {FM_PARAM_OSC1_WAVE, FM_WAVE_PULSE},\n    {FM_PARAM_OSC2_WAVE, FM_WAVE_PULSE},\n").replace(
             "    t->spare = 0;\n", "    t->spare = 1;                             /* the spare voice row */\n"))
 
     def test_spare_s_step_f_plays_four_notes_and_a_saved_tail_under_the_sequencer(self):

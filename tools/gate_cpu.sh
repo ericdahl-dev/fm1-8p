@@ -9,8 +9,8 @@
 # 700 reaches the resonant top, which has no fade); and "rel": ring with a fifth voice in step F, its key up after
 # the attack, so four voices held and one releasing; and "off": mix with
 # step F's four notes let go in one block, with a release of 1 ms, over and over (only the blocks from there on timed);
-# and "spare": seq with the ring and a moving mix, no sync, and a tail in the engine's spare voice (four notes and the
-# tail, the dearest patch that gets the spare voice); and "mix": ring with the filter envelope alone setting
+# and "spare": seq with two pulses, the ring and a moving mix, no sync, and a tail in the engine's spare voice (four notes and
+# the tail, the dearest patch measured that gets the spare voice); and "mix": ring with the filter envelope alone setting
 # osc2's level (MIX ENV), so each voice's mix moves in every block; and "f30": factory tone 30 as it is, a real
 # tone with a slow mix envelope and the ring. Device ~= emu x
 # 1.08 (FM-1, 2026-11-12). Each mode also runs as MODE-hn, the high-note row (#269), unpadded: the CPU

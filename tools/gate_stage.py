@@ -28,7 +28,9 @@ ADD = {"plain": [], "ui": [], "fade": [],
        "mix": ["    {FM_PARAM_OSC_SYNC, 1},", "    {FM_PARAM_OSC_RING, 1},",
                "    {FM_PARAM_OSC2_LEVEL, 0},", "    {FM_PARAM_OSC_MIX_ENV, 1000},"]}
 ADD["off"] = ADD["mix"]                                                  # (off: mix, all four let go together)
-ADD["spare"] = ADD["xmod"] + ADD["mix"][2:]      # (spare: mix without sync, which gets no spare voice)
+# (spare: mix without sync, which gets no spare voice, and two pulses: the dearest patch measured that gets it)
+ADD["spare"] = ADD["xmod"] + ADD["mix"][2:] + ["    {FM_PARAM_OSC1_WAVE, FM_WAVE_PULSE},",
+                                               "    {FM_PARAM_OSC2_WAVE, FM_WAVE_PULSE},"]
 # The fade row (#168): plain, with step F's patch at the fade's resonance (cpu_test_use_fade_patch), so F times
 # the top's fade to the input, which F's own resonance (700) no longer reaches
 FADE_ON = "    t->fade = 1;                              /* the fade row (#168) */"
@@ -42,7 +44,7 @@ RELEASE_ON = "    t->release = 1;                           /* the release row *
 # (cpu_test_use_short_release_patch), so F times the blocks they end in
 OFF_ON = "    t->off = 1;                               /* the short release row */"
 
-# The spare voice row: the ring and a moving mix under the sequencer, with a tail in the spare voice
+# The spare voice row: two pulses, the ring and a moving mix under the sequencer, with a tail in the spare voice
 # (cpu_test_use_spare_patch), so F times four notes and the tail
 SPARE_ON = "    t->spare = 1;                             /* the spare voice row */"
 
