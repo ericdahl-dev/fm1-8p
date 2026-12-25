@@ -40,7 +40,7 @@ TT_TEST(voice_reset_is_free_and_plays_no_note)
 /* Plays `note` at velocity 100 on `v`, from tick 0. */
 static void vl_play(fm_voice *v, uint8_t note)
 {
-    fm_voice_note_on(v, &vl_mod, note, (int32_t)note << 16, FM_ENV_FULL / 2, 100, 0, VL_RATE);
+    fm_voice_note_on(v, &vl_mod, note, (int32_t)note << 16, FM_ENV_FULL / 2, 100, VL_RATE);
 }
 
 /* 2. A note on: its key holds the voice, which plays that note and no other. */
@@ -112,7 +112,7 @@ TT_TEST(voice_steal_plays_the_new_note_at_once)
     fm_voice *v = vl_reset();
     vl_play(v, 60);
     vl_render(v, VL_RATE / 100u);
-    fm_voice_note_on(v, &vl_mod, 64, 64 << 16, FM_ENV_FULL / 3, 90, 0, VL_RATE);
+    fm_voice_note_on(v, &vl_mod, 64, 64 << 16, FM_ENV_FULL / 3, 90, VL_RATE);
     TT_CHECK(fm_voice_plays(v, 64));
     TT_CHECK(!fm_voice_plays(v, 60));
     TT_CHECK(fm_voice_key_holds(v, 64));

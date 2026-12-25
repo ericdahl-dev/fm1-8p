@@ -544,10 +544,10 @@ static void apply_param(fm_engine *e, uint16_t id)
         fm_lfo_set_rate(&e->lfo, v, e->sample_rate);
         return;
     case FM_PARAM_LFO_DELAY_MS:
-        e->mod.delay_ticks = fm_ms_to_samples(v, e->sample_rate) >> FM_LFO_TICK_SHIFT;
+        e->lfo_delay_ticks = fm_ms_to_samples(v, e->sample_rate) >> FM_LFO_TICK_SHIFT;
         /* then fades in over twice the delay, as PG-8X (#384); the divisor is at least 2 */
-        e->mod.fade_step = e->mod.delay_ticks
-                               ? (int32_t)(FM_LFO_FULL / (2 * e->mod.delay_ticks))
+        e->lfo_fade_step = e->lfo_delay_ticks
+                               ? (int32_t)(FM_LFO_FULL / (2 * e->lfo_delay_ticks))
                                : FM_LFO_FULL;
         return;
     case FM_PARAM_LFO_PW_PCT:
@@ -720,6 +720,7 @@ fm_status fm_engine_init(fm_engine *e, uint32_t sample_rate,
     fm_lfo_reset(&e->lfo);
     e->tick_left = 0;
     e->ticks = 0;
+    e->lfo_start = 0;
     e->mod_on = 0;
     /* no route but the ones set here and by the parameters below;
      * velocity sets the level at full depth: its source is already the
@@ -863,15 +864,31 @@ static int32_t velocity_peak(const fm_engine *e, uint8_t velocity)
     return (int32_t)peak;
 }
 
+/*
+ * A note is about to start: the LFO's delay starts again for every voice
+ * unless a key is down, as PG-8X 2.0.13's does (#501). "Down" goes by voice:
+ * a sounding voice held by its key, so neither the pedal's notes nor a key
+ * whose voice was stolen count. Called before the note takes a voice: the
+ * one it steals still counts. The voices are at 0 from the next control tick.
+ */
+static void lfo_note_starts(fm_engine *e)
+{
+    uint8_t i;
+    for (i = 0; i < e->voice_count; i++)
+        if (fm_voice_holding(&e->voices[i]) == FM_VOICE_HELD) return;
+    e->lfo_start = e->ticks + 1;
+}
+
 /* Poly: voice `v` plays `note` at amp peak `peak` (in poly every detune
  * is 0), its glide set (porta_start, or one it brings along). */
 static void poly_play(fm_engine *e, fm_voice *v, uint8_t note, int32_t peak,
                       uint8_t velocity)
 {
     uint8_t i = (uint8_t)(v - e->voices);
+    lfo_note_starts(e);
     fm_voice_age(v, ++e->stamp);
     fm_voice_note_on(v, &e->mod, note, voice_pitch(e, i, note), peak, velocity,
-                     e->ticks + 1, e->sample_rate);
+                     e->sample_rate);
 }
 
 /*
@@ -912,6 +929,7 @@ static void unison_play(fm_engine *e, uint8_t note, int retrigger,
                         int32_t peak, uint8_t velocity)
 {
     uint8_t i;
+    lfo_note_starts(e);
     for (i = 0; i < e->voice_count; i++) {
         fm_voice *v = &e->voices[i];
         uint8_t was = fm_voice_note(v);
@@ -924,7 +942,7 @@ static void unison_play(fm_engine *e, uint8_t note, int retrigger,
             porta_start(e, i, note);
         }
         fm_voice_change_note(v, &e->mod, note, voice_pitch(e, i, note), peak,
-                             velocity, e->ticks + 1, e->sample_rate, retrigger);
+                             velocity, e->sample_rate, retrigger);
     }
 }
 
@@ -1058,6 +1076,21 @@ static int lfo_live(const fm_engine *e)
 }
 
 /*
+ * `lfo` with the delay and fade-in every voice shares: 0 for the delay, then
+ * up by the fade step a tick to full at 3 times the delay (#384). Kept as a
+ * start tick, so a tick without modulation has nothing to count.
+ */
+static int32_t lfo_delayed(const fm_engine *e, int32_t lfo)
+{
+    uint32_t since = e->ticks - e->lfo_start; /* wraps after 2^32 ticks (36 days) */
+    int64_t fade;
+    if (!e->lfo_delay_ticks || since >= 3 * e->lfo_delay_ticks) return lfo;
+    if (since <= e->lfo_delay_ticks) return 0;
+    fade = (int64_t)(since - e->lfo_delay_ticks) * e->lfo_fade_step;
+    return fade < FM_LFO_FULL ? (int32_t)(((int64_t)lfo * fade) >> 30) : lfo; /* Q1.30 * Q1.30 */
+}
+
+/*
  * Control tick, every FM_LFO_TICK_FRAMES samples counted from init (so
  * the caller's block size never moves it): the LFO advances and each
  * sounding voice applies it.
@@ -1073,10 +1106,12 @@ static void control_tick(fm_engine *e)
     if (e->porta_moving) porta_tick(e);
     /* with every depth at 0 (after one tick that clears any offset still
      * applied) the voices have nothing to do */
-    if (lfo_live(e))
+    if (lfo_live(e)) {
+        lfo = lfo_delayed(e, lfo);
         for (k = 0; k < e->voice_count; k++)
             if (fm_voice_active(&e->voices[k]))
-                fm_voice_tick(&e->voices[k], lfo, &e->mod, e->ticks);
+                fm_voice_tick(&e->voices[k], lfo, &e->mod);
+    }
     e->mod_on = (uint8_t)(fm_mod_source_routed(&e->mod.routes, FM_MOD_SRC_LFO) ||
                           fm_mod_source_routed(&e->mod.routes, FM_MOD_SRC_PENV));
 }
