@@ -1483,11 +1483,9 @@ void fm_osc_pair_sync_start(fm_osc_pair *p)
     q.osc[1].inc = inc > 0x7FFFFFFFu ? 0x7FFFFFFFu : (uint32_t)inc;
     q.osc[0].phase = step / 2;
     q.osc[1].phase = q.osc[1].inc / 2;
-    for (i = 0; i < 2; i++) {
-        if (q.wave[i] == FM_WAVE_NOISE) {
-            q.wave[i] = FM_WAVE_PULSE;
-            q.pw_gain[i] = 0;
-        }
+    if (q.wave[0] == FM_WAVE_NOISE) { /* osc2 is not one: no sync then (update_sync) */
+        q.wave[0] = FM_WAVE_PULSE;
+        q.pw_gain[0] = 0;
     }
     for (k = 0; k < SYNC_EST; k += n) { /* osc1's own point on its own */
         n = k == before ? 1 : k < before ? before - k : SYNC_EST - k;
