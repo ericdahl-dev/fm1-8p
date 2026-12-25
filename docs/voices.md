@@ -65,15 +65,15 @@ are at**, as PG-8X 2.0.13 does. The amp envelope restarts its attack from its
 current level, toward the new note's peak. The filter envelope does the same,
 so the new note is as bright as the stolen one was, and goes on from there.
 This is the same as playing a note again on its own voice, only with a new
-pitch, except that the LFO's delay starts again, as on PG-8X (a stolen
-voice's vibrato drops away for the new note and builds back over the delay).
+pitch. The LFO's delay is one for all voices and a steal under a held key
+leaves it alone ([modulation.md](modulation.md#delay-and-fade-in)).
 
 There is no fade and no gap, and the oscillators keep their phase, so the
 level and the waveform carry straight on (`a_steal_does_not_click`). The
-filter's key tracking and the pitch move to the new note at once. The LFO
-starting again moves a pulse width the LFO was sweeping back to its center
-at once, as on PG-8X, whose LFO starts again too (that step itself is not
-measured on PG-8X).
+filter's key tracking and the pitch move to the new note at once. The
+stolen voice's LFO offset is 0 until the next control tick (at most 32
+samples, 0.7 ms), as for a note from silence, so a pulse width the LFO is
+sweeping is at its center for that long.
 
 PG-8X 2.0.13 was measured on 2026-11-20 (SELFNOISE 0, 6 voices all busy,
 chorus off, the stolen voice alone through a 700 Hz highpass). A releasing

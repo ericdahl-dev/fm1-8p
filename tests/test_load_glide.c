@@ -164,6 +164,25 @@ TT_TEST(a_setting_turned_after_a_load_glides)
     TT_CHECK(peak_abs(lg_buf[0], 0, LG_MS(4)) > 2 * peak_abs(lg_buf[1], 0, LG_MS(4)));
 }
 
+/* 6. fm_engine_render_add, for a program that plays the engine through its own output (#500), lands them too: rendered
+ * for 5 ms between the load and the first note, that note is as with the glide off */
+TT_TEST(a_load_rendered_by_render_add_lands_the_settings)
+{
+    static int32_t mix[LG_MS(5) * 2];
+    uint32_t t;
+    for (t = 0; t < PATCH_COUNT; t++) {
+        int n;
+        for (n = 0; n < 2; n++) {
+            fm_engine_init(&lg_eng, LG_RATE, 4);
+            lg_load(t, n, LG_CALL_FIRST);
+            fm_engine_render_add(&lg_eng, mix, LG_MS(5));
+            fm_engine_note_on(&lg_eng, 60, 100);
+            fm_engine_render(&lg_eng, lg_buf[n], LG_LEN);
+        }
+        TT_CHECK(memcmp(lg_buf[0], lg_buf[1], sizeof lg_buf[0]) == 0);
+    }
+}
+
 static void run_load_glide_tests(void)
 {
     TT_RUN(the_first_note_after_a_load_starts_at_the_patchs_own_settings);
@@ -171,4 +190,5 @@ static void run_load_glide_tests(void)
     TT_RUN(a_low_resonance_is_there_when_the_first_note_starts);
     TT_RUN(a_load_under_a_sounding_note_still_glides);
     TT_RUN(a_setting_turned_after_a_load_glides);
+    TT_RUN(a_load_rendered_by_render_add_lands_the_settings);
 }

@@ -105,6 +105,13 @@ class StageTest(unittest.TestCase):
             HP, HP + "    {FM_PARAM_OSC_SYNC, 1},\n    {FM_PARAM_OSC_RING, 1},\n"
             "    {FM_PARAM_OSC2_LEVEL, 0},\n    {FM_PARAM_OSC_MIX_ENV, 1000},\n"))
 
+    def test_off_is_mix_with_the_short_release_patch_on(self):
+        self.stage("off")
+        self.assertEqual(self.read(CPU_TEST), self.orig(CPU_TEST).replace(
+            HP, HP + "    {FM_PARAM_OSC_SYNC, 1},\n    {FM_PARAM_OSC_RING, 1},\n"
+            "    {FM_PARAM_OSC2_LEVEL, 0},\n    {FM_PARAM_OSC_MIX_ENV, 1000},\n").replace(
+            "    t->off = 0;\n", "    t->off = 1;                               /* the short release row */\n"))
+
     def test_mix_s_step_f_moves_every_voice_s_mix_in_every_block(self):
         for d in ("engine", "firmware"):
             shutil.copytree(os.path.join(ROOT, d), os.path.join(self.d, d), dirs_exist_ok=True)

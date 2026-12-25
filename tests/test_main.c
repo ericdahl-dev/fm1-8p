@@ -14,12 +14,16 @@
 #error "fm1_8p.h must not include engine/chorus.h"
 #endif
 
+/* The filter a sample at a time, which the engine no longer has: the tests' reference. */
+#include "filter_sample.c"
+
 #include "test_engine.c"
 #include "test_host.c"
 #include "test_poly.c"
 #include "test_last_voice.c"
 #include "test_steal.c"
 #include "test_env_carry.c"
+#include "test_env_gain.c"
 #include "test_load_filter.c"
 #include "test_load_glide.c"
 #include "test_unison.c"
@@ -29,6 +33,7 @@
 #include "test_chorus.c"
 #include "test_lfo.c"
 #include "test_mod.c"
+#include "test_lfo_delay.c"
 #include "test_wheel.c"
 #include "test_vcf_lfo.c"
 #include "test_mod_dest.c"
@@ -84,6 +89,7 @@ int main(void)
     run_sync_start_tests();
     run_render_add_tests();
     run_env_carry_tests();
+    run_env_gain_tests();
     run_load_filter_tests();
     run_load_glide_tests();
     run_unison_tests();
@@ -93,6 +99,7 @@ int main(void)
     run_chorus_tests();
     run_lfo_tests();
     run_mod_tests();
+    run_lfo_delay_tests();
     run_wheel_tests();
     run_vcf_lfo_tests();
     run_mod_dest_tests();
