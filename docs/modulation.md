@@ -239,7 +239,8 @@ wheel does (measured 2026-12-24, #502; the JX-8P has no wheel):
 
 - it is always a triangle, whatever `lfo_wave` is, at the patch's LFO rate and
   phase (its phase on PG-8X is not measured);
-- it ignores the LFO's delay and fade-in, so it works from the note's start;
+- it ignores the LFO's delay and fade-in, so it works from the note's first
+  control tick;
 - its depth is `wheel_pitch_cents` in proportion to CC 1, on top of the
   patch's own vibrato, and works with that at 0.
 
@@ -296,7 +297,9 @@ all voices (one multiply during the fade), and per sounding voice two
 2^x quartic (five multiplies) and one multiply per oscillator, and for a
 pulse oscillator the clamp and the Newton reciprocal (five multiplies).
 Velocity adds nothing per sample (one multiply per note on and per sustain
-change, for the sustain target). No divides on the tick.
+change, for the sustain target). No divides on the tick, but for the mod
+wheel's vibrato: while the wheel is up its depth is worked out once or twice
+a tick for the whole engine, two 32-bit divides by constants each time.
 
 Measured with `make bench` (`host/bench.c`, the FM-1 CPU test's held chord
 at 6 voices, 256-frame blocks) on an Intel i5-8350U desktop. The modulated

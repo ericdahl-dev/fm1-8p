@@ -166,7 +166,8 @@ void fm_engine_note_off(fm_engine *e, uint8_t note);
  * MIDI control change (controller and value 0..127). Handled: 64
  * (sustain pedal, down at 64 or more), 120 (all sound off: silence now)
  * and 123 (all notes off: release every note, even those the pedal
- * holds). Others are ignored; the mod wheel comes in a later slice.
+ * holds); 1 is the mod wheel (docs/modulation.md) and 121 puts it down.
+ * Others are ignored.
  */
 void fm_engine_controller(fm_engine *e, uint8_t controller, uint8_t value);
 

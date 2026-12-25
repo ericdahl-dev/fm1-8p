@@ -29,7 +29,7 @@ static int32_t wh_route(const fm_engine *e, unsigned dest)
     return e->mod.routes.depth[FM_MOD_SRC_LFO][dest];
 }
 
-/* The pitch offset voice 0 plays at, in 1/65536 octaves: 65536 is 1200 cents. */
+/* The offset voice 0 plays at; for a pitch in 1/65536 octaves: 65536 is 1200 cents. */
 static int32_t wh_pitch(const fm_engine *e, unsigned dest)
 {
     return fm_mod_get(&e->voices[0].mod, dest);
@@ -276,8 +276,61 @@ TT_TEST(wheel_plays_a_triangle_whatever_the_lfo_wave)
 TT_TEST(wheel_move_does_not_depend_on_the_block_size) { wh_block_sizes(30); }
 TT_TEST(wheel_vibrato_alone_does_not_depend_on_the_block_size) { wh_block_sizes(0); }
 
+/* Nor for its fade-in: 0.25 s in, a 100 ms delay is three quarters of the way through it. */
+TT_TEST(wheel_is_at_full_during_the_lfo_fade_in)
+{
+    wh_setup(&wh_a);
+    fm_engine_set_param(&wh_a, FM_PARAM_LFO_DELAY_MS, 100);
+    fm_engine_set_param(&wh_a, FM_PARAM_WHEEL_PITCH_CENTS, 1200);
+    fm_engine_controller(&wh_a, 1, 127);
+    wh_note_at_the_top(&wh_a);
+    TT_CHECK_NEAR(wh_pitch(&wh_a, FM_MOD_PITCH1), 65536, 656);
+}
+
+/* Every note of a chord has the same vibrato. */
+TT_TEST(wheel_reaches_every_voice)
+{
+    wh_setup(&wh_a);
+    fm_engine_set_param(&wh_a, FM_PARAM_WHEEL_PITCH_CENTS, 1200);
+    fm_engine_controller(&wh_a, 1, 127);
+    fm_engine_note_on(&wh_a, 64, 100);
+    wh_note_at_the_top(&wh_a);
+    TT_CHECK_NEAR(fm_mod_get(&wh_a.voices[0].mod, FM_MOD_PITCH1), 65536, 656);
+    TT_CHECK_NEAR(fm_mod_get(&wh_a.voices[1].mod, FM_MOD_PITCH1), 65536, 656);
+}
+
+/* The vibrato's depth is in proportion to CC 1: at 32 of 127, 302 of 1200 cents. */
+TT_TEST(wheel_part_way_is_that_share_of_the_vibrato)
+{
+    wh_setup(&wh_a);
+    fm_engine_set_param(&wh_a, FM_PARAM_WHEEL_PITCH_CENTS, 1200);
+    fm_engine_controller(&wh_a, 1, 32);
+    wh_note_at_the_top(&wh_a);
+    TT_CHECK_NEAR(wh_pitch(&wh_a, FM_MOD_PITCH1), 16493, 165);
+}
+
+/* The wheel's pulse width and cutoff follow the patch's wave: a 1 Hz square is at full 1/16 s in, where the
+ * triangle is a quarter of the way up. */
+TT_TEST(wheel_pulse_width_and_cutoff_follow_the_lfo_wave)
+{
+    wh_setup(&wh_a);
+    fm_engine_set_param(&wh_a, FM_PARAM_LFO_WAVE, FM_LFO_SQUARE);
+    fm_engine_set_param(&wh_a, FM_PARAM_LFO_RATE_CENTIHZ, 100);
+    fm_engine_set_param(&wh_a, FM_PARAM_WHEEL_PW_PCT, 30);
+    fm_engine_set_param(&wh_a, FM_PARAM_WHEEL_CUTOFF_CENTS, 1200);
+    fm_engine_controller(&wh_a, 1, 127);
+    fm_engine_note_on(&wh_a, 57, 100);
+    fm_engine_render(&wh_a, wh_buf_a, WH_RATE / 16);
+    TT_CHECK_EQ(wh_pitch(&wh_a, FM_MOD_PW), 30 * 42949673);
+    TT_CHECK_EQ(wh_pitch(&wh_a, FM_MOD_CUTOFF), 1200);
+}
+
 static void run_wheel_tests(void)
 {
+    TT_RUN(wheel_is_at_full_during_the_lfo_fade_in);
+    TT_RUN(wheel_reaches_every_voice);
+    TT_RUN(wheel_part_way_is_that_share_of_the_vibrato);
+    TT_RUN(wheel_pulse_width_and_cutoff_follow_the_lfo_wave);
     TT_RUN(wheel_back_down_leaves_the_pitch_where_it_was);
     TT_RUN(wheel_works_on_a_release);
     TT_RUN(wheel_pulse_width_and_cutoff_wait_for_the_lfo_delay);
