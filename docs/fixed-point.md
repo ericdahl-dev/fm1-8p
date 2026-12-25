@@ -53,6 +53,16 @@ reciprocal of each increment in place of the divide cost more CPU than it
 saved in fm1-emu (#263), but fm1-emu has no measured cost for the 64-by-32
 divide, so what the divide costs on the FM-1 is still open.
 
+On a 32-bit host with no 64-by-32 divide instruction (32-bit ARM, where it is
+a call to `__aeabi_uldivmod`), build with `-DFM_BLEP_DIV32`: the saw's
+polyBLEP then takes the same x from one 32-bit divide and a short correction
+loop (`blep_x`, long division by a two-digit divisor in base 2^16),
+bit for bit the 64-bit quotient (#262). The FM-1's build does not define it
+and is unchanged: its divide is one instruction. The tests build
+`engine/osc.c` both ways and play one against the other
+(`tests/osc_div32.c`). The sync restart's two divides, once an osc1 cycle,
+stay 64 bits wide either way.
+
 Every divisor is non-zero by construction, because division by zero does not
 trap on pi32v2; it returns garbage:
 

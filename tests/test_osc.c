@@ -6,6 +6,7 @@
  */
 #include "../engine/fm1_8p.h"
 #include "../engine/osc.h"
+#include "osc_div32.h"
 
 /* Sets up a held note on osc1 alone (osc2 at level 0). */
 static void osc_init(void)
@@ -3213,6 +3214,164 @@ TT_TEST(cross_mod_by_a_saw_bends_osc2_as_before)
     TT_CHECK_EQ(bad, 0);
 }
 
+/* xorshift32, the tests' own. */
+static uint32_t d32_rand(uint32_t *s)
+{
+    *s ^= *s << 13; *s ^= *s >> 17; *s ^= *s << 5;
+    return *s;
+}
+
+/*
+ * The polyBLEP's quotient by a 32-bit divide (FM_BLEP_DIV32, #262) is the
+ * 64-by-32 one, floor(n * 2^16 / d), for every n < d: at the divisors'
+ * ends and around each power of two and each 16-bit boundary, with n at
+ * both ends, next to each multiple of d / 2^16 (where the quotient steps)
+ * and at random.
+ */
+TT_TEST(blep_quotient_by_a_32_bit_divide_is_the_64_bit_one)
+{
+    uint32_t s = 1, k, bad = 0, n_checked = 0;
+    for (k = 0; k < 3000000u; k++) {
+        uint32_t d, n, j;
+        uint32_t r = d32_rand(&s), r2 = d32_rand(&s);
+        switch (k % 6u) {
+        case 0: d = (1u << (r % 32u)) + (r2 % 5u) - 2u; break;      /* around 2^i */
+        case 1: d = r >> (r2 % 32u); break;                          /* every size */
+        case 2: d = (r & 0xFFFF0000u) + (r2 % 5u) - 2u; break;       /* low half near 0 */
+        case 3: d = r | 0xFFFFu; break;                              /* low half full */
+        case 4: d = FM_OSC_MAX_INC - (r % 3u); break;
+        default: d = 0xFFFFFFFFu - (r % 70000u); break;
+        }
+        if (d == 0) d = 1;
+        for (j = 0; j < 4; j++) {
+            uint32_t r3 = d32_rand(&s), got;
+            uint64_t want;
+            switch ((k / 6u + j) % 5u) {
+            case 0: n = r3 % d; break;
+            case 1: n = r3 % 3u; break;
+            case 2: n = d - 1u - r3 % 3u; break;
+            case 3: /* next to where the quotient steps: q d / 2^16, q random */
+                n = (uint32_t)(((uint64_t)(r3 >> 16) * d) >> 16) + (r3 & 3u) - 1u; break;
+            default: n = d >> (r3 % 32u); break;
+            }
+            if (n >= d) n = d - 1u;
+            want = ((uint64_t)n << 16) / d;
+            got = d32_blep_x(n, d);
+            n_checked++;
+            if (got != (uint32_t)want && bad++ < 3)
+                printf("  n %u d %u: %u, not %u\n", (unsigned)n, (unsigned)d, (unsigned)got, (unsigned)want);
+        }
+    }
+    TT_CHECK_EQ(bad, 0);
+    TT_CHECK(n_checked == 12000000u);
+}
+
+/*
+ * A pair built with FM_BLEP_DIV32 plays what the default build plays, samples
+ * and state alike (#262): every wave on both oscillators (noise too), sync,
+ * ring, cross-mod from under 0 to over full, pitches from the lowest
+ * increments to the highest, widths, levels (0 too), pitch and pulse-width
+ * modulation, a sample at a time, in chunks and gliding, with settings
+ * changed between chunks.
+ */
+TT_TEST(a_pair_with_the_32_bit_quotient_plays_the_same)
+{
+    static const int32_t depths[] = { 0, 1, -1, FM_OSC_LEVEL_FULL / 2, FM_OSC_LEVEL_FULL - 1, FM_OSC_LEVEL_FULL,
+                                      -FM_OSC_LEVEL_FULL, INT32_MAX, INT32_MIN, 12345678, FM_OSC_LEVEL_FULL / 64 };
+    static const uint32_t incs[] = { 1u, 2u, 3u, 0xFFFFu, 0x10000u, 0x10001u, 0x3FFFFFFFu, 0x40000000u,
+                                     0x40000001u, FM_OSC_MAX_INC - 1u, FM_OSC_MAX_INC };
+    static const uint32_t rates[] = { 44100u, 48000u, 32000u, 96000u };
+    static fm_osc_pair p, q;
+    static int32_t a[512], b[512];
+    uint32_t s = 262, run, bad = 0, xmod_runs = 0, raw_runs = 0, samples = 0;
+    for (run = 0; run < 6000u; run++) {
+        uint32_t r = d32_rand(&s), rate = rates[r % 4u], seg;
+        uint8_t w;
+        int32_t pitch = (int32_t)(d32_rand(&s) % (uint32_t)(FM_OSC_MAX_PITCH + (8 << 16))) - (4 << 16);
+        int32_t depth = (r >> 2) % 3u ? depths[(r >> 4) % (sizeof depths / sizeof depths[0])] : 0;
+        memset(&p, 0, sizeof p);
+        memset(&q, 0, sizeof q);
+        fm_osc_pair_reset(&p, r);
+        d32_fm_osc_pair_reset(&q, r);
+#define D32_BOTH(call_p, call_q) do { call_p; call_q; } while (0)
+        for (w = 0; w < 2; w++) {
+            uint8_t wave = (uint8_t)(d32_rand(&s) % FM_WAVE_COUNT);
+            int32_t pct = (int32_t)(d32_rand(&s) % 104u) - 2;
+            int32_t cents = (int32_t)(d32_rand(&s) % 7201u) - 3600;
+            int32_t lv = d32_rand(&s) % 5u ? (int32_t)(d32_rand(&s) % ((uint32_t)FM_OSC_LEVEL_FULL + 1u)) : 0;
+            if (d32_rand(&s) % 4u == 0) lv = FM_OSC_LEVEL_FULL;
+            D32_BOTH(fm_osc_pair_set_wave(&p, w, wave), d32_fm_osc_pair_set_wave(&q, w, wave));
+            D32_BOTH(fm_osc_pair_set_width(&p, w, pct), d32_fm_osc_pair_set_width(&q, w, pct));
+            D32_BOTH(fm_osc_pair_set_tune(&p, w, cents, pitch, rate), d32_fm_osc_pair_set_tune(&q, w, cents, pitch, rate));
+            D32_BOTH(fm_osc_pair_set_level(&p, w, lv), d32_fm_osc_pair_set_level(&q, w, lv));
+        }
+        D32_BOTH(fm_osc_pair_set_pitch(&p, pitch, rate), d32_fm_osc_pair_set_pitch(&q, pitch, rate));
+        D32_BOTH(fm_osc_pair_set_sync(&p, (uint8_t)((r >> 8) & 1u)), d32_fm_osc_pair_set_sync(&q, (uint8_t)((r >> 8) & 1u)));
+        D32_BOTH(fm_osc_pair_set_ring(&p, (uint8_t)((r >> 9) % 3u == 0)), d32_fm_osc_pair_set_ring(&q, (uint8_t)((r >> 9) % 3u == 0)));
+        D32_BOTH(fm_osc_pair_set_xmod(&p, depth), d32_fm_osc_pair_set_xmod(&q, depth));
+        if (p.xmod) xmod_runs++;
+        if ((r >> 12) % 4u == 0) { /* raw increments, the ends among them, and any phase */
+            for (w = 0; w < 2; w++) {
+                uint32_t rr = d32_rand(&s);
+                uint32_t inc = rr & 1u ? incs[(rr >> 1) % (sizeof incs / sizeof incs[0])]
+                                       : (d32_rand(&s) >> ((rr >> 8) % 32u)) % FM_OSC_MAX_INC + 1u;
+                D32_BOTH(fm_osc_set_inc(&p.osc[w], inc), d32_fm_osc_set_inc(&q.osc[w], inc));
+                p.osc[w].phase = q.osc[w].phase = rr & 2u ? d32_rand(&s) : 0u - (d32_rand(&s) % 4u) * inc;
+            }
+            raw_runs++;
+        }
+        for (seg = 0; seg < 6u; seg++) {
+            uint32_t rs = d32_rand(&s), n = rs % 512u + 1u, i;
+            switch ((rs >> 10) % 4u) {
+            case 0:
+                for (i = 0; i < n; i++) { a[i] = fm_osc_pair_next(&p); b[i] = d32_fm_osc_pair_next(&q); }
+                break;
+            case 1: {
+                int32_t step = (int32_t)(d32_rand(&s) % 200001u) - 100000;
+                int ra, rb;
+                n = n % FM_OSC_GLIDE_MAX + 2u;
+                if (n > FM_OSC_GLIDE_MAX) n = FM_OSC_GLIDE_MAX;
+                ra = fm_osc_pair_render_glide(&p, a, n, step);
+                rb = d32_fm_osc_pair_render_glide(&q, b, n, step);
+                if (ra != rb) bad++;
+                if (!ra) n = 0;
+                break;
+            }
+            default:
+                fm_osc_pair_render(&p, a, n);
+                d32_fm_osc_pair_render(&q, b, n);
+                break;
+            }
+            samples += n;
+            if ((n && memcmp(a, b, n * sizeof a[0])) || memcmp(&p, &q, sizeof p)) {
+                if (bad++ < 3)
+                    printf("  run %u seg %u: waves %u %u sync %u ring %u xmod %d incs %u %u differ\n", (unsigned)run,
+                           (unsigned)seg, p.wave[0], p.wave[1], p.sync, p.ring, (int)p.xmod, (unsigned)p.osc[0].inc,
+                           (unsigned)p.osc[1].inc);
+                break;
+            }
+            /* between chunks: the mods move, and now and then the cross-mod depth */
+            if (rs & 0x100000u) {
+                int32_t o1 = (int32_t)(d32_rand(&s) % 131073u) - 65536, o2 = (int32_t)(d32_rand(&s) % 262145u) - 131072;
+                int32_t pw = (int32_t)d32_rand(&s) / 4;
+                D32_BOTH(fm_osc_pair_set_pitch_mod(&p, o1, o2), d32_fm_osc_pair_set_pitch_mod(&q, o1, o2));
+                D32_BOTH(fm_osc_pair_set_pw_mod(&p, pw), d32_fm_osc_pair_set_pw_mod(&q, pw));
+            }
+            if ((rs & 0x600000u) == 0x600000u) {
+                int32_t dp = depths[(rs >> 24) % (sizeof depths / sizeof depths[0])];
+                D32_BOTH(fm_osc_pair_set_xmod(&p, dp), d32_fm_osc_pair_set_xmod(&q, dp));
+            }
+        }
+#undef D32_BOTH
+    }
+    printf("    %u runs (%u with cross-mod, %u at raw increments), %u samples: %u differ\n", (unsigned)run,
+           (unsigned)xmod_runs, (unsigned)raw_runs, (unsigned)samples, (unsigned)bad);
+    TT_CHECK_EQ(bad, 0);
+    TT_CHECK(xmod_runs > 1500u);
+    TT_CHECK(raw_runs > 1000u);
+    TT_CHECK(samples > 3000000u);
+}
+
 static void run_osc_tests(void)
 {
     TT_RUN(ring_leaves_no_dc_at_any_level);
@@ -3311,4 +3470,6 @@ static void run_osc_tests(void)
     TT_RUN(synced_pair_render_matches_next_with_osc1_wrapping_at_chunk_edges);
     TT_RUN(ringed_pair_render_matches_next_with_osc1_wrapping_at_chunk_edges);
     TT_RUN(ringed_pair_render_matches_next_when_sync_goes_off);
+    TT_RUN(blep_quotient_by_a_32_bit_divide_is_the_64_bit_one);
+    TT_RUN(a_pair_with_the_32_bit_quotient_plays_the_same);
 }

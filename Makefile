@@ -89,9 +89,13 @@ bench-full: $(BENCH)
 	./$(BENCH) -w full
 
 # Tests may use double and libm (never the engine itself).
-$(BUILD)/run-tests: tests/test_main.c $(wildcard tests/*.h tests/test_*.c) tests/filter_oracle.c $(ENGINE_OBJ) $(HOST_OBJ) $(BENCH_OBJ) $(FW_OBJ)
+# tests/osc_div32.o is engine/osc.c once more, built with FM_BLEP_DIV32 under d32_ names (#262): the
+# tests play it against the default build.
+$(BUILD)/tests/osc_div32.o: engine/osc.c tests/osc_div32.h
+
+$(BUILD)/run-tests: tests/test_main.c $(wildcard tests/*.h tests/test_*.c) tests/filter_oracle.c $(BUILD)/tests/osc_div32.o $(ENGINE_OBJ) $(HOST_OBJ) $(BENCH_OBJ) $(FW_OBJ)
 	$(CC) $(STD) -Wall -Wextra -Werror -Wno-unused-function $(CFLAGS) \
-		tests/test_main.c $(ENGINE_OBJ) $(HOST_OBJ) $(BENCH_OBJ) $(FW_OBJ) -lm -o $@.tmp && mv $@.tmp $@
+		tests/test_main.c $(BUILD)/tests/osc_div32.o $(ENGINE_OBJ) $(HOST_OBJ) $(BENCH_OBJ) $(FW_OBJ) -lm -o $@.tmp && mv $@.tmp $@
 
 # The screen's value text, pinned (#196): writes tests/ui_format_golden.h anew from the display code as
 # it is now, and prints the golden's rows that moved. With BASE=<commit>, it also lists every value whose

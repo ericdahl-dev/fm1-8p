@@ -331,6 +331,55 @@ FM_HOT static int32_t spike_at(const fm_osc_pair *p, uint8_t i, uint32_t t)
     return (int32_t)(((int64_t)e * w) >> 28) - p->sp_mean[i];
 }
 
+/*
+ * The polyBLEP's x = n / d in Q16 for n < d (so x is under 2^16): floor(n * 2^16 / d).
+ *
+ * By default one 64-by-32 divide: a single instruction on the FM-1 (pi32v2) and on 64-bit hosts.
+ * With FM_BLEP_DIV32 defined, the same quotient from one 32-by-16 divide and a correction, for 32-bit
+ * hosts where the 64-bit divide is a library call (32-bit ARM: __aeabi_uldivmod) (#262). It is long
+ * division by a two-digit divisor in base 2^16 (Knuth's algorithm D, one quotient digit):
+ * - n and d shift up together until d's top bit is set (the quotient is the same; n < d, so n keeps
+ *   its bits). d = dh 2^16 + dl, dh at least 2^15.
+ * - q = n / dh is never under the true quotient (n 2^16 / d <= n / dh), and at most 2^16 + 1
+ *   (n < d < (dh + 1) 2^16 and dh >= 2^15).
+ * - With r = n - q dh: q d > n 2^16 exactly when q dl > r 2^16. While that holds q is too big: one
+ *   off, and r grows by dh. Once r reaches 2^16 it can't hold (q dl <= (2^16 + 1)(2^16 - 1), under
+ *   2^32). So the loop leaves the largest q with q d <= n 2^16, the quotient, bit for bit: correct
+ *   however many turns it takes. With dh's top bit set they are few: none on most calls, and never
+ *   over two in 200 million pairs counted.
+ * Every product and shift fits 32 bits unsigned. d is never 0 (the callers check).
+ */
+#ifdef FM_BLEP_DIV32
+FM_HOT static inline uint32_t blep_x(uint32_t n, uint32_t d)
+{
+    uint32_t dh, dl, q, r;
+#if defined(__GNUC__) || defined(__clang__)
+    unsigned s = (unsigned)__builtin_clz(d) - (unsigned)(sizeof(unsigned) * 8u - 32u);
+    d <<= s;
+    n <<= s;
+#else
+    while (!(d & 0x80000000u)) {
+        d <<= 1;
+        n <<= 1;
+    }
+#endif
+    dh = d >> 16;
+    dl = d & 0xFFFFu;
+    q = n / dh;
+    r = n - q * dh;
+    while (r < 65536u && q * dl > (r << 16)) {
+        q--;
+        r += dh;
+    }
+    return q;
+}
+#else
+FM_HOT static inline uint32_t blep_x(uint32_t n, uint32_t d)
+{
+    return (uint32_t)(((uint64_t)n << 16) / d);
+}
+#endif
+
 /* polyBLEP rising saw at phase t with increment dt, Q8.24 (the pulse's and square's two). */
 FM_HOT static int32_t saw_at(uint32_t t, uint32_t dt)
 {
@@ -338,13 +387,13 @@ FM_HOT static int32_t saw_at(uint32_t t, uint32_t dt)
     int32_t v = (int32_t)(t ^ 0x80000000u) >> 7;
 
     /* The polyBLEP in Q16, x under 1.0 there, so x^2 fits 32 bits: 64-bit arithmetic only for the
-     * divide (#259). */
+     * divide (#259), and not even there with FM_BLEP_DIV32 (blep_x). */
     if (dt) {
         if (t < dt) { /* just after the wrap: x = t/dt in [0, 1) */
-            uint32_t x = (uint32_t)(((uint64_t)t << 16) / dt);
+            uint32_t x = blep_x(t, dt);
             v -= ((int32_t)(2u * x - ((x * x) >> 16)) - 65536) * 256; /* Q16 -> Q8.24 */
         } else if (t > 0u - dt) { /* just before: x = (1 - t)/dt */
-            uint32_t x = (uint32_t)(((uint64_t)(0u - t) << 16) / dt);
+            uint32_t x = blep_x(0u - t, dt);
             v -= ((int32_t)((x * x) >> 16) - (int32_t)(2u * x) + 65536) * 256;
         }
     }
