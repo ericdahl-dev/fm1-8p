@@ -463,6 +463,9 @@ static uint32_t chunk_plays(const fm_voice *v, uint32_t frames)
     uint32_t n = 0;
     if (v->amp_env.stage == FM_ENV_IDLE) return 0;
     if (v->amp_env.stage != FM_ENV_RELEASE) return frames;
+    /* the segment reaches the chunk's last sample or past it: the steps inside it can't land, and the one
+     * after it, if it is the chunk's last, is played whether it lands or not. No copy, no walk. */
+    if (v->amp_env.seg + 1u >= frames) return frames;
     e = v->amp_env;
     while (n < frames && e.stage != FM_ENV_IDLE) {
         uint32_t k = e.seg ? e.seg : 1u;
