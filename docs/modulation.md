@@ -9,7 +9,7 @@ in [fixed-point.md](fixed-point.md); voices, stealing and unison in
 | --- | --- | --- | --- |
 | `lfo_wave` | 0..3 | 0 | 0 triangle, 1 saw (rising), 2 square, 3 random (sample and hold) |
 | `lfo_rate_centihz` | 1..3000 | 500 | rate in hundredths of a hertz: 0.01 Hz to 30 Hz (5 Hz) |
-| `lfo_delay_ms` | 0..5000 | 0 | after a note starts, the LFO is held at zero this long, then fades in over twice as long |
+| `lfo_delay_ms` | 0..5000 | 0 | after a note starts with no key down, the LFO is held at zero this long for every voice, then fades in over twice as long |
 | `lfo_pitch_cents` | 0..1200 | 0 | pitch depth (vibrato) at full LFO, each way: osc 1's, and osc 2's while `lfo_pitch_osc2_cents` is -1 |
 | `lfo_pitch_osc2_cents` | -1..1200 | -1 | osc 2's own vibrato depth; -1 takes `lfo_pitch_cents` |
 | `pitch_env_osc1_cents` | -3200..3200 | 0 | osc 1's pitch at full envelope, signed (the pitch envelope, #58) |
@@ -18,6 +18,8 @@ in [fixed-point.md](fixed-point.md); voices, stealing and unison in
 | `pitch_env_dyna` | 0..3 | 0 | DYNAMICS: 0 off, 1..3 scale the depth by velocity (`engine/dyna.c`) |
 | `lfo_pw_pct` | 0..49 | 0 | pulse width depth at full LFO, in percent of a cycle, each way |
 | `lfo_cutoff_cents` | 0..5600 | 0 | cutoff depth at full LFO, each way, in the filter envelope's cents (the VCF LFO, #172; the converter takes 43 a step, fitted to PG-8X 2.0.13) |
+| `wheel_pitch_cents` | 0..1200 | 50 | the mod wheel at full adds a vibrato this deep to both oscillators ([below](#the-mod-wheel)) |
+| `wheel_pw_pct` | 0..49 | 0 | the mod wheel at full adds this to `lfo_pw_pct`, at most 49 in all |
 | `wheel_cutoff_cents` | 0..5600 | 0 | the mod wheel at full adds this to `lfo_cutoff_cents` (#172; 0: the JX-8P has no wheel) |
 | `amp_velocity_pct` | 0..100 | 0 | how much velocity sets the level: 0 ignores it, 100 follows the full curve |
 | `amp_gate` | 0..1 | 0 | 1: the VCA is a gate (VCA MODE GATE, #63), up in about 1.5 ms (PG-8X's fastest attack, #274) and down with a 0.6 ms time constant; the `amp_*` settings then run envelope 2 apart from it |
@@ -29,17 +31,14 @@ does not set them renders byte-identical to an engine without this module
 render). The LFO reaches the cutoff with `lfo_cutoff_cents` (#172), summed
 with the filter envelope's amount before the cutoff curve.
 
-## One LFO, a delay per voice
+## One LFO, one delay
 
 There is **one LFO for the whole engine**, free-running from
-`fm_engine_init` (no key trigger), and **each voice has its own delay and
-fade-in**. That is how the classic two-oscillator polys of the mid-80s
-behave: every voice wobbles in step, so a chord's vibrato or PWM moves as one
-instead of beating, and a note played later still gets its own slow onset.
-With key trigger off, separate per-voice LFOs would all run in step anyway, so
-one LFO gives the same sound for one LFO's cost; only the delay and fade
-(a counter and a level per voice) need to be per voice. The random wave is
-shared too: every voice takes the same new level each cycle.
+`fm_engine_init` (no key trigger), and **one delay and fade-in for all
+voices**, as PG-8X 2.0.13 has (#501). Every voice wobbles in step at the same
+depth, so a chord's vibrato or PWM moves as one instead of beating, and a
+note added to a held chord joins its vibrato. The random wave is shared too:
+every voice takes the same new level each cycle.
 
 A per-voice, key-triggered LFO (each note starting its own phase) would be
 an extra parameter later; its cost would be one LFO step per voice per tick
@@ -62,9 +61,9 @@ and only advance the LFO and the tick count, without visiting the voices.
 That keeps the default patch's cost where it was before the LFO existed.
 Once a depth is set (and for one tick after it goes back to 0, to clear the
 offsets) the chunks stop at every tick again. "A depth is set" is one
-query, `fm_mod_source_routed` (the LFO reaches any destination), asked by
-both the tick and the chunk split, so a new LFO destination needs no change
-there.
+query, `mod_routed` (the LFO or the pitch envelope reaches any destination, or
+the mod wheel's vibrato is up), asked by both the tick and the chunk split, so
+a new LFO destination needs no change there.
 `block_size_does_not_change_output_as_depths_come_and_go` turns the depths
 on and off mid-note and checks blocks of 1, 31, 100 and 4096 frames still
 render byte for byte the same.
@@ -94,9 +93,9 @@ count within one cycle.
 
 ## Delay and fade-in
 
-When a voice starts a note from silence (from idle), and when a stolen voice
-starts its new note (as PG-8X 2.0.13's does, measured 2026-11-20, #312), its
-LFO level drops to zero and is held there for `lfo_delay_ms`, then rises
+A note played **with no key down** starts the delay for every voice: the LFO's
+level drops to zero at the next control tick, for the notes still ringing too,
+and is held there for `lfo_delay_ms`, then rises
 in a straight line to full over twice `lfo_delay_ms`, so it is full at three
 times the delay. That is PG-8X 2.0.13's shape (measured 2026-11-26, #384: the
 depth leaves zero at b/127 s and is full at about three times that, read
@@ -105,17 +104,28 @@ are 2 and 2.8 times the delay; the same at LFO rates of 0.61, 4.04 and
 8.86 Hz, and on the filter LFO as on pitch). With a delay of 0 the
 LFO is at full depth at once. The delay is counted in ticks (rounded down),
 the fade step is `2^30 / (2 x delay_ticks)`, both computed when the parameter is
-set, so the tick has no divide. A voice keeps the tick its delay started at,
+set, so the tick has no divide. The engine keeps the tick the delay started at,
 not a running counter, so ticks without modulation have nothing to count.
 The start is the first tick after the note starts, even while every depth
 is 0: a depth set later finds the delay already running, or over
 (`lfo_delay_counts_from_the_note_even_with_no_depth_set`).
 
-A note restruck while its voice still sounds (the same note again in poly, a
-unison retrigger) and a unison
-legato return do not restart the delay: the vibrato and pulse width carry on
-from where they are, so the pitch never jumps by up to the full depth in one
-sample. `restriking_a_sounding_note_keeps_its_vibrato` restrikes a note at
+A note played **while a key is down** leaves the delay alone and joins at the
+depth the others are at, also when it steals a voice, and in unison. "Down"
+goes by voice, as measured on PG-8X 2.0.13 (2026-12-24, #501): a sounding
+voice whose key is down. These don't count:
+
+- a note held only by the pedal;
+- a key whose voice was stolen;
+- a note let go and still ringing, the same key's too.
+
+So all notes off, all sound off or a patch load leaves nothing down, and the
+next note starts the delay. A unison legato return is no new key and starts
+nothing. `tests/test_lfo_delay.c` has a test for each case.
+
+A note restruck with its key still down keeps its vibrato where it is, so the
+pitch never jumps by up to the full depth in one sample.
+`restriking_a_sounding_note_keeps_its_vibrato` restrikes a note at
 the top of a one-octave vibrato and checks the pitch stays there.
 
 `lfo_delay_holds_modulation_at_zero_then_fades_it_in_over_twice_the_delay`
@@ -135,7 +145,7 @@ merging them would move one or the other and change the output (see #68).
 Every route goes through one summing point per voice, `engine/mod.h`:
 each source times its route depth, added up per destination and held at
 the int32 limits rather than wrapping. The sources are the LFO (after the
-voice's delay and fade, set every control tick), the note's velocity
+shared delay and fade, set every control tick), the note's velocity
 (its level from `amp_velocity_pct` and the curve below, set when the note
 starts), envelope 1 (the filter envelope's level) and envelope 2 (the amp
 envelope's level as a share of the note's peak; with `amp_gate`, #63, the
@@ -222,6 +232,24 @@ has no divide. With a depth of 0 the exact gain is kept, byte for byte.
 LFO at 30 % moves a 50 % pulse to 80 % and 20 % duty within 1 %, at the same
 peak level.
 
+## The mod wheel
+
+CC 1 plays a **vibrato of its own** on both oscillators, as PG-8X 2.0.13's
+wheel does (measured 2026-12-24, #502; the JX-8P has no wheel):
+
+- it is always a triangle, whatever `lfo_wave` is, at the patch's LFO rate and
+  phase (its phase on PG-8X is not measured);
+- it ignores the LFO's delay and fade-in, so it works from the note's first
+  control tick;
+- its depth is `wheel_pitch_cents` in proportion to CC 1, on top of the
+  patch's own vibrato, and works with that at 0.
+
+`wheel_pw_pct` and `wheel_cutoff_cents` are different: they deepen the patch's
+own LFO, so they follow its wave and wait for its delay. A move of the wheel
+is smoothed over 16 control ticks. CC 121 puts the wheel down (PG-8X ignores
+that message). With the wheel at 0 the output is the same byte for byte.
+`tests/test_wheel.c` has a test for each of these.
+
 ## Velocity
 
 Velocity (MIDI 1..127; 0 is a note off) sets the **amp envelope's peak**:
@@ -263,13 +291,15 @@ filter.
 ## Cost
 
 Per control tick (every 32 samples), for the whole engine: one LFO step.
-Only while a depth is set, per sounding voice per tick: the delay and fade
-from its start tick (one multiply during the fade), two 32-by-32 multiplies
-into 64 bits (pitch and width depth), and only when an offset changes, the
+Only while a depth is set: the delay and fade from their start tick, once for
+all voices (one multiply during the fade), and per sounding voice two
+32-by-32 multiplies into 64 bits (pitch and width depth), and only when an offset changes, the
 2^x quartic (five multiplies) and one multiply per oscillator, and for a
 pulse oscillator the clamp and the Newton reciprocal (five multiplies).
 Velocity adds nothing per sample (one multiply per note on and per sustain
-change, for the sustain target). No divides on the tick.
+change, for the sustain target). No divides on the tick, but for the mod
+wheel's vibrato: while the wheel is up its depth is worked out once or twice
+a tick for the whole engine, two 32-bit divides by constants each time.
 
 Measured with `make bench` (`host/bench.c`, the FM-1 CPU test's held chord
 at 6 voices, 256-frame blocks) on an Intel i5-8350U desktop. The modulated
@@ -291,8 +321,7 @@ about 7 to 14 % of a pulse voice. The FM-1 CPU test (`firmware/`) runs the
 default patch, so its numbers do not change; timing the modulated case on
 the device is for the CPU test's next round (#13).
 
-Memory: each voice grows by 40 bytes (its LFO start tick, offsets and
-velocity peak; the oscillator pair's unmodulated increments and offsets; the
+Memory: each voice grows by 36 bytes (its offsets and velocity peak; the oscillator pair's unmodulated increments and offsets; the
 envelope's peak and sustain target), and `fm_engine` holds the LFO (20
 bytes), its routing (16) and two tick counters. That made `fm_engine` 4056
 bytes, 392 more than before; with the filter (#7) and sync and cross-mod (#6) it is 5252. Nothing is allocated and the render path

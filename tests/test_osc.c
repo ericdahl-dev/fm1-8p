@@ -1679,6 +1679,112 @@ TT_TEST(sync_off_drops_the_restart_correction)
 }
 
 /*
+ * SYNC does nothing while osc2 plays noise, as on PG-8X 2.0.13 (#498: SYNC 1 there is byte-identical to sync
+ * off, and SYNC 2 to the ring alone). Two pairs alike but for SYNC, with the ring off or on: the same
+ * samples, one at a time and in blocks. The setting is kept: with osc2 on a saw again it is the pair synced
+ * all along from the first restart on.
+ */
+static void sync_noise_pair(fm_osc_pair *p, uint8_t sync, uint8_t ring, int sync_first)
+{
+    fm_osc_pair_reset(p, 1);
+    fm_osc_pair_set_wave(p, 0, FM_WAVE_SQUARE);
+    if (sync_first) fm_osc_pair_set_sync(p, sync);
+    fm_osc_pair_set_wave(p, 1, FM_WAVE_NOISE);
+    fm_osc_pair_set_ring(p, ring);
+    fm_osc_pair_set_level(p, 1, FM_OSC_LEVEL_FULL);
+    if (!sync_first) fm_osc_pair_set_sync(p, sync);
+    fm_osc_pair_set_pitch(p, 57 << 16, 48000);
+}
+
+TT_TEST(sync_does_nothing_while_osc2_plays_noise)
+{
+    static fm_osc_pair a, b;
+    int32_t oa[64], ob[64];
+    int k, i, j, same = 1;
+    for (k = 0; k < 4; k++) { /* the ring off and on, SYNC set before the wave and after it */
+        sync_noise_pair(&a, 1, (uint8_t)(k & 1), k >> 1);
+        sync_noise_pair(&b, 0, (uint8_t)(k & 1), k >> 1);
+        for (i = 0; i < 4800; i++) same &= fm_osc_pair_next(&a) == fm_osc_pair_next(&b);
+        for (i = 0; i < 100; i++) {
+            fm_osc_pair_render(&a, oa, 64);
+            fm_osc_pair_render(&b, ob, 64);
+            for (j = 0; j < 64; j++) same &= oa[j] == ob[j];
+        }
+    }
+    TT_CHECK(same);
+}
+
+/* osc1's cycles played with osc2 restarted in them: its phase at osc1's wrap is osc1's own tuning apart */
+static uint32_t restarts(fm_osc_pair *p, int samples)
+{
+    uint32_t n = 0;
+    int i;
+    for (i = 0; i < samples; i++) {
+        uint32_t t0 = p->osc[0].phase, cont = p->osc[1].phase + p->osc[1].inc;
+        (void)fm_osc_pair_next(p);
+        n += p->osc[0].phase < t0 && p->osc[1].phase != cont;
+    }
+    return n;
+}
+
+TT_TEST(sync_comes_back_when_osc2_leaves_noise)
+{
+    static fm_osc_pair p;
+    sync_noise_pair(&p, 1, 0, 1);
+    TT_CHECK_EQ(restarts(&p, 4800), 0);
+    fm_osc_pair_set_wave(&p, 1, FM_WAVE_SAW);
+    TT_CHECK(restarts(&p, 4800) >= 21);      /* 220 Hz: 22 cycles */
+    fm_osc_pair_set_wave(&p, 1, FM_WAVE_NOISE);
+    TT_CHECK_EQ(restarts(&p, 4800), 0);
+    fm_osc_pair_set_sync(&p, 0);             /* turned off meanwhile: it stays off */
+    fm_osc_pair_set_wave(&p, 1, FM_WAVE_SAW);
+    TT_CHECK_EQ(restarts(&p, 4800), 0);
+}
+
+/* The FM-1's engine is close to its RAM budget (FM_ENGINE_BUDGET_32), which only the 32-bit build checks. The
+ * pair's flags fill two words: one byte more takes a third in each of the 8 pairs, and the FM-1 build
+ * failed (#498). That build's own check is the guard; this pins the layout on the host. */
+TT_TEST(osc_pair_flags_fill_two_words)
+{
+    TT_CHECK_EQ(offsetof(fm_osc_pair, sync_after) - offsetof(fm_osc_pair, wave), 8);
+}
+
+/* osc2's wave turned to noise and back on a synced pair that sounds: the DC taken off the synced saw is right again
+ * from its first whole cycle on, at full level (osc2 a fifth up: 0.17 of full when it isn't taken off). */
+TT_TEST(synced_pair_back_from_noise_has_no_dc)
+{
+    static fm_osc_pair p;
+    double sum = 0, worst = 0;
+    int i, n = 0, whole = 0, cycles = 0;
+    fm_osc_pair_reset(&p, 1);
+    fm_osc_pair_set_level(&p, 1, FM_OSC_LEVEL_FULL);
+    fm_osc_pair_set_sync(&p, 1);
+    fm_osc_pair_set_pitch(&p, 57 << 16, 48000);
+    fm_osc_pair_set_tune(&p, 1, 7 << 16, 57 << 16, 48000);
+    for (i = 0; i < 96000; i++) {
+        uint32_t t0 = p.osc[0].phase;
+        if (i && i % 9600 == 0) {
+            fm_osc_pair_set_wave(&p, 1, (i / 9600) & 1 ? FM_WAVE_NOISE : FM_WAVE_SAW);
+            whole = 0; /* the cycle the wave turns in is part of each */
+        }
+        sum += fm_osc_pair_next(&p) / 16777216.0;
+        n++;
+        if (p.osc[0].phase < t0) {
+            if (whole && i > 9600 && p.wave[1] == FM_WAVE_SAW) {
+                cycles++;
+                if (fabs(sum / n) > worst) worst = fabs(sum / n);
+            }
+            whole = 1;
+            sum = 0;
+            n = 0;
+        }
+    }
+    printf("    synced saw back from noise: worst cycle mean %.4f of full\n", worst);
+    TT_CHECK(cycles > 100);
+    TT_CHECK(worst < 0.03);
+}
+
+/*
  * The DC taken off a synced pair follows a sync sweep (osc2 pitched up two
  * octaves over half a second, the classic sweep a pitch envelope plays):
  * each osc1 cycle's own mean stays within 0.04 of full while it moves,
@@ -3367,6 +3473,10 @@ static void run_osc_tests(void)
     TT_RUN(sync_ring_xmod_set_again_change_nothing);
     TT_RUN(ring_xmod_moved_and_back_keep_the_restart_correction);
     TT_RUN(sync_off_drops_the_restart_correction);
+    TT_RUN(sync_does_nothing_while_osc2_plays_noise);
+    TT_RUN(sync_comes_back_when_osc2_leaves_noise);
+    TT_RUN(synced_pair_back_from_noise_has_no_dc);
+    TT_RUN(osc_pair_flags_fill_two_words);
     TT_RUN(synced_dc_follows_a_sync_sweep);
     TT_RUN(synced_osc2_settles_to_no_dc_under_the_step);
     TT_RUN(synced_osc2_retuned_mid_note_has_no_dc);

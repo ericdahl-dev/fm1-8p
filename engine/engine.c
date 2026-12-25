@@ -257,7 +257,8 @@ static int32_t level_gain(const fm_engine *e, int32_t permille)
  * automation: VCA LEVEL 15.9 ms, MIX DCO-2 16.7 / 15.7, VCF FREQ 16.4 /
  * 15.9, VCF ENV, KEY and RES alike, the LFO depth about 20). From init
  * they start at PG-8X's power-on values, so a patch set before the first
- * render glides in from them, as PG-8X's renders start.
+ * render glides in from them, as PG-8X's renders start, unless the load's call
+ * lands them (glide_land, #509).
  */
 static const uint8_t glide_id[FM_GLIDE_SETTINGS] = {
     FM_PARAM_OSC1_LEVEL, FM_PARAM_OSC2_LEVEL, FM_PARAM_FILTER_CUTOFF_CENTS,
@@ -272,6 +273,10 @@ static const int16_t glide_power_on[FM_GLIDE_SETTINGS] = { 1000, 0, 14728, 0, 0,
 /* a glide steps every 4 control ticks (2.7 ms at 48 kHz, 6 steps a tau):
  * each step re-applies the settings that moved to every voice */
 #define GLIDE_TICKS 4
+/* glide_moving's bits: a setting is on its way; a patch has loaded with no
+ * voice sounding, so the next note or render puts them all there (#509) */
+#define GLIDE_MOVES 1u
+#define GLIDE_LANDS 2u
 
 /* Event-rate code kept out of its callers: inline at -O2 (the FM-1's)
  * it copied the parameter loops into each, about 700 B */
@@ -313,8 +318,9 @@ static void glide_init(fm_engine *e)
 static void apply_param(fm_engine *e, uint16_t id);
 
 /*
- * The mod wheel (#41): CC1 adds each patch's wheel amount to the LFO's
- * vibrato (both oscillators) and pulse-width depths, in proportion. A
+ * The mod wheel (#41): CC1 plays a vibrato of its own on both oscillators
+ * (wheel_depth, #502), and adds each patch's wheel amounts to the LFO's
+ * pulse-width and cutoff depths, all in proportion. A
  * move is smoothed: the wheel steps to CC1 over WHEEL_TICKS control ticks
  * (about 12 ms at 44.1 kHz), so a depth never jumps. At 0 every depth is
  * the patch's own, exactly, and nothing else changes.
@@ -322,16 +328,23 @@ static void apply_param(fm_engine *e, uint16_t id);
 #define WHEEL_FULL (127 << 8)
 #define WHEEL_TICKS 16
 
-/* The LFO's route depths: the patch's, plus the wheel's share. Pitch in
- * cents -> Q16.16 octaves (exact for multiples of 75 cents); osc 2 has its
- * own depth, or (-1) osc 1's. Pulse width in percent -> Q0.32, at most
+/* The wheel's vibrato depth where it is now, cents -> Q16.16 octaves. */
+static int32_t wheel_depth(const fm_engine *e)
+{
+    if (!e->wheel) return 0;
+    return e->params[FM_PARAM_WHEEL_PITCH_CENTS] * e->wheel / WHEEL_FULL * 65536 / 1200;
+}
+
+/* The LFO's route depths: the patch's, plus the wheel's share of the pulse
+ * width and the cutoff (those two follow the patch's wave and delay). Pitch
+ * in cents -> Q16.16 octaves (exact for multiples of 75 cents); osc 2 has
+ * its own depth, or (-1) osc 1's. Pulse width in percent -> Q0.32, at most
  * 0.49 in all. The cutoff in cents (#172): a voice it reaches is busy, so
  * its cutoff follows the LFO at the control rate (update_cutoff). */
 static void lfo_routes(fm_engine *e)
 {
     uint8_t i;
     int32_t cut;
-    int32_t add = e->params[FM_PARAM_WHEEL_PITCH_CENTS] * e->wheel / WHEEL_FULL;
     int32_t c1 = e->params[FM_PARAM_LFO_PITCH_CENTS];
     int32_t c2 = e->params[FM_PARAM_LFO_PITCH_OSC2_CENTS];
     int32_t pw = e->params[FM_PARAM_LFO_PW_PCT] +
@@ -339,9 +352,9 @@ static void lfo_routes(fm_engine *e)
     if (c2 < 0) c2 = c1;
     if (pw > 49) pw = 49;
     fm_mod_set_route(&e->mod.routes, FM_MOD_SRC_LFO, FM_MOD_PITCH1,
-                     (c1 + add) * 65536 / 1200);
+                     c1 * 65536 / 1200);
     fm_mod_set_route(&e->mod.routes, FM_MOD_SRC_LFO, FM_MOD_PITCH2,
-                     (c2 + add) * 65536 / 1200);
+                     c2 * 65536 / 1200);
     fm_mod_set_route(&e->mod.routes, FM_MOD_SRC_LFO, FM_MOD_PW,
                      pw * 42949673);
     cut = e->params[FM_PARAM_LFO_CUTOFF_CENTS] +
@@ -371,7 +384,7 @@ static void wheel_tick(fm_engine *e)
 static GLIDE_NOINLINE void glide_switch(fm_engine *e, int on)
 {
     int k;
-    e->glide_moving = (uint8_t)on;
+    e->glide_moving = (uint8_t)((e->glide_moving & GLIDE_LANDS) | (on ? GLIDE_MOVES : 0u));
     for (k = 0; k < FM_GLIDE_SETTINGS; k++) { /* osc 2's LFO depth after osc 1's, which it may follow */
         int32_t *p = &e->params[glide_id[k]];
         if (on) {
@@ -402,6 +415,21 @@ static GLIDE_NOINLINE void glide_tick(fm_engine *e)
         }
     }
     e->glide_moving = moving;
+}
+
+/* The first note or render after a patch load that found no voice sounding:
+ * every setting is where it goes, since there is no sound to click (#509).
+ * Not at the load itself: its params may come after the call. */
+static GLIDE_NOINLINE void glide_land(fm_engine *e)
+{
+    int k;
+    e->glide_moving = 0;
+    if (!e->params[FM_PARAM_SETTING_GLIDE]) return; /* they are there, and glide_to is not kept */
+    for (k = 0; k < FM_GLIDE_SETTINGS; k++) {
+        e->glide_cur[k] = glide_target(e, k);
+        e->params[glide_id[k]] = e->glide_cur[k] >> 8;
+        apply_param(e, glide_id[k]);
+    }
 }
 
 /* Portamento's step a control tick: 1 - exp(-x), x = a tick / tau, Q30
@@ -544,16 +572,15 @@ static void apply_param(fm_engine *e, uint16_t id)
         fm_lfo_set_rate(&e->lfo, v, e->sample_rate);
         return;
     case FM_PARAM_LFO_DELAY_MS:
-        e->mod.delay_ticks = fm_ms_to_samples(v, e->sample_rate) >> FM_LFO_TICK_SHIFT;
+        e->lfo_delay_ticks = fm_ms_to_samples(v, e->sample_rate) >> FM_LFO_TICK_SHIFT;
         /* then fades in over twice the delay, as PG-8X (#384); the divisor is at least 2 */
-        e->mod.fade_step = e->mod.delay_ticks
-                               ? (int32_t)(FM_LFO_FULL / (2 * e->mod.delay_ticks))
+        e->lfo_fade_step = e->lfo_delay_ticks
+                               ? (int32_t)(FM_LFO_FULL / (2 * e->lfo_delay_ticks))
                                : FM_LFO_FULL;
         return;
     case FM_PARAM_LFO_PW_PCT:
     case FM_PARAM_LFO_PITCH_CENTS:
     case FM_PARAM_LFO_PITCH_OSC2_CENTS:
-    case FM_PARAM_WHEEL_PITCH_CENTS:
     case FM_PARAM_WHEEL_PW_PCT:
     case FM_PARAM_LFO_CUTOFF_CENTS:
     case FM_PARAM_WHEEL_CUTOFF_CENTS:
@@ -720,6 +747,7 @@ fm_status fm_engine_init(fm_engine *e, uint32_t sample_rate,
     fm_lfo_reset(&e->lfo);
     e->tick_left = 0;
     e->ticks = 0;
+    e->lfo_start = 0;
     e->mod_on = 0;
     /* no route but the ones set here and by the parameters below;
      * velocity sets the level at full depth: its source is already the
@@ -789,7 +817,7 @@ fm_status fm_engine_set_param(fm_engine *e, uint16_t id, int32_t value)
         int k = glide_index(id);
         if (k >= 0) { /* where it goes; glide_tick takes it there */
             e->glide_to[k] = (int16_t)value;
-            e->glide_moving = 1;
+            e->glide_moving |= GLIDE_MOVES;
             return FM_OK;
         }
     }
@@ -863,15 +891,31 @@ static int32_t velocity_peak(const fm_engine *e, uint8_t velocity)
     return (int32_t)peak;
 }
 
+/*
+ * A note is about to start: the LFO's delay starts again for every voice
+ * unless a key is down, as PG-8X 2.0.13's does (#501). "Down" goes by voice:
+ * a sounding voice held by its key, so neither the pedal's notes nor a key
+ * whose voice was stolen count. Called before the note takes a voice: the
+ * one it steals still counts. The voices are at 0 from the next control tick.
+ */
+static void lfo_note_starts(fm_engine *e)
+{
+    uint8_t i;
+    for (i = 0; i < e->voice_count; i++)
+        if (fm_voice_holding(&e->voices[i]) == FM_VOICE_HELD) return;
+    e->lfo_start = e->ticks + 1;
+}
+
 /* Poly: voice `v` plays `note` at amp peak `peak` (in poly every detune
  * is 0), its glide set (porta_start, or one it brings along). */
 static void poly_play(fm_engine *e, fm_voice *v, uint8_t note, int32_t peak,
                       uint8_t velocity)
 {
     uint8_t i = (uint8_t)(v - e->voices);
+    lfo_note_starts(e);
     fm_voice_age(v, ++e->stamp);
     fm_voice_note_on(v, &e->mod, note, voice_pitch(e, i, note), peak, velocity,
-                     e->ticks + 1, e->sample_rate);
+                     e->sample_rate);
 }
 
 /*
@@ -912,6 +956,7 @@ static void unison_play(fm_engine *e, uint8_t note, int retrigger,
                         int32_t peak, uint8_t velocity)
 {
     uint8_t i;
+    lfo_note_starts(e);
     for (i = 0; i < e->voice_count; i++) {
         fm_voice *v = &e->voices[i];
         uint8_t was = fm_voice_note(v);
@@ -924,7 +969,7 @@ static void unison_play(fm_engine *e, uint8_t note, int retrigger,
             porta_start(e, i, note);
         }
         fm_voice_change_note(v, &e->mod, note, voice_pitch(e, i, note), peak,
-                             velocity, e->ticks + 1, e->sample_rate, retrigger);
+                             velocity, e->sample_rate, retrigger);
     }
 }
 
@@ -969,6 +1014,7 @@ void fm_engine_note_on(fm_engine *e, uint8_t note, uint8_t velocity)
         fm_engine_note_off(e, note);
         return;
     }
+    if (e->glide_moving & GLIDE_LANDS) glide_land(e);
     porta_note(e, note);
     if (e->params[FM_PARAM_VOICE_MODE] == FM_VOICE_MODE_UNISON) {
         unison_note_on(e, note, velocity_peak(e, velocity), velocity);
@@ -1048,13 +1094,35 @@ uint8_t fm_engine_active_voices(const fm_engine *e)
     return n;
 }
 
+/* Something the control ticks apply is at a nonzero depth: the LFO, the
+ * pitch envelope or the wheel's vibrato. */
+static int mod_routed(const fm_engine *e)
+{
+    return fm_mod_source_routed(&e->mod.routes, FM_MOD_SRC_LFO) ||
+           fm_mod_source_routed(&e->mod.routes, FM_MOD_SRC_PENV) || wheel_depth(e);
+}
+
 /* The LFO is live: it reaches some destination now, or the last tick
  * applied it (one more tick clears the offset it left). The one test of
  * whether the control ticks have work for the voices. */
 static int lfo_live(const fm_engine *e)
 {
-    return e->mod_on || fm_mod_source_routed(&e->mod.routes, FM_MOD_SRC_LFO) ||
-           fm_mod_source_routed(&e->mod.routes, FM_MOD_SRC_PENV);
+    return e->mod_on || mod_routed(e);
+}
+
+/*
+ * `lfo` with the delay and fade-in every voice shares: 0 for the delay, then
+ * up by the fade step a tick to full at 3 times the delay (#384). Kept as a
+ * start tick, so a tick without modulation has nothing to count.
+ */
+static int32_t lfo_delayed(const fm_engine *e, int32_t lfo)
+{
+    uint32_t since = e->ticks - e->lfo_start; /* wraps after 2^32 ticks (36 days) */
+    int64_t fade;
+    if (!e->lfo_delay_ticks || since >= 3 * e->lfo_delay_ticks) return lfo;
+    if (since <= e->lfo_delay_ticks) return 0;
+    fade = (int64_t)(since - e->lfo_delay_ticks) * e->lfo_fade_step;
+    return fade < FM_LFO_FULL ? (int32_t)(((int64_t)lfo * fade) >> 30) : lfo; /* Q1.30 * Q1.30 */
 }
 
 /*
@@ -1064,7 +1132,7 @@ static int lfo_live(const fm_engine *e)
  */
 static void control_tick(fm_engine *e)
 {
-    int32_t lfo = fm_lfo_tick(&e->lfo);
+    int32_t triangle = fm_lfo_triangle(&e->lfo), lfo = fm_lfo_tick(&e->lfo);
     uint8_t k;
     e->ticks++;
     e->tick_left = FM_LFO_TICK_FRAMES;
@@ -1073,12 +1141,15 @@ static void control_tick(fm_engine *e)
     if (e->porta_moving) porta_tick(e);
     /* with every depth at 0 (after one tick that clears any offset still
      * applied) the voices have nothing to do */
-    if (lfo_live(e))
+    if (lfo_live(e)) {
+        /* the wheel's own vibrato, as PG-8X 2.0.13's: always a triangle, and no delay (#502) */
+        int32_t wheel = (int32_t)(((int64_t)triangle * wheel_depth(e)) >> 30);
+        lfo = lfo_delayed(e, lfo);
         for (k = 0; k < e->voice_count; k++)
             if (fm_voice_active(&e->voices[k]))
-                fm_voice_tick(&e->voices[k], lfo, &e->mod, e->ticks);
-    e->mod_on = (uint8_t)(fm_mod_source_routed(&e->mod.routes, FM_MOD_SRC_LFO) ||
-                          fm_mod_source_routed(&e->mod.routes, FM_MOD_SRC_PENV));
+                fm_voice_tick(&e->voices[k], lfo, wheel, &e->mod);
+    }
+    e->mod_on = (uint8_t)mod_routed(e);
 }
 
 /*
@@ -1115,6 +1186,7 @@ void fm_engine_patch_loaded(fm_engine *e)
     uint8_t i;
     for (i = 0; i < e->voice_count; i++)
         fm_voice_patch_loaded(&e->voices[i]);
+    if (!fm_engine_active_voices(e)) e->glide_moving |= GLIDE_LANDS;
 }
 
 /*
@@ -1144,6 +1216,7 @@ static uint32_t mix_chunk(fm_engine *e, uint32_t frames, const int32_t **right)
 
 void fm_engine_render(fm_engine *e, int16_t *out, uint32_t frames)
 {
+    if (frames && (e->glide_moving & GLIDE_LANDS)) glide_land(e);
     while (frames) {
         const int32_t *right;
         uint32_t n = mix_chunk(e, frames, &right);
@@ -1156,6 +1229,7 @@ void fm_engine_render(fm_engine *e, int16_t *out, uint32_t frames)
 
 void fm_engine_render_add(fm_engine *e, int32_t *mix, uint32_t frames)
 {
+    if (frames && (e->glide_moving & GLIDE_LANDS)) glide_land(e);
     while (frames) {
         const int32_t *right;
         uint32_t n = mix_chunk(e, frames, &right), i;

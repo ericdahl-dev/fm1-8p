@@ -30,7 +30,6 @@ typedef struct {
     uint32_t stamp;    /* engine event count at the last note on or off */
     int32_t pitch;     /* sounding pitch, Q16.16 semitones (note + bend) */
     int32_t next_pitch; /* pitch of `note`, set as it starts */
-    uint32_t lfo_start; /* control tick the LFO delay started at */
     uint8_t note;
     uint8_t key_down;
     uint8_t sustained; /* key up, held by the sustain pedal */
@@ -61,8 +60,6 @@ typedef struct {
 /* What the LFO does to every voice, set by the engine from the patch. */
 typedef struct {
     fm_mod_routes routes; /* source -> destination depths (mod.h) */
-    uint32_t delay_ticks; /* LFO delay in ticks; the fade-in takes twice that */
-    int32_t fade_step;    /* Q1.30 fade-in per tick after the delay */
     uint8_t penv_amp;     /* the pitch envelope follows envelope 2 (amp),
                            * else envelope 1 (filter) */
     uint8_t penv_dyna;    /* its DYNAMICS position (dyna.h), 0 off */
@@ -120,9 +117,7 @@ static inline int fm_voice_key_holds(const fm_voice *v, uint8_t note)
 }
 
 /*
- * `now` in the calls below is the number of the next control tick: a
- * note that starts from silence counts its LFO delay from it.
- * `m` is the engine's modulation (its routes give the note's level from
+ * In the calls below `m` is the engine's modulation (its routes give the note's level from
  * `peak`, the velocity source, summed with the voice's other sources).
  *
  * Plays `note` at `pitch` (Q16.16 semitones) with amp envelope peak
@@ -132,12 +127,12 @@ static inline int fm_voice_key_holds(const fm_voice *v, uint8_t note)
  * come to (#396, fm_voice_idle_pass). A
  * sounding voice, on the same note or another (a steal), starts it at once
  * from the levels its envelopes are at, as PG-8X 2.0.13 does: no fade, and
- * the filter envelope carries on from where it is. A steal starts the LFO's
- * delay again, as PG-8X's does; the same note again keeps it running.
+ * the filter envelope carries on from where it is. The LFO's delay is the
+ * engine's, one for all voices (#501).
  */
 void fm_voice_note_on(fm_voice *v, const fm_voice_mod *m, uint8_t note,
                       int32_t pitch, int32_t peak, uint8_t velocity,
-                      uint32_t now, uint32_t sample_rate);
+                      uint32_t sample_rate);
 
 /*
  * Moves the voice to `note` at `pitch` (Q16.16 semitones) without a new voice (unison mode,
@@ -150,7 +145,7 @@ void fm_voice_note_on(fm_voice *v, const fm_voice_mod *m, uint8_t note,
  */
 void fm_voice_change_note(fm_voice *v, const fm_voice_mod *m, uint8_t note,
                           int32_t pitch, int32_t peak, uint8_t velocity,
-                          uint32_t now, uint32_t sample_rate, int retrigger);
+                          uint32_t sample_rate, int retrigger);
 
 /* The key came up: hold the note if the pedal is down, else release. */
 void fm_voice_key_up(fm_voice *v, int pedal_down);
@@ -193,19 +188,18 @@ void fm_voice_set_tune(fm_voice *v, uint8_t which, int32_t cents,
                        uint32_t sample_rate);
 
 /*
- * One control tick (every FM_LFO_TICK_FRAMES samples, numbered `now`):
- * applies `lfo` (Q1.30, the shared LFO's value), scaled by the voice's
- * delay and fade-in, at the depths in `m`. With zero depth nothing
- * changes.
+ * One control tick (every FM_LFO_TICK_FRAMES samples): applies `lfo`
+ * (Q1.30, the shared LFO's value, its delay and fade-in already in it) at
+ * the depths in `m`, and adds `wheel` (Q16.16 octaves, the mod wheel's
+ * vibrato, #502) to both oscillators' pitch. With zero depth nothing changes.
  *
  * Also called at a note's start on an idle voice (voice.c restart_lfo,
- * with `lfo` 0), so a carried pitch envelope is on the pitch from the
+ * with `lfo` and `wheel` 0), so a carried pitch envelope is on the pitch from the
  * first sample (#396): it must keep no state of its own from tick to
  * tick, only set sources and sum them, or a note start would count as a
  * tick.
  */
-void fm_voice_tick(fm_voice *v, int32_t lfo, const fm_voice_mod *m,
-                   uint32_t now);
+void fm_voice_tick(fm_voice *v, int32_t lfo, int32_t wheel, const fm_voice_mod *m);
 
 /*
  * A voice's busy word: each per-voice processor sets its bit when it leaves
