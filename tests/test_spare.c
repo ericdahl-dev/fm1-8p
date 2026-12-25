@@ -123,7 +123,6 @@ TT_TEST(a_saved_tail_follows_the_controls_like_any_voice)
     TT_CHECK_EQ(spv_run(30), 0);
     TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 5);
     spv_set(FM_PARAM_AMP_GATE, 1);
-    TT_CHECK_EQ(spv_run(2), 0);
     spv_set(FM_PARAM_AMP_GATE, 0);
     TT_CHECK_EQ(spv_run(30), 0);
     fm_engine_controller(&spv_a, 120, 0);
@@ -234,47 +233,150 @@ TT_TEST(a_short_release_gets_no_spare_voice)
     }
 }
 
-/* a patch turned costly under a saved tail: it fades within 10 ms, with no step a release would not make */
-TT_TEST(a_saved_tail_fades_when_the_patch_turns_costly)
+/* every setting that bars the spare voice, and a value that does */
+static const struct { uint16_t id; int32_t v; } SPV_BARS[] = {
+    {FM_PARAM_OSC_SYNC, 1}, {FM_PARAM_OSC_XMOD, 1}, {FM_PARAM_OSC1_WAVE, FM_WAVE_SPIKE},
+    {FM_PARAM_OSC2_WAVE, FM_WAVE_SPIKE}, {FM_PARAM_AMP_RELEASE_MS, 49}, {FM_PARAM_AMP_GATE, 1}};
+#define SPV_BAR_COUNT (sizeof SPV_BARS / sizeof SPV_BARS[0])
+
+/* a patch turned into one that gets no spare voice under a saved tail: not one block plays five voices of it */
+TT_TEST(a_saved_tail_is_gone_before_a_barred_patch_plays)
 {
-    int32_t was, now, worst = 0;
     uint32_t i;
-    spv_init(&spv_a, 4, 1);
-    spv_init(&spv_b, 4, 0);
-    TT_CHECK_EQ(fm_engine_set_param(&spv_a, FM_PARAM_OSC_RING, 1), FM_OK);
-    TT_CHECK_EQ(fm_engine_set_param(&spv_b, FM_PARAM_OSC_RING, 1), FM_OK);
+    for (i = 0; i < SPV_BAR_COUNT; i++) {
+        spv_init(&spv_a, 4, 1);
+        spv_init(&spv_b, 4, 1);
+        spv_chord();
+        spv_on(72);
+        TT_CHECK_EQ(spv_run(1), 0);
+        TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 5);
+        TT_CHECK_EQ(fm_engine_set_param(&spv_a, SPV_BARS[i].id, SPV_BARS[i].v), FM_OK);
+        fm_engine_render(&spv_a, spv_out_a, 1);
+        TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 4);
+    }
+}
+
+/* The largest step, sample to sample, that cutting the tail adds to the output, in 5 ms: against five voices, whose fifth
+ * plays the tail on. The release falls to 49 ms, which bars the spare voice and leaves the tail's sound as it is. `ms`
+ * are played between the note that saves the tail and the cut. `tail`: the tail's largest sample meanwhile. */
+static void spv_cut_step(uint32_t ms, int32_t *step, int32_t *tail)
+{
+    int32_t d, was = 0;
+    uint32_t i;
+    spv_against_five();
+    spv_set(FM_PARAM_FILTER_CUTOFF_CENTS, 6000); /* a dull tail: its own steps are small */
     spv_chord();
     spv_on(72);
-    (void)spv_run(20);
-    TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 5);
-    TT_CHECK_EQ(fm_engine_set_param(&spv_a, FM_PARAM_OSC_SYNC, 1), FM_OK);
-    was = fm_env_level(&spv_a.voices[4].amp_env);
-    for (i = 0; i < SPV_RATE / 100; i++) {
+    TT_CHECK_EQ(spv_run(ms), 0);
+    spv_set(FM_PARAM_AMP_RELEASE_MS, 49);
+    *step = *tail = 0;
+    for (i = 0; i < SPV_RATE / 200; i++) {
+        spv_b.mix_gain = spv_a.mix_gain;
         fm_engine_render(&spv_a, spv_out_a, 1);
-        now = fm_env_level(&spv_a.voices[4].amp_env);
-        if (was - now > worst) worst = was - now;
-        was = now;
+        fm_engine_render(&spv_b, spv_out_b, 1);
+        d = spv_out_a[0] - spv_out_b[0];
+        if (d - was > *step) *step = d - was;
+        if (was - d > *step) *step = was - d;
+        if (d > *tail) *tail = d;
+        if (-d > *tail) *tail = -d;
+        was = d;
     }
     TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 4);
-    TT_CHECK(worst > 0 && worst < FM_ENV_FULL / 20);
 }
 
-/* a tail saved under the ring alone, then the patch turned costly */
-static void spv_fading(int32_t release_ms)
+/* the cut is a short ramp from the tail's last sample, not a step to 0 */
+TT_TEST(a_cut_tail_ends_without_a_step)
+{
+    uint32_t ms;
+    for (ms = 1; ms < 12; ms++) {
+        int32_t step, tail;
+        spv_cut_step(ms, &step, &tail);
+        TT_CHECK(tail > 500);
+        TT_CHECK(step < tail / 8);
+    }
+}
+
+/* the same with the cut in the block that saves the tail: the voice it was brings its last sample along */
+TT_TEST(a_tail_cut_as_it_is_saved_ends_without_a_step)
+{
+    int32_t step, tail;
+    spv_cut_step(0, &step, &tail);
+    TT_CHECK(tail > 500);
+    TT_CHECK(step < tail / 8);
+}
+
+/* Amp key follow shortens a release up the keyboard: at 1000 per mille a 1000 ms one is under 50 ms from note 88 on. The
+ * bar is on what a key really gets: a note that short saves no tail, but takes the voice as without the spare one. */
+static void spv_follow(uint8_t spare_b)
 {
     spv_init(&spv_a, 4, 1);
-    spv_init(&spv_b, 4, 1);
-    spv_set(FM_PARAM_AMP_RELEASE_MS, release_ms);
-    spv_set(FM_PARAM_OSC_RING, 1);
+    spv_init(&spv_b, spare_b ? 5 : 4, 0);
+    spv_five = spare_b;
+    spv_set(FM_PARAM_AMP_RELEASE_MS, 1000);
+    spv_set(FM_PARAM_AMP_KEY_FOLLOW, 1000);
     spv_chord();
-    spv_on(72);
-    TT_CHECK_EQ(spv_run(1), 0);
-    TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 5);
-    TT_CHECK_EQ(fm_engine_set_param(&spv_a, FM_PARAM_OSC_SYNC, 1), FM_OK);
 }
 
-/* the int32 render plays and fades the tail as the int16 one does */
-TT_TEST(the_int32_render_plays_and_fades_a_saved_tail_too)
+TT_TEST(a_key_whose_release_is_short_saves_no_tail)
+{
+    spv_follow(1);
+    spv_on(87);
+    TT_CHECK_EQ(spv_run(30), 0);
+    TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 5);
+    spv_follow(0);
+    spv_on(88);
+    TT_CHECK_EQ(spv_run(30), 0);
+    TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 4);
+}
+
+/* and it ends one already saved: voices that end together leave no time for a tail beside them */
+TT_TEST(a_key_whose_release_is_short_ends_a_saved_tail)
+{
+    spv_follow(1);
+    spv_on(72);
+    TT_CHECK_EQ(spv_run(5), 0);
+    TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 5);
+    spv_off(61);
+    fm_engine_note_on(&spv_a, 100, 100); /* takes 61's voice */
+    fm_engine_render(&spv_a, spv_out_a, 1);
+    TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 4);
+}
+
+/* a sounding note keeps the time it started with: a setting changed since is not what its release takes */
+TT_TEST(a_short_key_counts_as_short_after_the_key_follow_changes)
+{
+    spv_follow(1);
+    spv_set(FM_PARAM_AMP_KEY_FOLLOW, 0);
+    spv_on(72);
+    TT_CHECK_EQ(spv_run(5), 0);
+    TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 5);
+    spv_set(FM_PARAM_AMP_KEY_FOLLOW, 1000);
+    spv_off(61);
+    fm_engine_note_on(&spv_a, 100, 100);
+    TT_CHECK_EQ(fm_engine_set_param(&spv_a, FM_PARAM_AMP_KEY_FOLLOW, 0), FM_OK);
+    fm_engine_render(&spv_a, spv_out_a, 1);
+    TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 4);
+}
+
+/* all sound off silences the ramp too */
+TT_TEST(all_sound_off_ends_a_cut_tails_ramp)
+{
+    uint32_t i, loud = 0;
+    spv_init(&spv_a, 4, 1);
+    spv_init(&spv_b, 4, 1);
+    spv_chord();
+    spv_on(72);
+    (void)spv_run(1);
+    TT_CHECK_EQ(fm_engine_set_param(&spv_a, FM_PARAM_AMP_GATE, 1), FM_OK);
+    fm_engine_render(&spv_a, spv_out_a, 1);
+    fm_engine_controller(&spv_a, 120, 0);
+    fm_engine_render(&spv_a, spv_out_a, SPV_MS);
+    for (i = 4; i < SPV_MS * 2; i++) loud += spv_out_a[i] != 0;
+    TT_CHECK_EQ(loud, 0);
+}
+
+/* the int32 render plays and cuts the tail as the int16 one does */
+TT_TEST(the_int32_render_plays_and_cuts_a_saved_tail_too)
 {
     static int32_t a[2 * 64], b[2 * 64];
     uint32_t i, k, diff = 0;
@@ -290,16 +392,7 @@ TT_TEST(the_int32_render_plays_and_fades_a_saved_tail_too)
     TT_CHECK_EQ(diff, 0);
     TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 5);
     TT_CHECK_EQ(fm_engine_set_param(&spv_a, FM_PARAM_OSC_SYNC, 1), FM_OK);
-    for (k = 0; k < SPV_RATE / 100 / 64 + 1; k++) fm_engine_render_add(&spv_a, a, 64);
-    TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 4);
-}
-
-TT_TEST(a_longer_release_does_not_stretch_the_fade)
-{
-    spv_fading(50);
-    (void)spv_run(1);
-    TT_CHECK_EQ(fm_engine_set_param(&spv_a, FM_PARAM_AMP_RELEASE_MS, 32000), FM_OK);
-    (void)spv_run(10);
+    fm_engine_render_add(&spv_a, a, 64);
     TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 4);
 }
 
@@ -365,9 +458,14 @@ static void run_spare_tests(void)
     TT_RUN(a_held_note_is_stolen_as_without_the_spare_voice);
     TT_RUN(a_costly_patch_gets_no_spare_voice);
     TT_RUN(a_short_release_gets_no_spare_voice);
-    TT_RUN(a_saved_tail_fades_when_the_patch_turns_costly);
-    TT_RUN(the_int32_render_plays_and_fades_a_saved_tail_too);
-    TT_RUN(a_longer_release_does_not_stretch_the_fade);
+    TT_RUN(a_saved_tail_is_gone_before_a_barred_patch_plays);
+    TT_RUN(a_cut_tail_ends_without_a_step);
+    TT_RUN(a_tail_cut_as_it_is_saved_ends_without_a_step);
+    TT_RUN(all_sound_off_ends_a_cut_tails_ramp);
+    TT_RUN(a_key_whose_release_is_short_saves_no_tail);
+    TT_RUN(a_key_whose_release_is_short_ends_a_saved_tail);
+    TT_RUN(a_short_key_counts_as_short_after_the_key_follow_changes);
+    TT_RUN(the_int32_render_plays_and_cuts_a_saved_tail_too);
     TT_RUN(settings_passing_through_a_costly_patch_keep_the_tail);
     TT_RUN(the_spare_voice_turned_on_late_plays_the_patch);
     TT_RUN(the_spare_voice_needs_a_voice_left_over);

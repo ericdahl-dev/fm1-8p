@@ -111,16 +111,20 @@ a voice of its own to end in. It is off unless the host asks: the FM-1 does
   plays on, and the second note starts at once from the level it cuts, so
   neither clicks.
 - **The same key again** takes its tail back from the spare voice, as a key
-  struck again always does. Two exceptions: with every other voice held, the
-  note steals a held voice and the tail ends beside it; and a
-  tail that fades because the patch changed (below) is not taken back.
-- **Who gets it** is decided by the patch's settings alone, when the note
-  starts, never by a measured load, so the module, a render and the gate play
-  alike. Sync, cross-mod and a spike wave on either oscillator cost too much for
-  one voice more: no tail is saved. Nor is one with an amp release under 50 ms
-  or with the gate on: it is hardly missed, and voices ending together cost more
-  than held ones. If the patch is one of those at a render while a tail plays,
-  the tail fades with the gate's time constant (0.6 ms).
+  struck again always does. One exception: with every other voice held, the
+  note steals a held voice and the tail ends beside it.
+- **Who gets it** is decided by the patch's settings and the keys, never by a
+  measured load, so the module, a render and the gate play alike. Sync,
+  cross-mod and a spike wave on either oscillator cost too much for one voice
+  more: no tail is saved. Nor is one with the gate on, or while the new note's
+  or any sounding note's amp release is under 50 ms: such a tail is hardly
+  missed, and voices ending together cost more than held ones. That is the
+  release the key really gets: key follow shortens it up the keyboard, so a
+  patch can save tails low down and not at the top.
+- **If that changes while a tail plays** (a patch load, a control, a high key),
+  the spare voice stops before the next sample. A ramp takes the tail's last
+  sample down to 0, by 1/32 of what is left each sample (0.7 ms at 44.1 kHz),
+  so there is no click and no block with five costly voices.
 - **Level:** each voice stays at `1 / voice_count`, so nothing changes until a
   release would have been cut. A full chord and a tail, all in phase at the
   loudest, can reach the soft clip, as 5 voices at that level would.

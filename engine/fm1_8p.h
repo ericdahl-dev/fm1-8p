@@ -124,6 +124,10 @@ typedef struct {
     int32_t porta[FM_MAX_VOICES];
     int32_t porta_k;
     int32_t porta_from, porta_newest;
+    /* a tail cut short in the spare voice ends in a ramp: the last sample each voice added to the mix, and what is left
+     * of the ramp, Q8.24 */
+    int32_t last[FM_MAX_VOICES];
+    int32_t cut;
     int32_t mix[FM_MIX_FRAMES]; /* render scratch, Q8.24; kept off the stack */
     /* the chorus's right side, Q8.24; before the chorus writes it, the
      * voices' scratch (each voice's oscillators for the chunk): the chorus
@@ -158,7 +162,8 @@ fm_status fm_engine_init(fm_engine *e, uint32_t sample_rate,
  * past the `voice_count` ones, one at a time, at the same level as they do; no
  * note is ever given to it. It costs one voice more to render while a tail
  * plays, so a patch with sync, cross-mod or a spike wave, too costly for that,
- * never gets it, nor one with a release under 50 ms or the gate on. FM_ERR_ARG
+ * never gets it, nor one with the gate on, nor any key while a sounding note's
+ * release, after key follow, is under 50 ms. FM_ERR_ARG
  * when every one of the FM_MAX_VOICES voices is in use already.
  */
 fm_status fm_engine_set_spare_voice(fm_engine *e, uint8_t on);
@@ -239,12 +244,13 @@ void fm_engine_render(fm_engine *e, int16_t *out, uint32_t frames);
  * to int16. So up to the soft clip's knee (-2.85 dBFS), at output shift 0, mix >> 8 is fm_engine_render's sample.
  * Over the knee this one is not bent, so the program must limit its own output.
  *
- * One call adds at most FM_RENDER_ADD_MAX to a sample, plus or minus, whatever the patch and the voice count: 17
+ * With the spare voice off, as it is until fm_engine_set_spare_voice turns it on, one call adds at most
+ * FM_RENDER_ADD_MAX to a sample, plus or minus, whatever the patch and the voice count: 17
  * times full scale (derived in docs/fixed-point.md; the loudest measured is 5.6 times, at full resonance). For
  * scale: every voice's two saws at full and in phase, the filter open and the highpass off, reach 1.44 times full
  * scale, 3.2 with the chorus; the spike wave, the ring and the bass boost go higher. int32 holds 15 times
- * FM_RENDER_ADD_MAX; past that the caller's sum overflows. With the spare voice on (fm_engine_set_spare_voice), a
- * saved tail is one voice more at the same level: allow 1 / voice_count on top.
+ * FM_RENDER_ADD_MAX; past that the caller's sum overflows. With the spare voice on, a saved tail is one voice more at
+ * the same level: the most is then FM_RENDER_ADD_MAX * (voice_count + 1) / voice_count, twice it with one voice.
  *
  * Its end: from FM_RENDER_ADD_TAIL frames after the last voice stops (fm_engine_active_voices is 0) every sample it
  * adds is exactly 0, until the next note or change. A program may stop calling it there, and start again before the

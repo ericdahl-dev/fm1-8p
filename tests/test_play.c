@@ -415,6 +415,23 @@ TT_TEST(play_load_patch_lets_sounding_notes_go)
     TT_CHECK_EQ(fm_engine_active_voices(&pl_a.engine), 0);
 }
 
+/* a load of a patch that gets no spare voice, while it plays a tail: the first block after is without it, though the
+ * load lets every note go */
+TT_TEST(play_load_patch_ends_a_tail_the_patch_has_no_time_for)
+{
+    uint32_t n;
+    TT_CHECK_EQ(play_init(&pl_a), 0);
+    for (n = 60; n < 60 + PLAY_VOICES; n++) play_note(&pl_a, n, 100);
+    pl_render(&pl_a);
+    play_note(&pl_a, 60, 0);
+    play_note(&pl_a, 72, 100);
+    pl_render(&pl_a);
+    TT_CHECK_EQ(fm_engine_active_voices(&pl_a.engine), PLAY_VOICES + 1);
+    play_load_patch(&pl_a, 1);                  /* tone 2: sync */
+    pl_render(&pl_a);
+    TT_CHECK(!fm_voice_active(&pl_a.engine.voices[PLAY_VOICES]));
+}
+
 /* A load does not carry the last patch's envelope into the new patch's notes (#396): SQUARELEAD's
  * filter envelope releases for 8 s on an idle voice (its amp is gone in 1 ms); after a load the key
  * played again starts that envelope from 0, as on a fresh boot. Without the load it carries on. */
@@ -653,6 +670,7 @@ static void run_play_tests(void)
     TT_RUN(play_load_patch_then_a_key_plays_the_new_patch);
     TT_RUN(play_load_patch_lets_sounding_notes_go);
     TT_RUN(play_load_patch_matches_a_fresh_boot);
+    TT_RUN(play_load_patch_ends_a_tail_the_patch_has_no_time_for);
     TT_RUN(play_load_patch_is_not_edited);
     TT_RUN(play_load_patch_reaches_the_engine_at_the_next_render);
     TT_RUN(play_keys_play_from_the_octave);

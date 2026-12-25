@@ -788,7 +788,8 @@ on a held C3 saw (level, L/R correlation and sweep rate).
   The most one call adds to a sample is 8.2 (16.4 times full scale; the
   header says 17): each voice is at most the filter's hold, 16.0, the voices'
   sum times the mix gain at most 5.77, and the chorus adds at most 2.42.
-  The spare voice, when on, adds 1 / `voice_count` to that.
+  That is with the spare voice off; on, it is `(voice_count + 1) / voice_count`
+  times as much.
   With no voice sounding the mix ends at exactly 0, within
   `FM_RENDER_ADD_TAIL` frames: the source lowpass holds one sample, the
   chorus's taps reach back less than its 1024-frame line, and its 1-poles
