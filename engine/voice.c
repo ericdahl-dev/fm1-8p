@@ -450,9 +450,8 @@ uint32_t fm_voice_busy_derived(const fm_voice *v, const fm_voice_mod *m)
 }
 
 /*
- * 1 if the oscillators can render the whole chunk at once
- * (fm_osc_pair_render): the voice plays all of it and nothing in it can
- * change them. Not with the mix moving (FM_BUSY_MIX), nor while the amp
+ * 1 if the voice plays the whole chunk, so its oscillators can render more
+ * than a sample at a time (fm_osc_pair_render). Not while the amp
  * envelope is idle, nor in the chunk its release ends in (the voice stops
  * there): a copy of the envelope, run over the chunk, tells (landing on the
  * chunk's last sample counts as ending in it). Otherwise the
@@ -462,7 +461,7 @@ uint32_t fm_voice_busy_derived(const fm_voice *v, const fm_voice_mod *m)
 static int osc_chunk_safe(const fm_voice *v, uint32_t frames)
 {
     uint8_t stage = v->amp_env.stage;
-    if (stage == FM_ENV_IDLE || (fm_voice_busy(v) & FM_BUSY_MIX)) return 0;
+    if (stage == FM_ENV_IDLE) return 0;
     if (stage == FM_ENV_RELEASE) {
         fm_env e = v->amp_env;
         fm_env_advance(&e, frames);
@@ -556,17 +555,42 @@ static FM_ALWAYS_INLINE void control_point(fm_voice *v, const fm_voice_mod *m,
                    env2_share(v, level) : 0);
 }
 
+#if FM_VFILTER_CTRL_SAMPLES > FM_OSC_GLIDE_MAX
+#error "a run between control points must fit fm_osc_pair_render_glide"
+#endif
+
 /*
- * The full loop for a voice that plays the whole chunk with its oscillators at rest (osc_chunk_safe):
- * the oscillators at once, then the filter a run at a time, from one control point to the next. Nothing
- * sets the filter inside a run, so it keeps its state in registers. The same output and state as the
- * loop in fm_voice_render_add.
+ * The oscillators' next `n` samples for a voice whose mix is busy, up to the next control point at most: the mix
+ * stands still, or glides by the same step all the way. Out of line, so the voices without one don't pay for it.
+ */
+static FM_NOINLINE void mix_run(fm_voice *v, int32_t *osc, uint32_t n)
+{
+    int32_t step = v->mix_step;
+    uint32_t i;
+    if (!step) {
+        FM_FAR(fm_osc_pair_render)(&v->osc, osc, n);
+    } else if (FM_FAR(fm_osc_pair_render_glide)(&v->osc, osc, n, step)) {
+        fm_osc_pair_set_level(&v->osc, 1, v->osc.req[1] + (int32_t)n * step);
+    } else {
+        for (i = 0; i < n; i++) {
+            fm_osc_pair_set_level(&v->osc, 1, v->osc.req[1] + step);
+            osc[i] = FM_FAR(fm_osc_pair_next)(&v->osc);
+        }
+    }
+}
+
+/*
+ * The full loop for a voice that plays the whole chunk (osc_chunk_safe): the oscillators at once, or a run
+ * at a time with the mix busy (only a control point moves it, and none makes it busy), then the filter a run
+ * at a time, from one control point to the next. Nothing sets the filter inside a run, so it keeps its state
+ * in registers. The same output and state as the loop in fm_voice_render_add.
  */
 static void render_runs(fm_voice *v, const fm_voice_mod *m, int32_t *mix,
                         int32_t *osc, uint32_t frames)
 {
     uint32_t i = 0, told = 0;
-    FM_FAR(fm_osc_pair_render)(&v->osc, osc, frames);
+    int mixing = (fm_voice_busy(v) & FM_BUSY_MIX) != 0;
+    if (!mixing) FM_FAR(fm_osc_pair_render)(&v->osc, osc, frames);
     while (i < frames) {
         uint32_t n = fm_vfilter_phase(&v->vf), end;
         int32_t level = fm_env_step(&v->amp_env);
@@ -576,6 +600,7 @@ static void render_runs(fm_voice *v, const fm_voice_mod *m, int32_t *mix,
             n = FM_VFILTER_CTRL_SAMPLES;
         }
         if (n > frames - i) n = frames - i;
+        if (mixing) mix_run(v, osc + i, n);
         fm_vfilter_block(&v->vf, osc + i, n);
         end = i + n;
         for (;;) {
