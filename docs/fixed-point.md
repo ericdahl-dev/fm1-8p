@@ -225,7 +225,7 @@ resonant 4-pole (24 dB/octave) lowpass.
   that, resonance 1000 rings down instead. The resonance's feedback goes
   through a soft clip: a wire up to +-2.0, then a quadratic knee that flattens
   at +-4.0. Only the feedback does: the ladder's input is the signal less the
-  clipped feedback, held to +-8.0 (`FM_FILTER_HOLD`). So with no resonance the
+  clipped feedback, held to +-16.0 (`FM_FILTER_HOLD`). So with no resonance the
   lowpass is linear at any level an oscillator pair reaches. A ring's peaks
   pass +-2.0, and bending them added DC and sub-audio PG-8X doesn't have
   (CHURCHBELL, ORGAN 1). With a quiet input, the loop saturates as it did
@@ -415,10 +415,12 @@ resonant 4-pole (24 dB/octave) lowpass.
   (`fm_engine_patch_loaded`, after the load's all notes off) puts them back
   at 0 on every voice not sounding and marks the sounding ones, whose next
   note starts them from 0 if the voice is idle by then: a new patch's notes
-  never start from the last patch's envelopes. A param set alone leaves
-  them running. A level carried on is on the pitch from the note's first
-  sample (the pitch envelope's source is set at the note's start, not at
-  its first control tick).
+  never start from the last patch's envelopes. The load clears the filter's
+  state on the same voices at the same moments (#504): an idle voice's filter
+  does not run, so what it held would drain into the next note as a thump. A
+  param set alone leaves both as they are. A level carried on is on the
+  pitch from the note's first sample (the pitch envelope's source is set at
+  the note's start, not at its first control tick).
   On a steal the new note's key-tracked cutoff applies at once, as its pitch
   does.
 
@@ -779,6 +781,18 @@ on a held C3 saw (level, L/R correlation and sweep rate).
   checks that blocks of 1, 255, 256 and 4096 frames give byte-identical
   output.
 - Output is interleaved stereo `int16_t` (L, R, L, R ...).
+- `fm_engine_render_add` (#500) adds the same mix to the caller's `int32_t`
+  buffer (Q8.24, L, R, L, R ...) before the makeup and the soft clip, for a
+  program with an output stage of its own. int16 full scale is 2^23 there
+  (`FM_RENDER_ADD_FULL_SCALE`). One loop, `mix_chunk`, makes the mix for both.
+  The most one call adds to a sample is 8.2 (16.4 times full scale; the
+  header says 17): each voice is at most the filter's hold, 16.0, the voices'
+  sum times the mix gain at most 5.77, and the chorus adds at most 2.42.
+  With no voice sounding the mix ends at exactly 0, within
+  `FM_RENDER_ADD_TAIL` frames: the source lowpass holds one sample, the
+  chorus's taps reach back less than its 1024-frame line, and its 1-poles
+  step at least one unit toward 0. At
+  worst that is about 210 frames at 48 kHz and 820 at 192 kHz.
 - All state lives in the caller-owned `fm_engine` struct; the engine has no
   globals other than `const` tables, and allocates nothing.
 - On the device, `fm_engine_render` runs in the audio interrupt, which has

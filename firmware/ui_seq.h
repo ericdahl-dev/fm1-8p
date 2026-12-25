@@ -23,27 +23,7 @@ typedef struct {
 } ui_seq_slot;
 extern const char *const UI_SEQ_PAGE_NAME[UI_SEQ_PAGES];
 extern const ui_seq_slot UI_SEQ_SLOTS[UI_SEQ_PAGES][4];
-/* knob k's value on the SEQ page shown: TEMPO in tenths of a BPM, LENGTH, SWING %, GATE %, VEL (the
- * cursor step's, 0 for a rest or a tie), TRANSPOSE in semitones */
-int32_t ui_seq_value(const ui *u, uint32_t k);
-/* knob k's value as its column reads it: the number into num, a short unit into unit (UI_VALUE_LEN
- * each): TEMPO 120 / 123.5 BPM, LENGTH 16, SWING and GATE 50 %, VEL 100, TRANSPOSE +3 st; -- waits */
-void ui_seq_column(const ui *u, uint32_t k, char *num, char *unit);
-/* knob k's value in full, for the readout's last line while it has the focus: S2's BEND as the percent
- * and the semitones it gives at BEND RANGE now ("+52 % = +1.0 st"); "" for the others. s: UI_SEQ_TEXT_LEN */
-void ui_seq_detail(const ui *u, uint32_t k, char *s);
-/* 0 when knob k shows a value it can't change now: S2's knobs on a rest or a tie, which keep their bend,
- * mod and move (#42) but have no notes to play them with; the screen dims it */
-int ui_seq_active(const ui *u, uint32_t k);
-/* step i as notes by name ("C4 E4 G4"), REST or TIE; while a step is armed, the notes played for it so
- * far by name ("" none); s:
- * UI_SEQ_TEXT_LEN */
-#define UI_SEQ_TEXT_LEN 40u
-void ui_seq_step_text(const ui *u, uint32_t i, char *s);
-void ui_seq_chord_text(const ui *u, char *s);
-/* SEQ view's footer: left the pattern playing ("PTN 11 NIGHT DRIVE*", `*` edited), right "NEXT 12"
- * while one is queued, else "" (each UI_SEQ_TEXT_LEN) */
-void ui_seq_footer_text(const ui *u, char *left, char *right);
+#define UI_SEQ_TEXT_LEN 40u             /* room for a line of SEQ view's text, and its end */
 /* The piano roll (visual.md, S5a): its pitch range fitted to the pattern's notes (and an armed step's
  * notes so far), at least an octave, UI_ROLL_H px tall: 3 px a semitone up to 24 rows, 2 px up to 36,
  * wider centered on the cursor step. It refits only when a note falls outside; 1 when it did (then
@@ -53,14 +33,8 @@ int ui_seq_roll_fit(ui *u);
 uint32_t ui_seq_roll_take(ui *u);
 /* From ui_take, in SEQ view: the playhead's columns, the armed step's blink, the header and key strip */
 void ui_seq_tick(ui *u, uint32_t ms);
-/* notes' chord name when they're a common triad or seventh (Eric, R3: MAJ, MIN, DIM, AUG, SUS2, SUS4, 7,
- * MAJ7, MIN7), "C MIN7"; else "". s: UI_SEQ_TEXT_LEN */
-void ui_seq_chord_name(const uint8_t *note, uint32_t n, char *s);
 /* A REC tap in SEQ view (or just opened by one): step record armed, or disarmed when it was */
 void ui_seq_rec(ui *u);
-/* The transport's clock (interaction.md 7): "INT", "MIDI", or "WAITING FOR CLOCK" while PLAY waits for
- * the clock's start. s: UI_SEQ_TEXT_LEN */
-void ui_seq_clock_text(const ui *u, char *s);
 /* 1 when G13 is MIDI and no clock is coming in (none yet, or lost): the screen shows MIDI NO CLOCK, and
  * no tempo (--) where the clock's would be */
 int ui_seq_no_clock(const ui *u);
@@ -89,8 +63,8 @@ void ui_seq_event(ui *u, uint32_t ev, int32_t arg, uint32_t ms);
  * decides none of it. The screen keeps the pixels, the colors, the fonts and what fits a width (which of
  * two labels, whether a unit joins its number, which text size). A `const char *` is constant text; a
  * `char []` is filled in the caller's struct, so it lasts as long as the struct does. Main loop only.
- * The functions above that these are made of (ui_seq_step_text, ui_seq_column, ui_seq_clock_text ...) stay
- * for their tests; the screen calls only these five, ui_seq_roll_fit / _take and the key LEDs. */
+ * The screen calls only these five, ui_seq_roll_fit / _take and the key LEDs; the tests of what SEQ view
+ * says ask these five too. */
 
 /* The header. chip: SEQ, or REC while step record is armed. page: the SEQ page's name. transport, at the
  * right: "07 112 INT", the step playing (-- when none), the tempo in whole BPM (-- under MIDI with no
@@ -121,15 +95,16 @@ typedef struct {
 void ui_seq_view_column(const ui *u, uint32_t i, ui_seq_roll_col *c);
 
 /* The readout: the cursor step in words. num: its number for the LED window ("07"). notes: its notes by
- * name, REST or TIE (ui_seq_step_text), and sounds 1 when it is a note step (0: a rest or a tie, dim).
- * name: its chord's name when it has one (ui_seq_chord_name; "" none), which then goes over the notes.
+ * name ("C4 E4 G4"), REST or TIE, and sounds 1 when it is a note step (0: a rest or a tie, dim).
+ * name: its chord's name when it has one ("C MIN7"; "" none), which then goes over the notes.
  * tie: on a tie "TIE > 7", the step it holds into; else "". And the last line, one of three (last): */
 enum {
     UI_SEQ_LAST_HINT,                   /* text: what to do next, dim (word "") */
     UI_SEQ_LAST_ENTRY,                  /* a tapped step or REC taking notes: word PLAY or REC, in the play
                                          * color; text the notes played so far (live 1), or ITS NOTES (0) */
-    UI_SEQ_LAST_DETAIL                  /* the knob last turned in full (ui_seq_detail): word BEND, text
-                                         * "+52 % = +1.0 st"; live 0 dims both (ui_seq_active) */
+    UI_SEQ_LAST_DETAIL                  /* the knob last turned in full (S2's BEND only): word BEND, text
+                                         * "+52 % = +1.0 st", the percent and the semitones it gives at BEND
+                                         * RANGE now; live 0 dims both (a rest or a tie: as its cell) */
 };
 typedef struct {
     char num[3], tie[12];
@@ -140,8 +115,10 @@ typedef struct {
 void ui_seq_view_readout(const ui *u, ui_seq_readout *r);
 
 /* Knob k's cell on the SEQ page shown. label: the knob's name (0: nothing on this knob). num and unit: its
- * value (ui_seq_column; the screen joins them where both fit). focus: 1 on the knob last turned. live: 0
- * for a value that can't change now (dimmed: a knob that waits, or ui_seq_active's 0). clocked: 1 when
+ * value (TEMPO 120 / 123.5 BPM, LENGTH 16, SWING and GATE 50 %, VEL 100, BEND +52 %, MOVE JUMP or GLIDE,
+ * TRANSPOSE +3 st, KEYTR ON or OFF; -- for none; the screen joins them where both fit). focus: 1 on the
+ * knob last turned. live: 0 for a value that can't change now (dimmed: a knob that waits, or S2's knobs on
+ * a rest or a tie, which keep their bend, mod and move (#42) but have no notes to play). clocked: 1 when
  * the MIDI clock has this knob (S1's TEMPO, #38); then label is the clock's, in the play color, and
  * narrow is what to show in its place where label doesn't fit the cell (0 otherwise: label always shows). */
 typedef struct {

@@ -246,7 +246,8 @@ static void restart_lfo(fm_voice *v, const fm_voice_mod *m, uint32_t now)
 {
     /* a patch loaded while the voice's last note sounded: the one place
      * the mark is taken, before anything reads the envelopes. Idle now,
-     * they start from 0; still sounding, the note carries on */
+     * they start from 0 and the filter from silence; still sounding, the
+     * note carries on */
     if (v->new_patch) {
         v->new_patch = 0;
         if (v->amp_env.stage == FM_ENV_IDLE) fm_voice_patch_loaded(v);
@@ -502,7 +503,7 @@ static int render_plain(fm_voice *v, const fm_voice_mod *m, int32_t *mix,
         if (v->amp_env.stage == FM_ENV_IDLE) break; /* the release ended */
         level = fm_env_step(&v->amp_env);
         /* the wire: the pair peaks at 2.0 (both levels full; a ring's up to 3.5, held at 4.0),
-         * within the filter's hold (+-8.0), sync and cross-mod included
+         * within the filter's hold (+-16.0), sync and cross-mod included
          * (extreme_osc_settings_stay_bounded_and_release,
          * max_xmod_and_sync_stay_in_range) */
         last = FM_FAR(fm_osc_pair_next)(&v->osc);
@@ -520,6 +521,7 @@ void fm_voice_patch_loaded(fm_voice *v)
     if (v->new_patch) return;
     fm_env_reset(&v->filter_env);
     fm_env_reset(&v->env2);
+    fm_vfilter_clear(&v->vf); /* or the last patch drains into its next note (#504) */
 }
 
 void fm_voice_idle_pass(fm_voice *v, uint32_t frames)
