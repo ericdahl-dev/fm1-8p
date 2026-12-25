@@ -238,12 +238,14 @@ TT_TEST(a_resonance_inside_the_filters_handover_gets_no_spare_voice)
     }
 }
 
-/* two pulses with the ring and a moving mix leave time for a tail only from resonance 150 up; any one of them less, always */
+/* a pulse on either oscillator, with the ring and a moving mix, leaves time for a tail only from resonance 150 up */
 TT_TEST(the_dearest_waves_get_a_spare_voice_only_with_resonance)
 {
     static const struct { uint8_t w1, w2, ring; int16_t mix_env, res; uint8_t spare; } c[] = {
         {FM_WAVE_PULSE, FM_WAVE_PULSE, 1, 1000, 0, 0},   {FM_WAVE_PULSE, FM_WAVE_PULSE, 1, -500, 0, 0},
         {FM_WAVE_PULSE, FM_WAVE_PULSE, 1, 1000, 149, 0}, {FM_WAVE_PULSE, FM_WAVE_PULSE, 1, 1000, 150, 1},
+        {FM_WAVE_PULSE, FM_WAVE_SQUARE, 1, 1000, 149, 0}, {FM_WAVE_PULSE, FM_WAVE_SQUARE, 1, 1000, 150, 1},
+        {FM_WAVE_SAW, FM_WAVE_PULSE, 1, 1000, 149, 0}, {FM_WAVE_SAW, FM_WAVE_PULSE, 1, 1000, 150, 1},
         {FM_WAVE_PULSE, FM_WAVE_PULSE, 1, 0, 0, 1},      {FM_WAVE_PULSE, FM_WAVE_PULSE, 0, 1000, 0, 1},
         {FM_WAVE_SQUARE, FM_WAVE_SQUARE, 1, 1000, 0, 1}};
     uint8_t k;

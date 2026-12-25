@@ -55,12 +55,12 @@ static int gliding(const fm_engine *e, uint16_t id)
     return e->params[id] != fm_engine_get_param(e, id);
 }
 
-/* The dearest waves: the pulses of a ring whose mix moves (its envelope, or a glide of the levels) */
+/* The dearest waves: a pulse in a ring whose mix moves (its envelope, or a glide of the levels) */
 static int dear_waves(const fm_engine *e)
 {
     int mix_moves = e->params[FM_PARAM_OSC_MIX_ENV] || gliding(e, FM_PARAM_OSC1_LEVEL) || gliding(e, FM_PARAM_OSC2_LEVEL);
     return e->params[FM_PARAM_OSC_RING] && mix_moves &&
-           e->params[FM_PARAM_OSC1_WAVE] == FM_WAVE_PULSE && e->params[FM_PARAM_OSC2_WAVE] == FM_WAVE_PULSE;
+           (e->params[FM_PARAM_OSC1_WAVE] == FM_WAVE_PULSE || e->params[FM_PARAM_OSC2_WAVE] == FM_WAVE_PULSE);
 }
 
 /* A resonance too costly for a voice more: inside the filter's handover, where a voice works out both tops of the

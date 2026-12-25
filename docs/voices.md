@@ -118,7 +118,8 @@ a voice of its own to end in. It is off unless the host asks: the FM-1 does
   cross-mod and a spike wave on either oscillator cost too much for one voice
   more: no tail is saved. The same goes for a filter resonance of 91 to 111
   per mille, where every voice works out both tops of the cutoff range, and for
-  two pulse waves with the ring and a moving mix below resonance 150. A
+  a pulse wave on either oscillator with the ring and a moving mix below
+  resonance 150. A
   resonance gliding over or into that range counts as in it, since it could get
   there within a block; so does a sounding filter still leaving it. Nor is a
   tail saved with the gate on, or while the new note's
