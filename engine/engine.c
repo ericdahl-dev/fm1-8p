@@ -51,9 +51,11 @@ static int spare_too_costly(const fm_engine *e)
     return (e->params[FM_PARAM_OSC_SYNC] && e->params[FM_PARAM_OSC_RING]) || e->params[FM_PARAM_OSC_XMOD];
 }
 
-/* The patch turned too costly while the spare voice plays a tail: it fades out
- * as fast as the gate closes. */
-static void spare_recheck(fm_engine *e)
+/* Before a render: a patch that turned too costly while the spare voice plays a
+ * tail fades it out as fast as the gate closes. Here and not as a setting
+ * changes, so a load that only passes through such a patch keeps the tail, and
+ * a new release time can't slow the fade. */
+static void spare_check(fm_engine *e)
 {
     if (e->spare && spare_too_costly(e))
         fm_env_fade(&e->voices[e->voice_count].amp_env, e->gate_set.release_samples);
@@ -516,17 +518,14 @@ static void apply_param(fm_engine *e, uint16_t id)
     case FM_PARAM_OSC_XMOD:
         for (i = 0; i < FM_MAX_VOICES; i++)
             fm_osc_pair_set_xmod(&e->voices[i].osc, fm_permille_to_q30(v));
-        spare_recheck(e);
         return;
     case FM_PARAM_OSC_SYNC:
         for (i = 0; i < FM_MAX_VOICES; i++)
             fm_osc_pair_set_sync(&e->voices[i].osc, (uint8_t)v);
-        spare_recheck(e);
         return;
     case FM_PARAM_OSC_RING:
         for (i = 0; i < FM_MAX_VOICES; i++)
             fm_osc_pair_set_ring(&e->voices[i].osc, (uint8_t)v);
-        spare_recheck(e);
         return;
     case FM_PARAM_OSC1_LEVEL:
         for (i = 0; i < FM_MAX_VOICES; i++)
@@ -788,6 +787,7 @@ fm_status fm_engine_set_spare_voice(fm_engine *e, uint8_t on)
     if (!e || on > 1 || (on && e->voice_count >= FM_MAX_VOICES))
         return FM_ERR_ARG;
     if (e->spare) fm_voice_silence(&e->voices[e->voice_count]); /* its tail ends with it */
+    if (on) fm_voice_take_filter(&e->voices[e->voice_count], &e->voices[0]); /* the patch's, set while it was off */
     e->spare = on;
     return FM_OK;
 }
@@ -1015,9 +1015,9 @@ static void save_tail(fm_engine *e, fm_voice *v, uint8_t note)
 {
     fm_voice *spare = &e->voices[e->voice_count];
     uint8_t i = (uint8_t)(v - e->voices);
-    if (!e->spare || fm_voice_holding(v) > FM_VOICE_RELEASING) return; /* a held note is stolen, as ever */
-    if (!fm_voice_plays(spare, note) &&
-        (!fm_voice_active(v) || fm_voice_active(spare) || spare_too_costly(e))) return;
+    if (!e->spare || spare_too_costly(e) || fm_voice_holding(v) > FM_VOICE_RELEASING)
+        return; /* (a held note is stolen, as ever) */
+    if (!fm_voice_plays(spare, note) && (!fm_voice_active(v) || fm_voice_active(spare))) return;
     swap_bytes(v, spare, sizeof *v);
     swap_bytes(&e->porta[i], &e->porta[e->voice_count], sizeof e->porta[0]);
 }
@@ -1181,6 +1181,7 @@ void fm_engine_patch_loaded(fm_engine *e)
 
 void fm_engine_render(fm_engine *e, int16_t *out, uint32_t frames)
 {
+    spare_check(e);
     while (frames) {
         uint32_t n, i;
         uint8_t k;
