@@ -18,6 +18,8 @@ in [fixed-point.md](fixed-point.md); voices, stealing and unison in
 | `pitch_env_dyna` | 0..3 | 0 | DYNAMICS: 0 off, 1..3 scale the depth by velocity (`engine/dyna.c`) |
 | `lfo_pw_pct` | 0..49 | 0 | pulse width depth at full LFO, in percent of a cycle, each way |
 | `lfo_cutoff_cents` | 0..5600 | 0 | cutoff depth at full LFO, each way, in the filter envelope's cents (the VCF LFO, #172; the converter takes 43 a step, fitted to PG-8X 2.0.13) |
+| `wheel_pitch_cents` | 0..1200 | 50 | the mod wheel at full adds a vibrato this deep to both oscillators ([below](#the-mod-wheel)) |
+| `wheel_pw_pct` | 0..49 | 0 | the mod wheel at full adds this to `lfo_pw_pct`, at most 49 in all |
 | `wheel_cutoff_cents` | 0..5600 | 0 | the mod wheel at full adds this to `lfo_cutoff_cents` (#172; 0: the JX-8P has no wheel) |
 | `amp_velocity_pct` | 0..100 | 0 | how much velocity sets the level: 0 ignores it, 100 follows the full curve |
 | `amp_gate` | 0..1 | 0 | 1: the VCA is a gate (VCA MODE GATE, #63), up in about 1.5 ms (PG-8X's fastest attack, #274) and down with a 0.6 ms time constant; the `amp_*` settings then run envelope 2 apart from it |
@@ -59,9 +61,9 @@ and only advance the LFO and the tick count, without visiting the voices.
 That keeps the default patch's cost where it was before the LFO existed.
 Once a depth is set (and for one tick after it goes back to 0, to clear the
 offsets) the chunks stop at every tick again. "A depth is set" is one
-query, `fm_mod_source_routed` (the LFO reaches any destination), asked by
-both the tick and the chunk split, so a new LFO destination needs no change
-there.
+query, `mod_routed` (the LFO or the pitch envelope reaches any destination, or
+the mod wheel's vibrato is up), asked by both the tick and the chunk split, so
+a new LFO destination needs no change there.
 `block_size_does_not_change_output_as_depths_come_and_go` turns the depths
 on and off mid-note and checks blocks of 1, 31, 100 and 4096 frames still
 render byte for byte the same.
@@ -229,6 +231,23 @@ has no divide. With a depth of 0 the exact gain is kept, byte for byte.
 `lfo_to_pulse_width_moves_the_duty_by_the_depth` checks that a 1 Hz square
 LFO at 30 % moves a 50 % pulse to 80 % and 20 % duty within 1 %, at the same
 peak level.
+
+## The mod wheel
+
+CC 1 plays a **vibrato of its own** on both oscillators, as PG-8X 2.0.13's
+wheel does (measured 2026-12-24, #502; the JX-8P has no wheel):
+
+- it is always a triangle, whatever `lfo_wave` is, at the patch's LFO rate and
+  phase (its phase on PG-8X is not measured);
+- it ignores the LFO's delay and fade-in, so it works from the note's start;
+- its depth is `wheel_pitch_cents` in proportion to CC 1, on top of the
+  patch's own vibrato, and works with that at 0.
+
+`wheel_pw_pct` and `wheel_cutoff_cents` are different: they deepen the patch's
+own LFO, so they follow its wave and wait for its delay. A move of the wheel
+is smoothed over 16 control ticks. CC 121 puts the wheel down (PG-8X ignores
+that message). With the wheel at 0 the output is the same byte for byte.
+`tests/test_wheel.c` has a test for each of these.
 
 ## Velocity
 

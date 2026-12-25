@@ -262,7 +262,7 @@ static void restart_lfo(fm_voice *v, const fm_voice_mod *m)
      * the tick leaves the amp envelope's peak alone (a legato return to an
      * idle voice sets no level after this) */
     if (fm_mod_source_routed(&m->routes, FM_MOD_SRC_PENV))
-        fm_voice_tick(v, 0, m);
+        fm_voice_tick(v, 0, 0, m);
 }
 
 /* Starts the note from the current level (0 when idle). */
@@ -406,7 +406,7 @@ void fm_voice_set_pitch(fm_voice *v, int32_t pitch, uint32_t sample_rate)
     fm_osc_pair_set_pitch(&v->osc, pitch, sample_rate);
 }
 
-void fm_voice_tick(fm_voice *v, int32_t lfo, const fm_voice_mod *m)
+void fm_voice_tick(fm_voice *v, int32_t lfo, int32_t wheel, const fm_voice_mod *m)
 {
     fm_mod_set_source(&v->mod, FM_MOD_SRC_LFO, lfo);
     if (fm_mod_source_routed(&m->routes, FM_MOD_SRC_PENV))
@@ -418,7 +418,7 @@ void fm_voice_tick(fm_voice *v, int32_t lfo, const fm_voice_mod *m)
                               fm_dyna_share_q15(m->penv_dyna, v->velocity)) >> 15);
         fm_mod_set_source(&v->mod, FM_MOD_SRC_PENV, penv);
     }
-    apply_mod(v, fm_mod_tick(&v->mod, &m->routes));
+    apply_mod(v, fm_mod_tick_pitch(&v->mod, &m->routes, wheel));
 }
 
 void fm_voice_set_tune(fm_voice *v, uint8_t which, int32_t cents,

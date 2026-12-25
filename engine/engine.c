@@ -313,8 +313,9 @@ static void glide_init(fm_engine *e)
 static void apply_param(fm_engine *e, uint16_t id);
 
 /*
- * The mod wheel (#41): CC1 adds each patch's wheel amount to the LFO's
- * vibrato (both oscillators) and pulse-width depths, in proportion. A
+ * The mod wheel (#41): CC1 plays a vibrato of its own on both oscillators
+ * (wheel_depth, #502), and adds each patch's wheel amounts to the LFO's
+ * pulse-width and cutoff depths, all in proportion. A
  * move is smoothed: the wheel steps to CC1 over WHEEL_TICKS control ticks
  * (about 12 ms at 44.1 kHz), so a depth never jumps. At 0 every depth is
  * the patch's own, exactly, and nothing else changes.
@@ -322,16 +323,23 @@ static void apply_param(fm_engine *e, uint16_t id);
 #define WHEEL_FULL (127 << 8)
 #define WHEEL_TICKS 16
 
-/* The LFO's route depths: the patch's, plus the wheel's share. Pitch in
- * cents -> Q16.16 octaves (exact for multiples of 75 cents); osc 2 has its
- * own depth, or (-1) osc 1's. Pulse width in percent -> Q0.32, at most
+/* The wheel's vibrato depth where it is now, cents -> Q16.16 octaves. */
+static int32_t wheel_depth(const fm_engine *e)
+{
+    if (!e->wheel) return 0;
+    return e->params[FM_PARAM_WHEEL_PITCH_CENTS] * e->wheel / WHEEL_FULL * 65536 / 1200;
+}
+
+/* The LFO's route depths: the patch's, plus the wheel's share of the pulse
+ * width and the cutoff (those two follow the patch's wave and delay). Pitch
+ * in cents -> Q16.16 octaves (exact for multiples of 75 cents); osc 2 has
+ * its own depth, or (-1) osc 1's. Pulse width in percent -> Q0.32, at most
  * 0.49 in all. The cutoff in cents (#172): a voice it reaches is busy, so
  * its cutoff follows the LFO at the control rate (update_cutoff). */
 static void lfo_routes(fm_engine *e)
 {
     uint8_t i;
     int32_t cut;
-    int32_t add = e->params[FM_PARAM_WHEEL_PITCH_CENTS] * e->wheel / WHEEL_FULL;
     int32_t c1 = e->params[FM_PARAM_LFO_PITCH_CENTS];
     int32_t c2 = e->params[FM_PARAM_LFO_PITCH_OSC2_CENTS];
     int32_t pw = e->params[FM_PARAM_LFO_PW_PCT] +
@@ -339,9 +347,9 @@ static void lfo_routes(fm_engine *e)
     if (c2 < 0) c2 = c1;
     if (pw > 49) pw = 49;
     fm_mod_set_route(&e->mod.routes, FM_MOD_SRC_LFO, FM_MOD_PITCH1,
-                     (c1 + add) * 65536 / 1200);
+                     c1 * 65536 / 1200);
     fm_mod_set_route(&e->mod.routes, FM_MOD_SRC_LFO, FM_MOD_PITCH2,
-                     (c2 + add) * 65536 / 1200);
+                     c2 * 65536 / 1200);
     fm_mod_set_route(&e->mod.routes, FM_MOD_SRC_LFO, FM_MOD_PW,
                      pw * 42949673);
     cut = e->params[FM_PARAM_LFO_CUTOFF_CENTS] +
@@ -553,7 +561,6 @@ static void apply_param(fm_engine *e, uint16_t id)
     case FM_PARAM_LFO_PW_PCT:
     case FM_PARAM_LFO_PITCH_CENTS:
     case FM_PARAM_LFO_PITCH_OSC2_CENTS:
-    case FM_PARAM_WHEEL_PITCH_CENTS:
     case FM_PARAM_WHEEL_PW_PCT:
     case FM_PARAM_LFO_CUTOFF_CENTS:
     case FM_PARAM_WHEEL_CUTOFF_CENTS:
@@ -1066,13 +1073,20 @@ uint8_t fm_engine_active_voices(const fm_engine *e)
     return n;
 }
 
+/* Something the control ticks apply is at a nonzero depth: the LFO, the
+ * pitch envelope or the wheel's vibrato. */
+static int mod_routed(const fm_engine *e)
+{
+    return fm_mod_source_routed(&e->mod.routes, FM_MOD_SRC_LFO) ||
+           fm_mod_source_routed(&e->mod.routes, FM_MOD_SRC_PENV) || wheel_depth(e);
+}
+
 /* The LFO is live: it reaches some destination now, or the last tick
  * applied it (one more tick clears the offset it left). The one test of
  * whether the control ticks have work for the voices. */
 static int lfo_live(const fm_engine *e)
 {
-    return e->mod_on || fm_mod_source_routed(&e->mod.routes, FM_MOD_SRC_LFO) ||
-           fm_mod_source_routed(&e->mod.routes, FM_MOD_SRC_PENV);
+    return e->mod_on || mod_routed(e);
 }
 
 /*
@@ -1097,7 +1111,7 @@ static int32_t lfo_delayed(const fm_engine *e, int32_t lfo)
  */
 static void control_tick(fm_engine *e)
 {
-    int32_t lfo = fm_lfo_tick(&e->lfo);
+    int32_t triangle = fm_lfo_triangle(&e->lfo), lfo = fm_lfo_tick(&e->lfo);
     uint8_t k;
     e->ticks++;
     e->tick_left = FM_LFO_TICK_FRAMES;
@@ -1107,13 +1121,14 @@ static void control_tick(fm_engine *e)
     /* with every depth at 0 (after one tick that clears any offset still
      * applied) the voices have nothing to do */
     if (lfo_live(e)) {
+        /* the wheel's own vibrato, as PG-8X 2.0.13's: always a triangle, and no delay (#502) */
+        int32_t wheel = (int32_t)(((int64_t)triangle * wheel_depth(e)) >> 30);
         lfo = lfo_delayed(e, lfo);
         for (k = 0; k < e->voice_count; k++)
             if (fm_voice_active(&e->voices[k]))
-                fm_voice_tick(&e->voices[k], lfo, &e->mod);
+                fm_voice_tick(&e->voices[k], lfo, wheel, &e->mod);
     }
-    e->mod_on = (uint8_t)(fm_mod_source_routed(&e->mod.routes, FM_MOD_SRC_LFO) ||
-                          fm_mod_source_routed(&e->mod.routes, FM_MOD_SRC_PENV));
+    e->mod_on = (uint8_t)mod_routed(e);
 }
 
 /*
