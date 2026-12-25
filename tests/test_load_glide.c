@@ -105,7 +105,26 @@ TT_TEST(a_load_after_a_note_that_is_over_leaves_no_glide_to_the_next)
     }
 }
 
-/* 3. a voice still sounding at the load, held by its key or let go: what it plays is the same bytes with the call
+/* 3. a resonance inside the resonant top's handover (90 to 112 per mille, #168), which a voice that sounds crosses a step at a
+ * time: the settings are there before the note starts, not after. No factory tone is in it */
+TT_TEST(a_low_resonance_is_there_when_the_first_note_starts)
+{
+    int32_t res;
+    for (res = 10; res < 200; res += 10) {
+        int n;
+        for (n = 0; n < 2; n++) {
+            fm_engine_init(&lg_eng, LG_RATE, 4);
+            lg_load(0, n, LG_CALL_FIRST);
+            fm_engine_set_param(&lg_eng, FM_PARAM_FILTER_RESONANCE, res);
+            fm_engine_set_param(&lg_eng, FM_PARAM_FILTER_CUTOFF_CENTS, 14000);
+            fm_engine_note_on(&lg_eng, 60, 100);
+            fm_engine_render(&lg_eng, lg_buf[n], LG_LEN);
+        }
+        TT_CHECK(memcmp(lg_buf[0], lg_buf[1], sizeof lg_buf[0]) == 0);
+    }
+}
+
+/* 4. a voice still sounding at the load, held by its key or let go: what it plays is the same bytes with the call
  * and without it, so its settings glide to the new patch's and do not jump */
 TT_TEST(a_load_under_a_sounding_note_still_glides)
 {
@@ -128,7 +147,7 @@ TT_TEST(a_load_under_a_sounding_note_still_glides)
         }
 }
 
-/* 4. the load's jump is the load's alone: once it is rendered, a setting turned under a note glides again */
+/* 5. the load's jump is the load's alone: once it is rendered, a setting turned under a note glides again */
 TT_TEST(a_setting_turned_after_a_load_glides)
 {
     int n;
@@ -149,6 +168,7 @@ static void run_load_glide_tests(void)
 {
     TT_RUN(the_first_note_after_a_load_starts_at_the_patchs_own_settings);
     TT_RUN(a_load_after_a_note_that_is_over_leaves_no_glide_to_the_next);
+    TT_RUN(a_low_resonance_is_there_when_the_first_note_starts);
     TT_RUN(a_load_under_a_sounding_note_still_glides);
     TT_RUN(a_setting_turned_after_a_load_glides);
 }
