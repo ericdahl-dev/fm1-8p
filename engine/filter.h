@@ -45,6 +45,10 @@ typedef struct {
     /* how much of the resonant top's handover plays, 0..FM_FILTER_UR_ONE (below): where the resonance says,
      * or on its way there on a sounding voice (in the struct's padding: fm_filter is no larger for it) */
     int16_t ur;
+    /* the sub-audio rolloff (#464): two one-pole highpasses in series, ahead of everything else, on or
+     * off with no setting: their lowpass states (Q8.24), each one's carried remainder (under 2^30) and
+     * coefficients (Q1.30, from the sample rate: fm_filter_set_highpass) */
+    int32_t ro[2], ro_c[2], ro_g[2];
 } fm_filter;
 
 /* Pitch of the sample rate in cents above MIDI note 0. Computed once
@@ -164,6 +168,54 @@ int fm_filter_handover_step(fm_filter *f);
 #define FM_FILTER_HIGHPASS_STEPS 5
 #define FM_FILTER_HIGHPASS_BOOST 4
 void fm_filter_set_highpass(fm_filter *f, uint8_t step, int32_t rate_cents);
+
+/*
+ * The sub-audio rolloff (#464): PG-8X 2.0.13 rolls a voice off below about 10 Hz, at about 12 dB an
+ * octave, before its VCA; ours was flat to DC. Two one-pole highpasses in series, at 3.01 and 9.65 Hz
+ * (at the boost, 0.53 and 3.68 Hz), each `x - lp` with `lp += (x - lp) g`, the rounding carried so a
+ * corner this far under the sample rate keeps its DC null. Its state lives on across notes, as PG-8X's
+ * (#464's DC steps); all sound off clears it (fm_filter_clear). Every voice runs it on every sample
+ * (Q8.24 in and out), on the wire as well, so it sits outside fm_filter_process.
+ * Precondition: |x| <= 2^28 (16.0). Each stage's lowpass stays within its input's peak, so the first
+ * stage's x - lp is within 2^29 and its output within 2^29, the second's within 2^30: no int32 overflows,
+ * and (x - lp) g, under 2^60, fits the int64. The output is then within 2^30 (64.0), at most twice its
+ * input's peak a stage (a step against the state it left). The oscillator pair peaks at 4.0 (2^26).
+ */
+static FM_BOTH int32_t fm_filter_rolloff(fm_filter *f, int32_t x)
+{
+    int i;
+    for (i = 0; i < 2; i++) {
+        int64_t p = (int64_t)(x - f->ro[i]) * f->ro_g[i] + f->ro_c[i];
+        f->ro[i] += (int32_t)(p >> 30);
+        f->ro_c[i] = (int32_t)(p & 0x3FFFFFFF);
+        x -= f->ro[i];
+    }
+    return x;
+}
+
+/* fm_filter_rolloff over the `n` samples of x[], in place: exactly its output and state, which stays in registers
+ * for the run. */
+static FM_BOTH void fm_filter_rolloff_block(fm_filter *f, int32_t *x, uint32_t n)
+{
+    int32_t a = f->ro[0], b = f->ro[1], ac = f->ro_c[0], bc = f->ro_c[1];
+    const int32_t ag = f->ro_g[0], bg = f->ro_g[1];
+    uint32_t i;
+    for (i = 0; i < n; i++) {
+        int32_t v = x[i];
+        int64_t p = (int64_t)(v - a) * ag + ac;
+        a += (int32_t)(p >> 30);
+        ac = (int32_t)(p & 0x3FFFFFFF);
+        v -= a;
+        p = (int64_t)(v - b) * bg + bc;
+        b += (int32_t)(p >> 30);
+        bc = (int32_t)(p & 0x3FFFFFFF);
+        x[i] = v - b;
+    }
+    f->ro[0] = a;
+    f->ro[1] = b;
+    f->ro_c[0] = ac;
+    f->ro_c[1] = bc;
+}
 
 /* Filters one Q8.24 sample: highpass, then lowpass. Any int32 input (the
  * whole +-128.0) is valid: no overflow, a bounded output, and exactly the

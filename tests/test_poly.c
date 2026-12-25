@@ -388,9 +388,14 @@ TT_TEST(pitch_bend_shifts_pitch_by_its_range)
  * octaves: all saws start together and wrap together, so their peaks
  * line up, the worst case for the sum. No sample may reach full scale.
  */
+/* #464: rolloff raises crest to PG's; Eric 12-16 accepted soft-clip use (option A). Samples past the knee in
+ * the full chords: 16712 (main before the rolloff: 0), pinned within 3 %. */
+#define KNEE_PIN_CHORD_LO 16210u
+#define KNEE_PIN_CHORD_HI 17214u
 TT_TEST(full_chord_at_max_velocity_never_clips)
 {
     uint8_t voices;
+    size_t knee = 0;
     for (voices = 1; voices <= FM_MAX_VOICES; voices++) {
         size_t i;
         int clipped = 0, n;
@@ -402,10 +407,13 @@ TT_TEST(full_chord_at_max_velocity_never_clips)
         for (i = 0; i < 2 * PRATE; i++)
             if (pbuf[i] >= 32767 || pbuf[i] <= -32767) clipped = 1;
         TT_CHECK(!clipped);
-        /* headroom left for filter resonance and chorus: under the knee */
-        TT_CHECK(peak_abs(pbuf, 0, PRATE) <= KNEE_LSB);
+        TT_CHECK(peak_abs(pbuf, 0, PRATE) < SOFT_CLIP_HOLD);
+        knee += past_knee(pbuf, 0, PRATE);
         TT_CHECK(peak_abs(pbuf, 0, PRATE) > 8192 * 9 / 10); /* -12 dB mix gain */
     }
+    /* #464: rolloff raises crest to PG's; Eric 12-16 accepted soft-clip use (option A) */
+    printf("    full chords: %u samples past the knee\n", (unsigned)knee);
+    TT_CHECK(knee >= KNEE_PIN_CHORD_LO && knee <= KNEE_PIN_CHORD_HI);
 }
 
 /*
@@ -448,11 +456,15 @@ static size_t play_random(int16_t *out, uint32_t steps, uint32_t step,
     return done;
 }
 
+/* #464: rolloff raises crest to PG's; Eric 12-16 accepted soft-clip use (option A). Samples past the knee in
+ * random playing: 5338 (main before the rolloff: 0), pinned within 3 %. */
+#define KNEE_PIN_RANDOM_LO 5177u
+#define KNEE_PIN_RANDOM_HI 5499u
 TT_TEST(random_playing_stays_bounded_and_ends_silent)
 {
     static const uint32_t rates[] = { 8000, 44100, 192000 };
     static const uint8_t counts[] = { 1, 4, 6, 8 };
-    size_t r, c, i, n;
+    size_t r, c, i, n, knee = 0;
     for (r = 0; r < sizeof rates / sizeof rates[0]; r++) {
         for (c = 0; c < sizeof counts; c++) {
             int clipped = 0, loud_after = 0;
@@ -465,7 +477,8 @@ TT_TEST(random_playing_stays_bounded_and_ends_silent)
             for (i = 0; i < 2 * n; i++)
                 if (pbuf[i] >= 32767 || pbuf[i] <= -32767) clipped = 1;
             TT_CHECK(!clipped);
-            TT_CHECK(peak_abs(pbuf, 0, n) <= KNEE_LSB);
+            TT_CHECK(peak_abs(pbuf, 0, n) < SOFT_CLIP_HOLD);
+            knee += past_knee(pbuf, 0, n);
             fm_engine_controller(&poly, 64, 0);
             fm_engine_controller(&poly, 123, 0);
             fm_engine_render(&poly, pbuf, rates[r] / 20); /* 50 ms */
@@ -476,6 +489,9 @@ TT_TEST(random_playing_stays_bounded_and_ends_silent)
             TT_CHECK(!loud_after);
         }
     }
+    /* #464: rolloff raises crest to PG's; Eric 12-16 accepted soft-clip use (option A) */
+    printf("    random playing: %u samples past the knee\n", (unsigned)knee);
+    TT_CHECK(knee >= KNEE_PIN_RANDOM_LO && knee <= KNEE_PIN_RANDOM_HI);
 }
 
 /* Steals, pedal and bend give the same output whatever the block size. */

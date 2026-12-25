@@ -158,7 +158,13 @@ static inline int fm_vfilter_is_wire(const fm_vfilter *vf)
 /* One sample through the filter (Q8.24). */
 static inline int32_t fm_vfilter_run(fm_vfilter *vf, int32_t in)
 {
-    return fm_filter_run(&vf->f, in);
+    return fm_filter_run(&vf->f, fm_filter_rolloff(&vf->f, in));
+}
+
+/* The sub-audio rolloff alone (fm_filter_rolloff): the voice's fast path, where the rest is a wire. */
+static inline int32_t fm_vfilter_rolloff(fm_vfilter *vf, int32_t in)
+{
+    return fm_filter_rolloff(&vf->f, in);
 }
 
 /* `n` samples through the filter, in place, none of them past the next control point: as fm_vfilter_run
@@ -166,6 +172,7 @@ static inline int32_t fm_vfilter_run(fm_vfilter *vf, int32_t in)
 static inline void fm_vfilter_block(fm_vfilter *vf, int32_t *x, uint32_t n)
 {
     vf->phase = (uint8_t)((vf->phase - n) & (FM_VFILTER_CTRL_SAMPLES - 1));
+    fm_filter_rolloff_block(&vf->f, x, n); /* first, as in fm_vfilter_run */
     FM_FAR(fm_filter_block)(&vf->f, x, n);
 }
 

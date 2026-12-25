@@ -222,6 +222,7 @@ void fm_filter_clear(fm_filter *f)
     int i;
     for (i = 0; i < 4; i++) f->s[i] = f->c[i] = 0;
     f->hp = 0;
+    f->ro[0] = f->ro[1] = f->ro_c[0] = f->ro_c[1] = 0;
 }
 
 void fm_filter_reset(fm_filter *f)
@@ -765,6 +766,12 @@ void fm_filter_set_highpass(fm_filter *f, uint8_t step, int32_t rate_cents)
         f->hp = 0;
         if (step && fm_filter_is_wire(f)) leave_open(f); /* hp_g is 0 here */
     }
+    /* the sub-audio rolloff's corners in cents (fm_filter_rolloff): 3.01 and 9.65 Hz, and at the boost
+     * 0.53 and 3.68 Hz (PG-8X 2.0.13's DC steps, #464) */
+    static const int32_t ro_corner[2][2] = { { -1730, 287 }, { -4737, -1382 } };
+    const int32_t *rc = ro_corner[step == FM_FILTER_HIGHPASS_BOOST];
+    f->ro_g[0] = coef_for(rc[0], rate_cents);
+    f->ro_g[1] = coef_for(rc[1], rate_cents);
     f->hp_g = step ? coef_for(corner[step], rate_cents) : 0;
     if (step == FM_FILTER_HIGHPASS_BOOST) f->hp_g = -f->hp_g; /* negative: the boost */
 }

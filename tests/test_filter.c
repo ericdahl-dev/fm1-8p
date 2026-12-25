@@ -2863,11 +2863,13 @@ static uint32_t golden_engine_hash(int step)
  * lowpass on the voices' sum (#299: every sample a 0.695 / 0.305 blend of itself and the one before
  * at this rate, 44.1 kHz, so every sample moves; the filter is unchanged, highpass_steps_0_to_3_are_bit_for_bit_what_they_were).
  * All five retaken when the attack took PG-8X's shape, an RC toward 1.28 x the peak (the notes attack on it).
+ * All five retaken with each voice's sub-audio rolloff (#464: PG-8X's 12 dB/oct below about 10 Hz, ahead of
+ * the filter, on the wire too); the filter itself is unchanged, highpass_steps_0_to_3_are_bit_for_bit_what_they_were.
  */
 TT_TEST(default_patch_and_highpass_steps_render_what_they_did)
 {
-    static const uint32_t golden[5] = { 0x0F11B655u, 0xAAFCCC3Du, 0x56BF3059u, 0x7E0BFC8Du,
-                                        0xEA8678CDu };
+    static const uint32_t golden[5] = { 0xB08446DDu, 0x54E14B21u, 0xE6BCEAEDu, 0x7E5F3B61u,
+                                        0x04F1813Du };
     int step, same = 1;
     for (step = -1; step < 4; step++) {
         uint32_t h = golden_engine_hash(step);

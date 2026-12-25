@@ -33,7 +33,7 @@
 
 /* The sound of a patch, as a number (#494): add 1 when a change alters how an existing patch sounds, with a
  * line in CHANGELOG.md. Patch files keep it (docs/patch-file.md). It does not cover the voice count. */
-#define FM_SOUND_REVISION 1
+#define FM_SOUND_REVISION 2
 
 #define FM_MAX_VOICES 8
 /* The mix gain over the voice count, Q1.30: 0.25 (the -12 dB of headroom of
@@ -69,8 +69,10 @@ typedef enum {
  * the chorus) must raise the base. The FM-1 build checks the 32-bit budget
  * (engine/engine.c), the host tests the 64-bit one (tests/test_chorus.c).
  */
-#define FM_ENGINE_BUDGET_BASE_32 8832u     /* +2048: the chorus delay line's samples are int32, not int16 (#433) */
-#define FM_ENGINE_BUDGET_BASE_64 9000u     /* +2048: the chorus delay line (#433), as on 32-bit */
+/* +2048: the chorus delay line's samples are int32, not int16 (#433); +192: each voice's sub-audio
+ * rolloff, 24 bytes x 8 (#464) */
+#define FM_ENGINE_BUDGET_BASE_32 9024u
+#define FM_ENGINE_BUDGET_BASE_64 9192u     /* +2048: the chorus delay line (#433); +192: the rolloff (#464) */
 #define FM_ENGINE_BUDGET_32 (FM_ENGINE_BUDGET_BASE_32 + 4u * (unsigned)FM_PARAM_COUNT)
 #define FM_ENGINE_BUDGET_64 (FM_ENGINE_BUDGET_BASE_64 + 4u * (unsigned)FM_PARAM_COUNT)
 

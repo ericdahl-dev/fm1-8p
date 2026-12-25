@@ -146,4 +146,20 @@ static double tone_amp(const int16_t *stereo, size_t n, int channel,
 /* the output soft clip's knee in int16 LSB: -2.85 dBFS (OUT_KNEE >> 9, #102) */
 #define KNEE_LSB 23600
 
+/* Samples past the output soft clip's knee over a range of frames, both channels (#464: how much of a loud
+ * case the soft clip bends, now that each voice's sub-audio rolloff lets its peaks rise there). */
+static size_t past_knee(const int16_t *stereo, size_t from, size_t to)
+{
+    size_t i, n = 0;
+    for (i = from * 2; i < to * 2; i++)
+        if (stereo[i] > KNEE_LSB || stereo[i] < -KNEE_LSB) n++;
+    return n;
+}
+
+/* Where the output's soft clip holds (engine/output.c, at the engine's own level, shift 0): 31642 going up,
+ * -31643 going down, so no sample ever reaches int16's rails. A peak under it: the clip bent the sample but
+ * did not flatten it (#464). */
+#define SOFT_CLIP_HOLD 31642
+
+
 #endif /* ANALYSIS_H */
