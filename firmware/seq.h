@@ -262,7 +262,8 @@ void seq_stop(seq *s);
 /* 1 from seq_play until the stop has let every note go: play_silent's too (#201), so a SAVE waits */
 uint32_t seq_playing(const seq *s);
 /* 1 from seq_play (armed for a clock too) until seq_stop, at once: before the notes let go, which
- * seq_playing waits for (#450). The UI asks this, not the `want` handoff payload. */
+ * seq_playing waits for (#450). Also 0 once the clock source goes to INT while armed. The UI asks
+ * this, not the `want` handoff payload. */
 uint32_t seq_play_on(const seq *s);
 int32_t seq_step_now(const seq *s);                    /* the playhead, -1 stopped */
 uint32_t seq_steps(const seq *s);                      /* changes once per step: redraw when it does */

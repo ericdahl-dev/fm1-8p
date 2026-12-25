@@ -76,8 +76,8 @@ void ui_chord_note(ui *u, uint32_t note, uint32_t vel, int on)
 static int ktr_active(const ui *u)
 {
     const seq *s = play_seq(u->p);
-    return seq_key_transpose(s) && seq_play_on(s) && s->playing;   /* (playing, not waiting for a clock; a STOP press:
-                                                             * keys play at once) */
+    return seq_key_transpose(s) && seq_play_on(s) && s->playing;   /* (playing, not waiting for a clock; a STOP
+                                                             * press: keys play at once) */
 }
 
 /* the transpose from the lowest key or MIDI note held for it, as a pitch: C4 (60) is 0 */
@@ -304,7 +304,7 @@ static void browse(ui *u, int32_t clicks, uint32_t ms)
         from = (int32_t)pattern_running(pn, 0);
     q = ((from + clicks) % (int32_t)UI_PATTERNS + (int32_t)UI_PATTERNS) % (int32_t)UI_PATTERNS;
     pattern_queue(pn, (uint32_t)q);
-    if (seq_play_on(s) && pattern_queued(pn, 0) >= 0) {   /* queued: say which */
+    if (seq_play_on(s) && pattern_queued(pn, 0) >= 0) { /* queued: say which */
         pattern_number(put_s(u->seq_msg, "NEXT PATTERN "), (uint32_t)q);
         banner(u, u->seq_msg, ms);
     } else {
@@ -431,7 +431,7 @@ uint32_t ui_key_led(const ui *u, uint32_t k, int down)
     led = st->kind == SEQ_REST ? UI_LED_GLOW : UI_LED_LIT;
     if (st->kind == SEQ_TIE && u->now_ms % 500u >= 400u)    /* a tie: a short dark blink every 500 ms */
         led = UI_LED_OFF;
-    if (seq_play_on(s) && at >= 0) {                   /* playing: the playhead, its step inverted */
+    if (seq_play_on(s) && at >= 0) {            /* playing: the playhead, its step inverted */
         if ((uint32_t)at == k)
             led = st->kind == SEQ_REST ? UI_LED_LIT : UI_LED_OFF;
     } else if (k == u->seq_cursor) {            /* stopped: the cursor blinks lit / glow at 4 Hz (armed: 8) */
@@ -707,7 +707,7 @@ uint32_t ui_seq_tempo_shown(const ui *u)
 void ui_seq_view_header(const ui *u, ui_seq_header *h)
 {
     const seq *q = play_seq(u->p);
-    const uint32_t want = seq_play_on(q);              /* (PLAY asked; a STOP shows at once, before its notes let go) */
+    const uint32_t want = seq_play_on(q);    /* (PLAY asked; a STOP shows at once, before its notes let go) */
     int32_t at = want ? seq_step_now(q) : -1;
     char *t = h->transport;
     h->chip = u->seq_rec ? "REC" : "SEQ";       /* (REC: step record) */
