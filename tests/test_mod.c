@@ -790,6 +790,37 @@ TT_TEST(pitch_env_from_the_amp_envelope_ignores_velocity)
     TT_CHECK(fabs(pitch_env_amp_cents(40) - 800) < 3);
 }
 
+/* Envelope 2 as the voice's mix reads it, from attack to release: at every control point the amp level over
+ * the note's peak, as the 64-bit division gives it (#515). */
+TT_TEST(mix_env_on_the_amp_reads_the_division_of_level_by_peak)
+{
+    static const uint8_t vels[] = { 1, 20, 64, 101, 127 };
+    uint32_t n, i, moved = 0;
+    for (n = 0; n < sizeof vels; n++) {
+        const fm_voice *v = &mod_eng.voices[0];
+        fm_engine_init(&mod_eng, MOD_RATE, 1);
+        fm_engine_set_param(&mod_eng, FM_PARAM_AMP_ATTACK_MS, 40);
+        fm_engine_set_param(&mod_eng, FM_PARAM_AMP_DECAY_MS, 60);
+        fm_engine_set_param(&mod_eng, FM_PARAM_AMP_SUSTAIN, 500);
+        fm_engine_set_param(&mod_eng, FM_PARAM_AMP_RELEASE_MS, 100);
+        fm_engine_set_param(&mod_eng, FM_PARAM_AMP_VELOCITY, 100);
+        fm_engine_set_param(&mod_eng, FM_PARAM_OSC_MIX_ENV, 500);
+        fm_engine_set_param(&mod_eng, FM_PARAM_OSC_MIX_ENV_SOURCE, 1);
+        fm_engine_note_on(&mod_eng, 57, vels[n]);
+        for (i = 0; i < 900; i++) {
+            int32_t was = v->mod.src[FM_MOD_SRC_ENV2];
+            if (i == 600) fm_engine_note_off(&mod_eng, 57);
+            fm_engine_render(&mod_eng, mod_buf, 1); /* the control point: a note's first sample, then each 16th */
+            if (!fm_voice_active(v)) break;
+            TT_CHECK_EQ(v->mod.src[FM_MOD_SRC_ENV2],
+                        ((int64_t)v->amp_env.level << 30) / v->amp_env.peak);
+            if (v->mod.src[FM_MOD_SRC_ENV2] != was) moved++;
+            fm_engine_render(&mod_eng, mod_buf, FM_VFILTER_CTRL_SAMPLES - 1);
+        }
+    }
+    TT_CHECK(moved > 1000);
+}
+
 /* DCO DYNAMICS: the note's velocity scales the pitch envelope by the
  * shared DYNAMICS curve (engine/dyna.c): position 2 at velocity 64 plays
  * fm_dyna_share_q15(2, 64) of +1600 cents; position 0 plays all of it. */
@@ -881,6 +912,7 @@ static void run_mod_tests(void)
     TT_RUN(negative_pitch_env_is_the_mirror);
     TT_RUN(pitch_env_is_linear_in_the_level);
     TT_RUN(pitch_env_from_the_amp_envelope_ignores_velocity);
+    TT_RUN(mix_env_on_the_amp_reads_the_division_of_level_by_peak);
     TT_RUN(pitch_env_on_envelope_2_follows_it_with_the_gate);
     TT_RUN(pitch_env_dynamics_scale_by_velocity);
     TT_RUN(pitch_env_adds_to_tuning_and_bend);
