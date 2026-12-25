@@ -94,6 +94,37 @@ back and carries on from the level there.
 Ages are kept as a counter of note ons and offs (`stamp`), compared as a
 wrapping 32-bit difference, so they never overflow in practice (2^31 events).
 
+## The spare voice
+
+With 4 voices, a chord change often steals voices whose releases still sound,
+and those tails stop short. `fm_engine_set_spare_voice(e, 1)` gives one of them
+a voice of its own to end in. It is off unless the host asks: the FM-1 does
+(`play_init`), and the render tool does with `-S`.
+
+- **What it saves:** when a new note would take a **releasing** voice, that
+  voice trades places with the spare one, which is idle. The tail plays on
+  sample for sample, and the note starts as it would on any idle voice: with
+  one tail saved, 4 voices and the spare play exactly what 5 voices play at the
+  same mix gain (`tests/test_spare.c`).
+- **What it leaves alone:** a held or pedal-held note is stolen as above. So is
+  a second releasing voice while the spare still plays a tail: the first tail
+  plays on, and the second note starts at once from the level it cuts, so
+  neither clicks.
+- **The same key again** takes its tail back from the spare voice, as a key
+  struck again always does.
+- **Who gets it** is decided by the patch's settings alone, when the note
+  starts, never by a measured load, so the module, a render and the gate play
+  alike. Sync and ring together, or cross-mod, cost too much for one voice more:
+  no tail is saved. If the patch turns into one of those while a tail plays,
+  the tail fades with the gate's time constant (0.6 ms).
+- **Level:** each voice stays at `1 / voice_count`, so nothing changes until a
+  release would have been cut.
+- No note is ever given to the spare voice, unison leaves it out, and it isn't
+  in `voice_count`. It does follow the bend, the controls and CC 120, and
+  `fm_engine_active_voices()` counts it, so a caller doesn't stop under a tail.
+- It is `voices[voice_count]`, a voice `fm_engine` already has, so it needs
+  `voice_count` below `FM_MAX_VOICES`.
+
 ## Release and idle
 
 A note off starts the release (unless the pedal holds the note). When the

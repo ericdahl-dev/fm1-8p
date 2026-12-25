@@ -91,6 +91,7 @@ typedef struct {
     uint32_t sample_rate;
     uint8_t voice_count;
     uint8_t out_shift; /* fm_engine_set_output_shift (#342) */
+    uint8_t spare;     /* 1: voices[voice_count] is the spare voice (fm_engine_set_spare_voice) */
     int32_t params[FM_PARAM_COUNT];
     int32_t mix_gain; /* Q1.30, applied to the sum of the voices */
     int32_t source_lp; /* the source lowpass's last input, Q8.24 (engine/output.h, #299) */
@@ -150,6 +151,17 @@ typedef struct {
  */
 fm_status fm_engine_init(fm_engine *e, uint32_t sample_rate,
                          uint8_t voice_count);
+
+/*
+ * The spare voice (docs/voices.md#the-spare-voice), 1 on or 0 off; off after
+ * fm_engine_init. On, a release that a new note would cut plays on in a voice
+ * past the `voice_count` ones, one at a time, at the same level as they do; no
+ * note is ever given to it. It costs one voice more to render while a tail
+ * plays, so a patch with a costly pair of oscillators (sync and ring together,
+ * or cross-mod) never gets it. FM_ERR_ARG when every one of the FM_MAX_VOICES
+ * voices is in use already.
+ */
+fm_status fm_engine_set_spare_voice(fm_engine *e, uint8_t on);
 
 /*
  * Note numbers and velocities are MIDI 0..127; others are ignored.

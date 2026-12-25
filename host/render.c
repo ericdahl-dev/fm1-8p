@@ -169,7 +169,8 @@ int render_midi(const char *midi_path, const char *wav_path,
     pcm = malloc((size_t)(total ? total : 1) * 2 * sizeof *pcm);
     if (!pcm || o->output_shift > FM_OUT_SHIFT_MAX ||
         fm_engine_init(&eng, o->sample_rate, (uint8_t)voices) != FM_OK ||
-        fm_engine_set_output_shift(&eng, (uint8_t)o->output_shift) != FM_OK) {
+        fm_engine_set_output_shift(&eng, (uint8_t)o->output_shift) != FM_OK ||
+        fm_engine_set_spare_voice(&eng, o->spare != 0) != FM_OK) {
         fprintf(stderr, "cannot set up render\n");
         free(pcm);
         smf_free(&song);
@@ -183,6 +184,8 @@ int render_midi(const char *midi_path, const char *wav_path,
                     (unsigned)o->param_id[i]);
     }
 
+    if (o->spare && !eng.voices[voices].osc.sync) /* the spare voice too, before a note trades places with it */
+        eng.voices[voices].osc.osc[1].phase += (uint32_t)(((uint64_t)o->osc2_offset_milli << 32) / 1000u);
     for (i = 0; i <= song.count; i++) {
         uint32_t at = i < song.count
                           ? us_to_frames(song.events[i].time_us, o->sample_rate)

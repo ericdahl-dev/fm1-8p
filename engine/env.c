@@ -227,6 +227,16 @@ void fm_env_gate_off(fm_env *e)
 }
 
 
+void fm_env_fade(fm_env *e, uint32_t samples)
+{
+    uint32_t ks;
+    catch_up(e);
+    if (e->stage != FM_ENV_RELEASE || scaled(e, e->set->release_samples) <= samples) return;
+    ks = (samples << 16) / e->set->release_samples; /* the note's own time scale: the settings are every voice's */
+    e->ks = ks ? ks : 1;
+    e->seg = 0;
+}
+
 /* Into the DECAY stage: exponential from the current level to sustain, in
  * either direction, the decay time its tau; the next call starts its first
  * segment. */

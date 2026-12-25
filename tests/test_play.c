@@ -53,6 +53,19 @@ TT_TEST(play_midi_note_on_any_channel_plays)
     TT_CHECK(pl_sound());
 }
 
+/* A fifth note while a released one still sounds: the module's spare voice finishes the release beside it. */
+TT_TEST(play_finishes_a_release_a_new_note_would_cut)
+{
+    uint32_t n;
+    TT_CHECK_EQ(play_init(&pl_a), 0);
+    for (n = 60; n < 60 + PLAY_VOICES; n++) play_note(&pl_a, n, 100);
+    pl_render(&pl_a);
+    play_note(&pl_a, 60, 0);
+    play_note(&pl_a, 72, 100);
+    pl_render(&pl_a);
+    TT_CHECK_EQ(fm_engine_active_voices(&pl_a.engine), PLAY_VOICES + 1);
+}
+
 /* blocks of PLAY_BLOCK frames for about one second */
 #define PL_SECOND (PLAY_FS / PLAY_BLOCK + 1u)
 /* The release tests' amp release, short and known (not the default patch's), and blocks well
@@ -631,6 +644,7 @@ TT_TEST(play_event_put_with_the_interrupt_inside_plays_once_next_block)
 
 static void run_play_tests(void)
 {
+    TT_RUN(play_finishes_a_release_a_new_note_would_cut);
     TT_RUN(play_event_put_with_the_interrupt_inside_plays_once_next_block);
     TT_RUN(play_param_set_again_by_the_asks_race_changes_nothing);
     TT_RUN(play_load_patch_asks_only_for_the_params_that_change);

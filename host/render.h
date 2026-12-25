@@ -23,6 +23,8 @@ typedef struct {
     uint32_t output_shift; /* the output stage's gain, 0..FM_OUT_SHIFT_MAX
                               doublings (#342): 0 the engine's level, -d
                               FM_OUT_SHIFT_DEVICE (the FM-1 module's) */
+    uint32_t spare;       /* -S: 1 for the engine's spare voice, as the FM-1
+                             plays (fm_engine_set_spare_voice); 0 off */
     uint32_t osc2_offset_milli; /* -o (#382): 0..999, thousandths of a cycle
                                    added to DCO-2's phase on each voice's
                                    first note, where DCO-2 is free (no sync);

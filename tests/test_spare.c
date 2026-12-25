@@ -1,0 +1,260 @@
+/*
+ * The spare voice (docs/voices.md#the-spare-voice): a release that a new note
+ * would cut goes on in a voice of its own. The judge is an engine with one
+ * voice more at the same mix gain: while one tail is saved, both play the
+ * same samples.
+ */
+#include "../engine/fm1_8p.h"
+#include <string.h>
+
+#define SPV_RATE 44100u
+#define SPV_MS (SPV_RATE / 1000u)
+
+static fm_engine spv_a, spv_b;
+static int16_t spv_out_a[SPV_MS * 2], spv_out_b[SPV_MS * 2];
+
+/* four voices, the spare one on or off */
+static void spv_init(fm_engine *e, uint8_t voices, uint8_t spare)
+{
+    TT_CHECK_EQ(fm_engine_init(e, SPV_RATE, voices), FM_OK);
+    TT_CHECK_EQ(fm_engine_set_spare_voice(e, spare), FM_OK);
+    TT_CHECK_EQ(fm_engine_set_param(e, FM_PARAM_AMP_RELEASE_MS, 2000), FM_OK);
+    TT_CHECK_EQ(fm_engine_set_param(e, FM_PARAM_AMP_SUSTAIN, 1000), FM_OK);
+}
+
+static void spv_set(uint16_t id, int32_t v)
+{
+    TT_CHECK_EQ(fm_engine_set_param(&spv_a, id, v), FM_OK);
+    TT_CHECK_EQ(fm_engine_set_param(&spv_b, id, v), FM_OK);
+}
+
+static void spv_on(uint8_t note)
+{
+    fm_engine_note_on(&spv_a, note, 100);
+    fm_engine_note_on(&spv_b, note, 100);
+}
+
+static void spv_off(uint8_t note)
+{
+    fm_engine_note_off(&spv_a, note);
+    fm_engine_note_off(&spv_b, note);
+}
+
+/* both play `ms`; how many samples differ */
+static uint32_t spv_run(uint32_t ms)
+{
+    uint32_t i, bad = 0;
+    while (ms--) {
+        fm_engine_render(&spv_a, spv_out_a, SPV_MS);
+        fm_engine_render(&spv_b, spv_out_b, SPV_MS);
+        for (i = 0; i < SPV_MS * 2; i++) bad += spv_out_a[i] != spv_out_b[i];
+    }
+    return bad;
+}
+
+/* four voices and the spare against five voices at four's mix gain */
+static void spv_against_five(void)
+{
+    spv_init(&spv_a, 4, 1);
+    spv_init(&spv_b, 5, 0);
+    spv_b.mix_gain = spv_a.mix_gain;
+}
+
+/* four keys down, the first one up: the next key cuts its release */
+static void spv_chord(void)
+{
+    uint8_t n;
+    for (n = 60; n < 64; n++) spv_on(n);
+    TT_CHECK_EQ(spv_run(50), 0);
+    spv_off(60);
+    TT_CHECK_EQ(spv_run(20), 0);
+}
+
+TT_TEST(the_spare_voice_finishes_a_release_a_new_note_would_cut)
+{
+    spv_against_five();
+    spv_chord();
+    spv_on(72);
+    TT_CHECK_EQ(spv_run(300), 0);
+    TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 5);
+}
+
+/* everything a sounding note follows, the tail follows too: a bend, the wheel, the LFO, a glide and each setting */
+TT_TEST(a_saved_tail_follows_the_controls_like_any_voice)
+{
+    spv_against_five();
+    spv_set(FM_PARAM_FILTER_CUTOFF_CENTS, 7000);
+    spv_set(FM_PARAM_FILTER_ENV_AMOUNT_CENTS, 3000);
+    spv_set(FM_PARAM_FILTER_ENV_RELEASE_MS, 3000);
+    spv_set(FM_PARAM_PORTAMENTO_MS, 400);
+    spv_set(FM_PARAM_LFO_PITCH_CENTS, 30);
+    spv_chord();
+    spv_on(72);
+    TT_CHECK_EQ(spv_run(30), 0);
+    fm_engine_pitch_bend(&spv_a, 12000), fm_engine_pitch_bend(&spv_b, 12000);
+    TT_CHECK_EQ(spv_run(30), 0);
+    fm_engine_controller(&spv_a, 1, 90), fm_engine_controller(&spv_b, 1, 90);
+    spv_set(FM_PARAM_WHEEL_CUTOFF_CENTS, 2000);
+    TT_CHECK_EQ(spv_run(30), 0);
+    spv_set(FM_PARAM_FILTER_ENV_RELEASE_MS, 500);
+    spv_set(FM_PARAM_AMP_RELEASE_MS, 900);
+    TT_CHECK_EQ(spv_run(30), 0);
+    spv_set(FM_PARAM_FILTER_CUTOFF_CENTS, 9000);
+    spv_set(FM_PARAM_FILTER_RESONANCE, 600);
+    spv_set(FM_PARAM_LFO_CUTOFF_CENTS, 1200);
+    TT_CHECK_EQ(spv_run(30), 0);
+    spv_set(FM_PARAM_PORTAMENTO_MS, 0);
+    fm_engine_patch_loaded(&spv_a), fm_engine_patch_loaded(&spv_b);
+    TT_CHECK_EQ(spv_run(30), 0);
+    spv_set(FM_PARAM_VOICE_MODE, FM_VOICE_MODE_UNISON);
+    TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 5);
+    fm_engine_controller(&spv_a, 120, 0);
+    TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 0);
+}
+
+/* a saved tail ends in its own time, and the spare voice is then there for the next one */
+TT_TEST(the_spare_voice_is_free_again_when_its_tail_ends)
+{
+    spv_against_five();
+    spv_set(FM_PARAM_AMP_RELEASE_MS, 20);
+    spv_chord();
+    spv_on(72);
+    TT_CHECK_EQ(spv_run(400), 0);
+    TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 4);
+    spv_off(61);
+    TT_CHECK_EQ(spv_run(5), 0);
+    spv_on(74);
+    TT_CHECK_EQ(spv_run(5), 0);
+    TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 5);
+}
+
+/* the key of the saved tail again: it plays on from its tail, as on a free voice, not beside it */
+TT_TEST(a_key_played_again_takes_its_tail_back)
+{
+    spv_against_five();
+    spv_chord();
+    spv_on(72);
+    spv_off(61);
+    TT_CHECK_EQ(spv_run(50), 0);
+    spv_on(60);
+    TT_CHECK_EQ(spv_run(100), 0);
+    TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 5);
+}
+
+/* what the spare voice leaves alone: against four voices without it */
+static void spv_against_none(void)
+{
+    spv_init(&spv_a, 4, 1);
+    spv_init(&spv_b, 4, 0);
+}
+
+TT_TEST(a_second_tail_is_cut_as_without_the_spare_voice)
+{
+    int16_t first;
+    spv_against_none();
+    spv_chord();
+    spv_on(72);
+    spv_off(61);
+    (void)spv_run(20);
+    first = (int16_t)fm_env_level(&spv_a.voices[1].amp_env);
+    spv_on(74);
+    TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 5);
+    TT_CHECK(fm_voice_plays(&spv_a.voices[4], 60));
+    TT_CHECK(fm_voice_plays(&spv_a.voices[1], 74));
+    TT_CHECK_EQ((int16_t)fm_env_level(&spv_a.voices[1].amp_env), first); /* on from the cut note's level */
+}
+
+TT_TEST(a_held_note_is_stolen_as_without_the_spare_voice)
+{
+    uint8_t n;
+    spv_against_none();
+    for (n = 60; n < 66; n++) {
+        spv_on(n);
+        TT_CHECK_EQ(spv_run(10), 0);
+    }
+    fm_engine_controller(&spv_a, 64, 127), fm_engine_controller(&spv_b, 64, 127);
+    spv_off(65);
+    spv_on(70);
+    TT_CHECK_EQ(spv_run(50), 0);
+    TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 4);
+}
+
+/* sync and ring together, or cross-mod: too costly for a fifth voice */
+TT_TEST(a_costly_patch_gets_no_spare_voice)
+{
+    uint8_t k;
+    for (k = 0; k < 2; k++) {
+        spv_against_none();
+        if (k) {
+            spv_set(FM_PARAM_OSC_XMOD, 300);
+        } else {
+            spv_set(FM_PARAM_OSC_SYNC, 1);
+            spv_set(FM_PARAM_OSC_RING, 1);
+        }
+        spv_chord();
+        spv_on(72);
+        TT_CHECK_EQ(spv_run(100), 0);
+        TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 4);
+    }
+}
+
+/* a patch turned costly under a saved tail: it fades within 10 ms, with no step a release would not make */
+TT_TEST(a_saved_tail_fades_when_the_patch_turns_costly)
+{
+    int32_t was, now, worst = 0;
+    uint32_t i;
+    spv_init(&spv_a, 4, 1);
+    spv_init(&spv_b, 4, 0);
+    TT_CHECK_EQ(fm_engine_set_param(&spv_a, FM_PARAM_OSC_SYNC, 1), FM_OK);
+    TT_CHECK_EQ(fm_engine_set_param(&spv_b, FM_PARAM_OSC_SYNC, 1), FM_OK);
+    spv_chord();
+    spv_on(72);
+    (void)spv_run(20);
+    TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 5);
+    TT_CHECK_EQ(fm_engine_set_param(&spv_a, FM_PARAM_OSC_RING, 1), FM_OK);
+    was = fm_env_level(&spv_a.voices[4].amp_env);
+    for (i = 0; i < SPV_RATE / 100; i++) {
+        fm_engine_render(&spv_a, spv_out_a, 1);
+        now = fm_env_level(&spv_a.voices[4].amp_env);
+        if (was - now > worst) worst = was - now;
+        was = now;
+    }
+    TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 4);
+    TT_CHECK(worst > 0 && worst < FM_ENV_FULL / 20);
+}
+
+TT_TEST(the_spare_voice_needs_a_voice_left_over)
+{
+    TT_CHECK_EQ(fm_engine_init(&spv_a, SPV_RATE, FM_MAX_VOICES), FM_OK);
+    TT_CHECK_EQ(fm_engine_set_spare_voice(&spv_a, 1), FM_ERR_ARG);
+    TT_CHECK_EQ(fm_engine_set_spare_voice(&spv_a, 0), FM_OK);
+    TT_CHECK_EQ(fm_engine_set_spare_voice(0, 1), FM_ERR_ARG);
+    TT_CHECK_EQ(fm_engine_init(&spv_a, SPV_RATE, 4), FM_OK);
+    TT_CHECK_EQ(fm_engine_set_spare_voice(&spv_a, 2), FM_ERR_ARG);
+}
+
+/* turned off under a tail: silent at once, and none is left for when it is on again */
+TT_TEST(turning_the_spare_voice_off_silences_its_tail)
+{
+    spv_against_five();
+    spv_chord();
+    spv_on(72);
+    TT_CHECK_EQ(fm_engine_set_spare_voice(&spv_a, 0), FM_OK);
+    TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 4);
+    TT_CHECK_EQ(fm_engine_set_spare_voice(&spv_a, 1), FM_OK);
+    TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 4);
+}
+
+static void run_spare_tests(void)
+{
+    TT_RUN(the_spare_voice_finishes_a_release_a_new_note_would_cut);
+    TT_RUN(a_saved_tail_follows_the_controls_like_any_voice);
+    TT_RUN(the_spare_voice_is_free_again_when_its_tail_ends);
+    TT_RUN(a_key_played_again_takes_its_tail_back);
+    TT_RUN(a_second_tail_is_cut_as_without_the_spare_voice);
+    TT_RUN(a_held_note_is_stolen_as_without_the_spare_voice);
+    TT_RUN(a_costly_patch_gets_no_spare_voice);
+    TT_RUN(a_saved_tail_fades_when_the_patch_turns_costly);
+    TT_RUN(the_spare_voice_needs_a_voice_left_over);
+    TT_RUN(turning_the_spare_voice_off_silences_its_tail);
+}

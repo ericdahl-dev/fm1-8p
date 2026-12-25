@@ -99,6 +99,9 @@ void fm_env_reset(fm_env *e);
 void fm_env_key(fm_env *e, uint8_t note);
 void fm_env_gate_on(fm_env *e);
 void fm_env_gate_off(fm_env *e);
+/* A release under way goes on with a time constant of `samples` (1..65535) at
+ * most, from the level it is at: a quick fade, for this note alone. */
+void fm_env_fade(fm_env *e, uint32_t samples);
 /* Call after changing a setting in *set while the envelope runs (an idle
  * one needs none: the next gate on reads the settings). */
 void fm_env_retime(fm_env *e);
