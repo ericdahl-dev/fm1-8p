@@ -2,13 +2,20 @@
  * filter_sample.c - the filter a sample at a time, test-only: fm_filter_process and its inline wide-open
  * case fm_filter_run, as the engine had them until its render ran every voice through fm_filter_block
  * (#525), and the voice filter's two per-sample calls. Nothing in the engine calls these any more, so they
- * are not built into it (fm_filter_process was 798 bytes of the FM-1's RAM text). The tests keep them as
- * the reference the block code is held to (test_filter_oracle.c: the same output and state, any run
- * length), and so the reference shares no loop with it; the tests of the filter's response run on it.
+ * are not built into it. The tests keep them as the reference the block code is held to
+ * (test_filter_oracle.c: the same output and state, any run length), and so the reference shares no loop
+ * with it; the tests of the filter's response run on it.
+ *
+ * So that those tests stand for the code that ships, every sample that goes through here also goes through
+ * the engine's fm_filter_block as a run of one, on a copy of the filter: its output and its whole state
+ * must be the reference's, or the test that asked fails (fs_block_check).
+ *
  * The constants are the engine's (engine/filter.c), copied: a change there that is not made here turns
  * those tests red.
  */
 #include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 
 #include "../engine/filter.h"
 #include "../engine/vfilter.h"
@@ -43,20 +50,35 @@ static int32_t fs_sec_hold(int32_t v)
     return v > FS_SEC2_MAX ? FS_SEC2_MAX : v < -FS_SEC2_MAX ? -FS_SEC2_MAX : v;
 }
 
+/* The samples that also ran through fm_filter_block, and how many of them it answered differently. */
+static unsigned long fs_block_checks, fs_block_differs;
+
+/* `in` took the filter from `before` to `after` and gave `out` here: fm_filter_block must do the same with
+ * a run of that one sample. If not, the current test fails (tinytest's flag; one line per test). */
+static void fs_block_check(const fm_filter *before, int32_t in, const fm_filter *after, int32_t out)
+{
+    fm_filter c = *before;
+    int32_t x = in;
+    fm_filter_block(&c, &x, 1);
+    fs_block_checks++;
+    if (x == out && memcmp(&c, after, sizeof c) == 0) return;
+    fs_block_differs++;
+    if (!tt_current_failed)
+        printf("  FAIL %s: fm_filter_block over one sample differs from the filter a sample at a time\n", __FILE__);
+    tt_current_failed = 1;
+}
+
 /* Filters one Q8.24 sample: highpass, then lowpass. Any int32 input (the whole +-128.0) is valid: no
  * overflow, a bounded output, and exactly the output of the same filter computed in 64 bits. */
-static int32_t fm_filter_process(fm_filter *f, int32_t in)
+static int32_t fs_process(fm_filter *f, int32_t in)
 {
     int32_t x;
     if (fm_filter_is_wire(f)) { /* the default patch: a wire (engine/filter.c's leave_open) */
         f->s[3] = fs_hold(fs_clamp_in(in));
         return f->s[3];
     }
-    /* hp_g < 0: the bass boost; 0: off; > 0: a highpass. Each test here
-     * costs about 0.9 % of the FM-1 at full load (emu F), so the boost,
-     * the costliest path and the one most factory tones take (23 of 32),
-     * is tested first: worst case 49.3 %, against 49.4 % highpass first
-     * and 50.0 % off first. */
+    /* hp_g < 0: the bass boost; 0: off; > 0: a highpass (in the order the engine's per-sample code
+     * tested them, kept as it was moved) */
     if (f->hp_g < 0) {
         if (FS_WITHIN_16(in) && FS_WITHIN_16(f->hp)) { /* 1.26 x + 1.02 lowpass(x) */
             f->hp += fs_mul_q30(in - f->hp, -f->hp_g);
@@ -130,13 +152,24 @@ static int32_t fm_filter_process(fm_filter *f, int32_t in)
     }
 }
 
+/* Filters one Q8.24 sample: highpass, then lowpass (fs_process), and holds fm_filter_block to it. */
+static int32_t fm_filter_process(fm_filter *f, int32_t in)
+{
+    fm_filter before = *f;
+    int32_t y = fs_process(f, in);
+    fs_block_check(&before, in, f, y);
+    return y;
+}
+
 /* fm_filter_process with its wide-open case first, as the render loop called it: open (fade 0) with the
  * highpass off, the filter is a wire for any input within its hold (+-16.0), and keeps only the last
  * sample as its state. Exactly the same output and state as the call. */
 static int32_t fm_filter_run(fm_filter *f, int32_t in)
 {
     if (fm_filter_is_wire(f) && in <= FM_FILTER_HOLD && in >= -FM_FILTER_HOLD) {
+        fm_filter before = *f;
         f->s[3] = in;
+        fs_block_check(&before, in, f, in);
         return in;
     }
     return fm_filter_process(f, in);
