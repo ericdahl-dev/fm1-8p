@@ -272,6 +272,10 @@ static const int16_t glide_power_on[FM_GLIDE_SETTINGS] = { 1000, 0, 14728, 0, 0,
 /* a glide steps every 4 control ticks (2.7 ms at 48 kHz, 6 steps a tau):
  * each step re-applies the settings that moved to every voice */
 #define GLIDE_TICKS 4
+/* glide_moving's bits: a setting is on its way; a patch has loaded with no
+ * voice sounding, so the next note or render puts them all there (#509) */
+#define GLIDE_MOVES 1u
+#define GLIDE_LANDS 2u
 
 /* Event-rate code kept out of its callers: inline at -O2 (the FM-1's)
  * it copied the parameter loops into each, about 700 B */
@@ -371,7 +375,7 @@ static void wheel_tick(fm_engine *e)
 static GLIDE_NOINLINE void glide_switch(fm_engine *e, int on)
 {
     int k;
-    e->glide_moving = (uint8_t)on;
+    e->glide_moving = (uint8_t)((e->glide_moving & GLIDE_LANDS) | (on ? GLIDE_MOVES : 0u));
     for (k = 0; k < FM_GLIDE_SETTINGS; k++) { /* osc 2's LFO depth after osc 1's, which it may follow */
         int32_t *p = &e->params[glide_id[k]];
         if (on) {
@@ -402,6 +406,21 @@ static GLIDE_NOINLINE void glide_tick(fm_engine *e)
         }
     }
     e->glide_moving = moving;
+}
+
+/* The first note or render after a patch load that found no voice sounding:
+ * every setting is where it goes, since there is no sound to click (#509).
+ * Not at the load itself: its params may come after the call. */
+static GLIDE_NOINLINE void glide_land(fm_engine *e)
+{
+    int k;
+    e->glide_moving = 0;
+    if (!e->params[FM_PARAM_SETTING_GLIDE]) return; /* they are there, and glide_to is not kept */
+    for (k = 0; k < FM_GLIDE_SETTINGS; k++) {
+        e->glide_cur[k] = glide_target(e, k);
+        e->params[glide_id[k]] = e->glide_cur[k] >> 8;
+        apply_param(e, glide_id[k]);
+    }
 }
 
 /* Portamento's step a control tick: 1 - exp(-x), x = a tick / tau, Q30
@@ -789,7 +808,7 @@ fm_status fm_engine_set_param(fm_engine *e, uint16_t id, int32_t value)
         int k = glide_index(id);
         if (k >= 0) { /* where it goes; glide_tick takes it there */
             e->glide_to[k] = (int16_t)value;
-            e->glide_moving = 1;
+            e->glide_moving |= GLIDE_MOVES;
             return FM_OK;
         }
     }
@@ -969,6 +988,7 @@ void fm_engine_note_on(fm_engine *e, uint8_t note, uint8_t velocity)
         fm_engine_note_off(e, note);
         return;
     }
+    if (e->glide_moving & GLIDE_LANDS) glide_land(e);
     porta_note(e, note);
     if (e->params[FM_PARAM_VOICE_MODE] == FM_VOICE_MODE_UNISON) {
         unison_note_on(e, note, velocity_peak(e, velocity), velocity);
@@ -1115,10 +1135,12 @@ void fm_engine_patch_loaded(fm_engine *e)
     uint8_t i;
     for (i = 0; i < e->voice_count; i++)
         fm_voice_patch_loaded(&e->voices[i]);
+    if (!fm_engine_active_voices(e)) e->glide_moving |= GLIDE_LANDS;
 }
 
 void fm_engine_render(fm_engine *e, int16_t *out, uint32_t frames)
 {
+    if (frames && (e->glide_moving & GLIDE_LANDS)) glide_land(e);
     while (frames) {
         uint32_t n, i;
         uint8_t k;

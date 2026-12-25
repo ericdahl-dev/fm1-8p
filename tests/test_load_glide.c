@@ -1,0 +1,144 @@
+/*
+ * A patch load and the settings' glide (#146, #509). After fm_engine_patch_loaded with no voice sounding there is
+ * nothing to click, so the gliding settings are at the new patch's own values from its first note's first sample,
+ * not on the way from the last patch's, or from the power-on values in a fresh engine. With a voice sounding they
+ * glide. A param set without the call glides as before (tests/test_glide.c).
+ *
+ * The reference is the same tone with setting_glide off, whose settings act at once: the notes are the same bytes.
+ */
+#include "../engine/fm1_8p.h"
+#include "../firmware/patches.h"
+
+#define LG_RATE 48000u
+#define LG_MS(ms) (LG_RATE / 1000u * (ms))
+#define LG_LEN LG_MS(50)
+
+enum { LG_NO_CALL, LG_CALL_FIRST, LG_CALL_LAST };
+
+static fm_engine lg_eng;
+static int16_t lg_buf[2][LG_LEN * 2];
+
+/* a factory tone's params, the glide on or off, and where the load's call comes */
+static void lg_load(uint32_t t, int glide, int call)
+{
+    static int32_t v[FM_PARAM_COUNT];
+    uint16_t id;
+    patch_values(&PATCHES[t], v);
+    v[FM_PARAM_SETTING_GLIDE] = glide;
+    if (call == LG_CALL_FIRST) fm_engine_patch_loaded(&lg_eng);
+    for (id = 0; id < FM_PARAM_COUNT; id++)
+        fm_engine_set_param(&lg_eng, id, v[id]);
+    if (call == LG_CALL_LAST) fm_engine_patch_loaded(&lg_eng);
+}
+
+/* 1. a fresh engine, a tone loaded, its first note at once: as with the glide off, the call before the params or
+ * after them. Without the call the note starts on the way from the power-on values, as PG-8X's renders do */
+TT_TEST(the_first_note_after_a_load_starts_at_the_patchs_own_settings)
+{
+    uint32_t t, gliding = 0;
+    int call;
+    for (t = 0; t < PATCH_COUNT; t++) {
+        fm_engine_init(&lg_eng, LG_RATE, 4);
+        lg_load(t, 0, LG_CALL_FIRST);
+        fm_engine_note_on(&lg_eng, 60, 100);
+        fm_engine_render(&lg_eng, lg_buf[0], LG_LEN);
+        for (call = LG_NO_CALL; call <= LG_CALL_LAST; call++) {
+            int same;
+            fm_engine_init(&lg_eng, LG_RATE, 4);
+            lg_load(t, 1, call);
+            fm_engine_note_on(&lg_eng, 60, 100);
+            fm_engine_render(&lg_eng, lg_buf[1], LG_LEN);
+            same = memcmp(lg_buf[0], lg_buf[1], sizeof lg_buf[0]) == 0;
+            if (call == LG_NO_CALL) gliding += !same;
+            else {
+                if (!same) printf("    F%u, the call %s the params: its first note still glides\n", (unsigned)t + 1,
+                                  call == LG_CALL_FIRST ? "before" : "after");
+                TT_CHECK(same);
+            }
+        }
+    }
+    TT_CHECK_EQ(gliding, PATCH_COUNT);
+}
+
+/* 2. the last patch's note over, then a load and a note at once: as with the glide off. Every factory tone
+ * after every other, 32 x 32 */
+TT_TEST(a_load_after_a_note_that_is_over_leaves_no_glide_to_the_next)
+{
+    static fm_engine over; /* copied back to lg_eng, where it was set up, never played */
+    uint32_t t, k, n;
+    int call;
+    for (n = 0; n < PATCH_COUNT; n++) {
+        fm_engine_init(&lg_eng, LG_RATE, 4);
+        lg_load(n, 1, LG_CALL_FIRST);
+        fm_engine_note_on(&lg_eng, 60, 100);
+        fm_engine_render(&lg_eng, lg_buf[0], LG_LEN);
+        fm_engine_note_off(&lg_eng, 60);
+        for (k = 0; k < 600 && fm_engine_active_voices(&lg_eng); k++)
+            fm_engine_render(&lg_eng, lg_buf[0], LG_LEN);
+        TT_CHECK_EQ(fm_engine_active_voices(&lg_eng), 0);
+        over = lg_eng;
+        for (t = 0; t < PATCH_COUNT; t++) {
+            fm_engine_controller(&lg_eng, 123, 0);
+            lg_load(t, 0, LG_CALL_FIRST);
+            fm_engine_note_on(&lg_eng, 60, 100);
+            fm_engine_render(&lg_eng, lg_buf[0], LG_LEN);
+            for (call = LG_CALL_FIRST; call <= LG_CALL_LAST; call++) {
+                lg_eng = over;
+                fm_engine_controller(&lg_eng, 123, 0);
+                lg_load(t, 1, call);
+                fm_engine_note_on(&lg_eng, 60, 100);
+                fm_engine_render(&lg_eng, lg_buf[1], LG_LEN);
+                TT_CHECK(memcmp(lg_buf[0], lg_buf[1], sizeof lg_buf[0]) == 0);
+            }
+            lg_eng = over;
+        }
+    }
+}
+
+/* 3. a voice still sounding at the load, held by its key or let go: what it plays is the same bytes with the call
+ * and without it, so its settings glide to the new patch's and do not jump */
+TT_TEST(a_load_under_a_sounding_note_still_glides)
+{
+    int held, call;
+    for (held = 0; held < 2; held++)
+        for (call = LG_CALL_FIRST; call <= LG_CALL_LAST; call++) {
+            int n;
+            for (n = 0; n < 2; n++) {
+                fm_engine_init(&lg_eng, LG_RATE, 4);
+                lg_load(16, 1, LG_CALL_FIRST); /* SOUNDTRACK, a long release */
+                fm_engine_note_on(&lg_eng, 60, 100);
+                fm_engine_render(&lg_eng, lg_buf[n], LG_LEN);
+                if (!held) fm_engine_note_off(&lg_eng, 60);
+                fm_engine_render(&lg_eng, lg_buf[n], LG_MS(10));
+                TT_CHECK_EQ(fm_engine_active_voices(&lg_eng), 1);
+                lg_load(19, 1, n ? call : LG_NO_CALL);
+                fm_engine_render(&lg_eng, lg_buf[n], LG_LEN);
+            }
+            TT_CHECK(memcmp(lg_buf[0], lg_buf[1], sizeof lg_buf[0]) == 0);
+        }
+}
+
+/* 4. the load's jump is the load's alone: once it is rendered, a setting turned under a note glides again */
+TT_TEST(a_setting_turned_after_a_load_glides)
+{
+    int n;
+    for (n = 0; n < 2; n++) {
+        fm_engine_init(&lg_eng, LG_RATE, 4);
+        lg_load(0, 1, LG_CALL_FIRST);
+        if (n) fm_engine_set_param(&lg_eng, FM_PARAM_SETTING_GLIDE, 0);
+        fm_engine_render(&lg_eng, lg_buf[n], LG_MS(1));
+        fm_engine_note_on(&lg_eng, 60, 100);
+        fm_engine_render(&lg_eng, lg_buf[n], LG_LEN);
+        fm_engine_set_param(&lg_eng, FM_PARAM_AMP_LEVEL, 100);
+        fm_engine_render(&lg_eng, lg_buf[n], LG_LEN);
+    }
+    TT_CHECK(peak_abs(lg_buf[0], 0, LG_MS(4)) > 2 * peak_abs(lg_buf[1], 0, LG_MS(4)));
+}
+
+static void run_load_glide_tests(void)
+{
+    TT_RUN(the_first_note_after_a_load_starts_at_the_patchs_own_settings);
+    TT_RUN(a_load_after_a_note_that_is_over_leaves_no_glide_to_the_next);
+    TT_RUN(a_load_under_a_sounding_note_still_glides);
+    TT_RUN(a_setting_turned_after_a_load_glides);
+}

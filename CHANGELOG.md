@@ -8,4 +8,7 @@ sounds adds one to it, and a line here, newest first: the revision, the commit o
 which patches. A patch file keeps the revision each patch was made on
 ([docs/patch-file.md](docs/patch-file.md)).
 
+- **2**: #509. After a patch load (`fm_engine_patch_loaded`) with no voice sounding, the levels, filter and LFO depths
+  are at the patch's own values from its first note, where they glided there over about 50 ms from the last patch's, or
+  from the power-on values in a fresh engine. Every patch with `setting_glide`, for a note in that time.
 - **1**: 1dbdcee (2026-12-24). The start of this list.
