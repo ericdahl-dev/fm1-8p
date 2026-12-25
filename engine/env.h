@@ -127,6 +127,41 @@ static inline int32_t fm_env_step(fm_env *e)
 }
 
 /*
+ * The envelope as a gain over a run: mix[i] += x[i] * level (Q8.24 * Q1.30 -> Q8.24) for `n` samples, the
+ * envelope stepped once a sample. Exactly `n` times
+ *     mix[i] += (int32_t)(((int64_t)x[i] * fm_env_step(e)) >> 30);
+ * the same samples and the same envelope after, but a straight segment (or hold) at a time: inside one, the
+ * level and its step stay in registers and the count is taken off once, not read, tested and written back
+ * every sample. The level takes the same adds in the same order, so it can't overflow where the loop didn't.
+ * `mix` and `x` must not overlap the envelope.
+ */
+static inline void fm_env_gain_add(fm_env *e, int32_t *mix, const int32_t *x, uint32_t n)
+{
+#ifdef FM_CHECK_ENGINE /* debug builds: a stepped envelope is never skipped */
+    assert(e->lag == 0);
+#endif
+    while (n) {
+        uint32_t k = e->seg;
+        int32_t level, step;
+        if (!k) { /* the sample that starts a segment, or lands */
+            *mix++ += (int32_t)(((int64_t)*x++ * fm_env_next(e)) >> 30);
+            n--;
+            continue;
+        }
+        if (k > n) k = n;
+        n -= k;
+        e->seg = (uint8_t)(e->seg - k); /* k <= seg */
+        level = e->level;
+        step = e->step;
+        do {
+            level += step;
+            *mix++ += (int32_t)(((int64_t)*x++ * level) >> 30);
+        } while (--k);
+        e->level = level;
+    }
+}
+
+/*
  * Advances `n` samples at once: exactly `n` calls of fm_env_next, in a
  * few operations per segment crossed instead of
  * `n` steps. For an envelope that only needs to be current at times, not

@@ -495,8 +495,8 @@ static int render_plain(fm_voice *v, const fm_voice_mod *m, int32_t *mix,
     if (osc_chunk_safe(v, frames) && frames) {
         /* the note plays the whole chunk: the oscillators all at once */
         FM_FAR(fm_osc_pair_render)(&v->osc, osc, frames);
-        for (i = 0; i < frames; i++)
-            mix[i] += (int32_t)(((int64_t)osc[i] * fm_env_step(&v->amp_env)) >> 30);
+        fm_env_gain_add(&v->amp_env, mix, osc, frames); /* Q8.24 * Q1.30 -> Q8.24 */
+        i = frames;
         last = osc[frames - 1];
     } else for (i = 0; i < frames; i++) {
         int32_t level;
@@ -592,7 +592,7 @@ static void render_runs(fm_voice *v, const fm_voice_mod *m, int32_t *mix,
     int mixing = (fm_voice_busy(v) & FM_BUSY_MIX) != 0;
     if (!mixing) FM_FAR(fm_osc_pair_render)(&v->osc, osc, frames);
     while (i < frames) {
-        uint32_t n = fm_vfilter_phase(&v->vf), end;
+        uint32_t n = fm_vfilter_phase(&v->vf);
         int32_t level = fm_env_step(&v->amp_env);
         if (!n) {
             control_point(v, m, level, i + 1 - told);
@@ -602,13 +602,11 @@ static void render_runs(fm_voice *v, const fm_voice_mod *m, int32_t *mix,
         if (n > frames - i) n = frames - i;
         if (mixing) mix_run(v, osc + i, n);
         fm_vfilter_block(&v->vf, osc + i, n);
-        end = i + n;
-        for (;;) {
-            /* Q8.24 * Q1.30 -> Q8.24 */
-            mix[i] += (int32_t)(((int64_t)osc[i] * level) >> 30);
-            if (++i == end) break;
-            level = fm_env_step(&v->amp_env);
-        }
+        /* Q8.24 * Q1.30 -> Q8.24: the run's first sample at the level the control point saw, the rest a
+         * segment of the envelope at a time */
+        mix[i] += (int32_t)(((int64_t)osc[i] * level) >> 30);
+        fm_env_gain_add(&v->amp_env, mix + i + 1, osc + i + 1, n - 1);
+        i += n;
     }
     lazy_envs_pass(v, frames - told);
 }
