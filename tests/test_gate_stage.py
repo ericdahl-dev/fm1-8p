@@ -69,6 +69,12 @@ class StageTest(unittest.TestCase):
             "    t->fade = 0;\n", "    t->fade = 1;                              /* the fade row (#168) */\n"))
         self.assertNotEqual(self.read(CPU_TEST), self.orig(CPU_TEST))
 
+    def test_rel_is_ring_with_the_release_patch_on(self):
+        self.stage("rel")
+        self.assertEqual(self.read(CPU_TEST), self.orig(CPU_TEST).replace(
+            HP, HP + "    {FM_PARAM_OSC_SYNC, 1},\n    {FM_PARAM_OSC_RING, 1},\n").replace(
+            "    t->release = 0;\n", "    t->release = 1;                           /* the release row */\n"))
+
     def test_a_high_note_row_has_the_high_chord_and_its_mode_s_patch(self):
         self.stage("ring-hn")
         lines = self.read(CPU_TEST).splitlines(True)
