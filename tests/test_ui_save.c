@@ -1624,6 +1624,35 @@ TT_TEST(save_view_name_says_the_cells_and_the_cursor)
     TT_CHECK_EQ(n.cursor, 11u);
 }
 
+/* A full 12-character name comes through whole, with its end: the struct is filled with junk first, so a
+ * copy one short leaves the junk where the NUL belongs */
+TT_TEST(save_view_dest_says_a_full_twelve_character_name)
+{
+    static store_patch other;
+    ui_save_dest d;
+    save_setup();
+    store_from_factory(9, &other);
+    memset(other.name, 0, sizeof other.name);
+    memcpy(other.name, "ABCDEFGHIJKL", STORE_NAME_LEN);
+    TT_CHECK_EQ(store_slot_write(&store_lib_a, &store_fake_io, 1, &other), 0);
+    save_tap(UI_BTN_SAVE, 1000);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_PRESETS, 1, 1100);
+    memset(&d, 'x', sizeof d);
+    ui_save_view_dest(&ui_u, &d);
+    TT_CHECK(save_str_is("there (12)", d.there, "ABCDEFGHIJKL"));
+}
+
+TT_TEST(save_view_name_says_a_full_twelve_character_name)
+{
+    ui_save_name n;
+    save_setup();
+    save_tap(UI_BTN_SAVE, 1000);
+    memcpy(ui_u.save_name, "ABCDEFGHIJKL", STORE_NAME_LEN + 1u);
+    memset(&n, 'x', sizeof n);
+    ui_save_view_name(&ui_u, &n);
+    TT_CHECK(save_str_is("the cells", n.cell, "ABCDEFGHIJKL"));
+}
+
 /* The last band while the name is edited: the controls, four lines of help */
 TT_TEST(save_view_lines_say_the_controls)
 {
@@ -1683,6 +1712,8 @@ static void run_ui_save_tests(void)
     TT_RUN(save_view_lines_ask_before_a_delete);
     TT_RUN(save_view_lines_say_the_controls);
     TT_RUN(save_view_name_says_the_cells_and_the_cursor);
+    TT_RUN(save_view_name_says_a_full_twelve_character_name);
+    TT_RUN(save_view_dest_says_a_full_twelve_character_name);
     TT_RUN(save_view_dest_says_what_is_there);
     TT_RUN(save_view_dest_says_plus_edits);
     TT_RUN(save_view_dest_names_the_slot);
