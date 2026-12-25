@@ -916,7 +916,7 @@ static const int32_t ring_c[FM_WAVE_COUNT] = { 3942615, 2516582, 3523215, 0, 297
  * moved through the audio (CHURCHBELL's sub-audio, #266). Its widest
  * reach (a pulse osc1: osc2 times 2.66, plus 0.15 of osc1, plus osc1 at
  * full) is under 4.0, so the hold only guards the sums. It stays inside
- * the filter's hold (+-8.0, FM_FILTER_HOLD), which the open-filter render
+ * the filter's hold (+-16.0, FM_FILTER_HOLD), which the open-filter render
  * passes straight through.
  */
 /* The ring's a and b for osc1's wave, times osc2's wave level: osc2's
@@ -1443,9 +1443,10 @@ FM_HOT int fm_osc_pair_render_glide(fm_osc_pair *p, int32_t *out, uint32_t n, in
  * becomes part of the next offset, so a sum from another sound or key does the same harm a cycle later; a quiet start
  * shows it soonest (22 CLAV), hence the tighter SYNC_SUM_NEAR, plus the half sample by which a cycle's first can lie
  * off its start. That also finds osc2 out of step, as after another key: it made the sum. Where either is off, osc2
- * goes where the stand-in's is at osc1's phase (bent by cross-mod, too) and the sum is what the cycle so far would have
- * left. With cross-mod the estimate is up to 0.43 off (full depth, key 84: a bent osc2 is coarse in 46 samples), so
- * only an offset past SYNC_DC_NEAR_XMOD is taken for another sound's, and the sum tells nothing. Works on a copy, so the pair is otherwise as it was. Once per note on a synced pair, nothing per sample.
+ * goes where the stand-in's is at osc1's phase (bent by cross-mod, too) and the sum is what the cycle so far would
+ * have left. With cross-mod the estimate is up to 0.43 off (full depth, key 84: a bent osc2 is coarse in 46 samples),
+ * so only an offset past SYNC_DC_NEAR_XMOD is taken for another sound's, and the sum tells nothing. Works on a copy,
+ * so the pair is otherwise as it was. Once per note on a synced pair, nothing per sample.
  */
 #define SYNC_EST_LOG2 7
 #define SYNC_EST (1u << SYNC_EST_LOG2)
