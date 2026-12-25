@@ -8,6 +8,6 @@ sounds adds one to it, and a line here, newest first: the revision, the commit o
 which patches. A patch file keeps the revision each patch was made on
 ([docs/patch-file.md](docs/patch-file.md)).
 
-- **2**: #482. Every voice rolls off below about 10 Hz, as PG-8X does, where it was flat to DC. Every patch changes a
-  little; most, those with a DC offset or energy under 20 Hz.
+- **2**: #482. Every voice rolls off below about 10 Hz, as PG-8X does, where it was flat to DC. Every patch changes
+  slightly; patches with a DC offset (pulse widths away from 50 %, the ring) or sound under 20 Hz change the most.
 - **1**: 1dbdcee (2026-12-24). The start of this list.

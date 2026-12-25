@@ -219,6 +219,7 @@ TT_TEST(rolloff_runs_once_a_sample_on_every_voice_path)
         }
         TT_CHECK_EQ(v->amp_env.stage == FM_ENV_RELEASE, releasing);
         TT_CHECK_EQ(fm_vfilter_is_wire(&v->vf), !filtered);
+        TT_CHECK_EQ(fm_voice_busy(v) == 0, !filtered); /* 0: the loop for a filter at rest */
         TT_CHECK(moved);
         printf("    rolloff on every sample, %s, filter %s: %s\n", releasing ? "releasing" : "held",
                filtered ? "running" : "a wire", same ? "yes" : "NO");
@@ -226,9 +227,40 @@ TT_TEST(rolloff_runs_once_a_sample_on_every_voice_path)
     }
 }
 
+/* A release that ends inside a chunk: the rolloff stops where the voice does, having run once on each sample the
+ * oscillators played, with the filter a wire and running. */
+TT_TEST(rolloff_stops_with_the_voice)
+{
+    static fm_osc_pair osc;
+    static fm_filter want;
+    static int16_t out[2 * 64];
+    int filtered, i, b;
+    for (filtered = 0; filtered < 2; filtered++) {
+        int n = 0;
+        fm_voice *v = &ro_eng.voices[0];
+        fm_engine_init(&ro_eng, RO_RATE, 1);
+        fm_engine_set_param(&ro_eng, FM_PARAM_AMP_RELEASE_MS, 5);
+        if (filtered) fm_engine_set_param(&ro_eng, FM_PARAM_FILTER_CUTOFF_CENTS, 9000);
+        fm_engine_note_on(&ro_eng, 36, 100);
+        for (b = 0; b < 20; b++) fm_engine_render(&ro_eng, out, 64);
+        fm_engine_note_off(&ro_eng, 36);
+        osc = v->osc;
+        want = v->vf.f;
+        for (b = 0; b < 40; b++) fm_engine_render(&ro_eng, out, 64);
+        TT_CHECK_EQ(v->amp_env.stage, FM_ENV_IDLE);
+        for (i = 0; i < 40 * 64 && osc.osc[0].phase != v->osc.osc[0].phase; i++, n++)
+            (void)fm_filter_rolloff(&want, fm_osc_pair_next(&osc));
+        printf("    released: the voice stopped after %d samples (%d past a chunk)\n", n, n % 64);
+        TT_CHECK(n > 0 && n < 40 * 64 && n % 64 != 0);
+        TT_CHECK(memcmp(want.ro, v->vf.f.ro, sizeof want.ro) == 0);
+        TT_CHECK(memcmp(want.ro_c, v->vf.f.ro_c, sizeof want.ro_c) == 0);
+    }
+}
+
 static void run_rolloff_tests(void)
 {
     TT_RUN(rolloff_runs_once_a_sample_on_every_voice_path);
+    TT_RUN(rolloff_stops_with_the_voice);
     TT_RUN(rolloff_flat_beat_falls_as_pg8x);
     TT_RUN(rolloff_boost_beat_falls_as_pg8x);
     TT_RUN(rolloff_dc_settles_to_nothing);

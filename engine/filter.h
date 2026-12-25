@@ -195,7 +195,7 @@ static FM_BOTH int32_t fm_filter_rolloff(fm_filter *f, int32_t x)
 
 /* fm_filter_rolloff over the `n` samples of x[], in place: exactly its output and state, which stays in registers
  * for the run. */
-static inline void fm_filter_rolloff_block(fm_filter *f, int32_t *x, uint32_t n)
+static FM_BOTH void fm_filter_rolloff_block(fm_filter *f, int32_t *x, uint32_t n)
 {
     int32_t a = f->ro[0], b = f->ro[1], ac = f->ro_c[0], bc = f->ro_c[1];
     const int32_t ag = f->ro_g[0], bg = f->ro_g[1];
