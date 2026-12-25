@@ -1,6 +1,37 @@
 /* SEQ view (interaction.md 5, firmware/ui_seq.c): the sequencer on the panel (#39, S2). */
 #include "../firmware/ui_seq.h"
 
+/* What SEQ view says is asked as the screen asks it, through ui_seq_view_*. */
+
+/* knob k's cell (ui_seq_view_cell): its number and unit, UI_VALUE_LEN each */
+static void seq_cell_text(uint32_t k, char *num, char *unit)
+{
+    ui_seq_cell c;
+    ui_seq_view_cell(&ui_u, k, &c);
+    strcpy(num, c.num);
+    strcpy(unit, c.unit);
+}
+
+/* 1 when knob k's cell shows a value that can change now (0: the screen dims it) */
+static int seq_cell_live(uint32_t k)
+{
+    ui_seq_cell c;
+    ui_seq_view_cell(&ui_u, k, &c);
+    return c.live;
+}
+
+/* the footer with no banner up (ui_seq_view_footer): its right side, the clock or what has its place */
+static int seq_footer_clock_is(const char *want)
+{
+    ui_seq_footer f;
+    ui_seq_view_footer(&ui_u, &f);
+    if (*f.banner || strcmp(f.right, want) != 0) {
+        printf("    the footer's right reads \"%s\" (banner \"%s\"), not \"%s\"\n", f.right, f.banner, want);
+        return 0;
+    }
+    return 1;
+}
+
 /* A SEQ tap from PLAY or EDIT opens SEQ view; another goes back where it came from, on the same page. */
 TT_TEST(seq_tap_opens_and_goes_back)
 {
@@ -109,12 +140,14 @@ static seq *s2_setup(uint32_t i)
     return s;
 }
 
+/* the readout's last line (ui_seq_view_readout) is BEND's detail, and reads want */
 static int s2_detail_is(const char *want)
 {
-    char t[UI_SEQ_TEXT_LEN];
-    ui_seq_detail(&ui_u, 1, t);
-    if (strcmp(t, want) != 0) {
-        printf("    BEND reads \"%s\", not \"%s\"\n", t, want);
+    ui_seq_readout r;
+    ui_seq_view_readout(&ui_u, &r);
+    if (r.last != UI_SEQ_LAST_DETAIL || strcmp(r.word, "BEND") != 0 || strcmp(r.text, want) != 0) {
+        printf("    the last line (kind %u) reads \"%s\" \"%s\", not BEND \"%s\"\n", (unsigned)r.last, r.word, r.text,
+               want);
         return 0;
     }
     return 1;
@@ -132,7 +165,7 @@ TT_TEST(seq_s2_bend_sets_the_step_bend_in_percent)
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB2, 1, 1310);
     TT_CHECK_EQ(seq_get_step(s, 3)->bend, 2 * 8191 / 100);
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB2, 5, 1320);      /* fast: 10 % a click, to 52 */
-    ui_seq_column(&ui_u, 1, n, un);
+    seq_cell_text(1, n, un);
     TT_CHECK(strcmp(n, "+52") == 0 && strcmp(un, "%") == 0);
     TT_CHECK(s2_detail_is("+52 % = +1.0 st"));
     play_set_param(&ui_p, FM_PARAM_BEND_RANGE, 12);           /* the semitones follow BEND RANGE */
@@ -144,7 +177,7 @@ TT_TEST(seq_s2_bend_sets_the_step_bend_in_percent)
     TT_CHECK_EQ(seq_get_step(s, 3)->bend, -8192);
     play_set_param(&ui_p, FM_PARAM_BEND_RANGE, 2);
     TT_CHECK(s2_detail_is("-100 % = -2.0 st"));
-    ui_seq_column(&ui_u, 1, n, un);
+    seq_cell_text(1, n, un);
     TT_CHECK(strcmp(n, "-100") == 0);
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB2, 10, 1350);     /* -100 + 10 x 10: the center */
     TT_CHECK_EQ(seq_get_step(s, 3)->bend, 0);
@@ -163,7 +196,7 @@ TT_TEST(seq_s2_mod_sets_the_step_mod)
     TT_CHECK_EQ(seq_get_step(s, 3)->mod, 1u);
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB3, 5, 1320);      /* fast: 10 a click */
     TT_CHECK_EQ(seq_get_step(s, 3)->mod, 51u);
-    ui_seq_column(&ui_u, 2, n, un);
+    seq_cell_text(2, n, un);
     TT_CHECK(strcmp(n, "51") == 0 && un[0] == 0);
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB3, 20, 1330);     /* past the top */
     TT_CHECK_EQ(seq_get_step(s, 3)->mod, 127u);
@@ -182,11 +215,11 @@ TT_TEST(seq_s2_move_and_lfo_switch_jump_and_glide)
     seq *s = s2_setup(3);
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB2, 5, 1300);      /* bend +50 % and mod 2, to keep */
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB3, 2, 1310);
-    ui_seq_column(&ui_u, 3, n, un);
+    seq_cell_text(3, n, un);
     TT_CHECK(strcmp(n, "JUMP") == 0);
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB4, 1, 1320);
     TT_CHECK_EQ(seq_get_step(s, 3)->glide, 1u);
-    ui_seq_column(&ui_u, 3, n, un);
+    seq_cell_text(3, n, un);
     TT_CHECK(strcmp(n, "GLIDE") == 0);
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB4, 1, 1330);      /* (two values: held at the end) */
     TT_CHECK_EQ(seq_get_step(s, 3)->glide, 1u);
@@ -217,10 +250,10 @@ TT_TEST(seq_s2_on_a_rest_or_tie_shows_and_keeps)
     uint32_t k;
     seq_set_step_bend_mod(s, 3, 50 * 8191 / 100, 20, 1);
     for (k = 0; k < 4u; k++)
-        TT_CHECK(ui_seq_active(&ui_u, k));
+        TT_CHECK(seq_cell_live(k));
     seq_clear_step(s, 3);                                     /* a rest: it keeps them */
     for (k = 0; k < 4u; k++)
-        TT_CHECK(!ui_seq_active(&ui_u, k));
+        TT_CHECK(!seq_cell_live(k));
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB2, 5, 1300);
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB3, 5, 1310);
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB4, -1, 1320);
@@ -228,16 +261,16 @@ TT_TEST(seq_s2_on_a_rest_or_tie_shows_and_keeps)
     TT_CHECK_EQ(seq_get_step(s, 3)->bend, 50 * 8191 / 100);
     TT_CHECK_EQ(seq_get_step(s, 3)->mod, 20u);
     TT_CHECK_EQ(seq_get_step(s, 3)->glide, 1u);
-    ui_seq_column(&ui_u, 1, n, un);
+    seq_cell_text(1, n, un);
     TT_CHECK(strcmp(n, "+50") == 0);
-    ui_seq_column(&ui_u, 3, n, un);
+    seq_cell_text(3, n, un);
     TT_CHECK(strcmp(n, "GLIDE") == 0);
     seq_toggle_tie(s, 3);                                     /* a tie: the same */
-    TT_CHECK(!ui_seq_active(&ui_u, 1));
+    TT_CHECK(!seq_cell_live(1));
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB2, -5, 1500);
     TT_CHECK_EQ(seq_get_step(s, 3)->bend, 50 * 8191 / 100);
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_ALGORITHM, 1, 1600);  /* S3: the knobs there aren't the step's */
-    TT_CHECK(ui_seq_active(&ui_u, 0));
+    TT_CHECK(seq_cell_live(0));
 }
 
 /* S2's VEL changes only the cursor step's velocity: its notes, bend, mod and move stay, and so does
@@ -365,43 +398,47 @@ TT_TEST(seq_button_leds)
 TT_TEST(seq_texts)
 {
     static const uint8_t CH[3] = {60, 64, 67};
-    char num[UI_VALUE_LEN], unit[UI_VALUE_LEN], t[UI_SEQ_TEXT_LEN];
+    char num[UI_VALUE_LEN], unit[UI_VALUE_LEN];
+    ui_seq_readout r;
     seq *s;
     ui_setup();
     s = play_seq(&ui_p);
     ui_tap(UI_BTN_SEQ, 1000);
-    ui_seq_column(&ui_u, 0, num, unit);
+    seq_cell_text(0, num, unit);
     TT_CHECK(strcmp(num, "120") == 0 && strcmp(unit, "BPM") == 0);
     seq_set_tempo(s, 1235);
-    ui_seq_column(&ui_u, 0, num, unit);
+    seq_cell_text(0, num, unit);
     TT_CHECK(strcmp(num, "123.5") == 0);
-    ui_seq_column(&ui_u, 3, num, unit);
+    seq_cell_text(3, num, unit);
     TT_CHECK(strcmp(num, "50") == 0 && strcmp(unit, "%") == 0);
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_ALGORITHM, 1, 1100);  /* S2: an empty step's bend, the center */
-    ui_seq_column(&ui_u, 1, num, unit);
+    seq_cell_text(1, num, unit);
     TT_CHECK(strcmp(num, "0") == 0 && strcmp(unit, "%") == 0);
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_ALGORITHM, 1, 1200);  /* S3 */
     seq_set_transpose(s, 3);
-    ui_seq_column(&ui_u, 0, num, unit);
+    seq_cell_text(0, num, unit);
     TT_CHECK(strcmp(num, "+3") == 0 && strcmp(unit, "st") == 0);
-    ui_seq_column(&ui_u, 1, num, unit);                      /* KEY TRANSPOSE: off */
+    seq_cell_text(1, num, unit);                      /* KEY TRANSPOSE: off */
     TT_CHECK(strcmp(num, "OFF") == 0);
     seq_set_step(s, 1, CH, 3, 100);
     seq_toggle_tie(s, 2);
-    ui_seq_step_text(&ui_u, 1, t);
-    TT_CHECK(strcmp(t, "C4 E4 G4") == 0);
-    ui_seq_step_text(&ui_u, 2, t);
-    TT_CHECK(strcmp(t, "TIE") == 0);
-    ui_seq_step_text(&ui_u, 0, t);
-    TT_CHECK(strcmp(t, "REST") == 0);
-    ui_seq_chord_text(&ui_u, t);
-    TT_CHECK(strcmp(t, "") == 0);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_SELECT, 1, 1210);     /* the cursor on step 2: the readout's notes */
+    ui_seq_view_readout(&ui_u, &r);
+    TT_CHECK(strcmp(r.notes, "C4 E4 G4") == 0);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_SELECT, 1, 1220);     /* step 3 */
+    ui_seq_view_readout(&ui_u, &r);
+    TT_CHECK(strcmp(r.notes, "TIE") == 0);
+    ui_event(&ui_u, UI_EV_ENC | UI_ENC_SELECT, -2, 1230);    /* step 1 */
+    ui_seq_view_readout(&ui_u, &r);
+    TT_CHECK(strcmp(r.notes, "REST") == 0);
+    TT_CHECK_EQ(r.last, UI_SEQ_LAST_HINT);                    /* (no step armed: no notes played to show) */
     ui_key(&ui_u, 0, 1, 1300);                                /* armed on step 1: the notes played so far */
     ui_key(&ui_u, 0, 0, 1350);
     ui_chord_note(&ui_u, 57, 90, 1);
     ui_chord_note(&ui_u, 61, 90, 1);
-    ui_seq_chord_text(&ui_u, t);
-    TT_CHECK(strcmp(t, "A3 C#4") == 0);
+    ui_seq_view_readout(&ui_u, &r);
+    TT_CHECK_EQ(r.last, UI_SEQ_LAST_ENTRY);
+    TT_CHECK(strcmp(r.text, "A3 C#4") == 0);
 }
 
 /* SEQ view redraws its step strip on each step played and its focus row when the chord held changes;
@@ -431,23 +468,27 @@ TT_TEST(seq_view_redraws_and_edit_hold)
 }
 
 /* SEQ view's footer (visual.md): the pattern playing, PTN 11 on a fresh FM-1, its name, `*` once
- * edited; and NEXT nn while one is queued (PRESETS while playing) */
+ * edited, with the clock at the right; and NEXT nn there while one is queued (PRESETS while playing) */
 TT_TEST(seq_footer_says_the_pattern)
 {
     static const uint8_t C[1] = {60};
-    char left[UI_SEQ_TEXT_LEN], right[UI_SEQ_TEXT_LEN];
+    ui_seq_footer f;
     ui_setup();
-    ui_seq_footer_text(&ui_u, left, right);
-    TT_CHECK(strcmp(left, "PTN 11") == 0);
-    TT_CHECK(strcmp(right, "") == 0);
+    ui_tap(UI_BTN_SEQ, 1000);
+    (void)ui_take(&ui_u, 3000);                               /* (no banner) */
+    ui_seq_view_footer(&ui_u, &f);
+    TT_CHECK(strcmp(f.banner, "") == 0);
+    TT_CHECK(strcmp(f.left, "PTN 11") == 0);
+    TT_CHECK(strcmp(f.right, "INT") == 0);
     seq_set_step(play_seq(&ui_p), 0, C, 1, 100);
-    ui_seq_footer_text(&ui_u, left, right);
-    TT_CHECK(strcmp(left, "PTN 11*") == 0);
+    ui_seq_view_footer(&ui_u, &f);
+    TT_CHECK(strcmp(f.left, "PTN 11*") == 0);
     seq_play(play_seq(&ui_p));
     seq_render_to(0);
     pattern_queue(play_patterns(&ui_p), 1);                              /* queued: 12 */
-    ui_seq_footer_text(&ui_u, left, right);
-    TT_CHECK(strcmp(right, "NEXT 12") == 0);
+    ui_seq_view_footer(&ui_u, &f);
+    TT_CHECK(strcmp(f.left, "PTN 11*") == 0);
+    TT_CHECK(strcmp(f.right, "NEXT 12") == 0);
 }
 
 /* PRESETS in SEQ view browses patterns (interaction.md 5, Pattern slots). Stopped, each click loads the
@@ -753,13 +794,16 @@ TT_TEST(seq_chord_names)
         {4, {48, 51, 55, 58}, "C MIN7"}, {4, {61, 65, 68, 72}, "C# MAJ7"}, {1, {60}, ""},
         {2, {60, 67}, ""}, {3, {60, 61, 62}, ""},
     };
-    char name[UI_SEQ_TEXT_LEN];
+    ui_seq_readout r;
     uint32_t i;
+    ui_setup();
+    ui_tap(UI_BTN_SEQ, 1000);
     for (i = 0; i < sizeof C / sizeof C[0]; i++) {
-        ui_seq_chord_name(C[i].note, C[i].n, name);
-        if (strcmp(name, C[i].name) != 0)
-            printf("    chord %u: \"%s\", not \"%s\"\n", (unsigned)i, name, C[i].name);
-        TT_CHECK(strcmp(name, C[i].name) == 0);
+        seq_set_step(play_seq(&ui_p), 0, C[i].note, C[i].n, 100);   /* the cursor's step: the readout names it */
+        ui_seq_view_readout(&ui_u, &r);
+        if (strcmp(r.name, C[i].name) != 0)
+            printf("    chord %u: \"%s\", not \"%s\"\n", (unsigned)i, r.name, C[i].name);
+        TT_CHECK(strcmp(r.name, C[i].name) == 0);
     }
 }
 
@@ -976,21 +1020,25 @@ static void seq_gap_second_look(const char *where, uint32_t n)
  * pattern showed "PTN 12" with "NEXT 12" for a frame: now it shows 11 with NEXT 12, or 12 alone */
 TT_TEST(seq_footer_is_one_look_through_a_takeover)
 {
-    char left[UI_SEQ_TEXT_LEN], right[UI_SEQ_TEXT_LEN];
+    ui_seq_footer f;
     ui_setup();
+    ui_tap(UI_BTN_SEQ, 1000);
+    (void)ui_take(&ui_u, 3000);                               /* (no banner) */
     seq_play(play_seq(&ui_p));
     seq_render_to(0);
     pattern_queue(play_patterns(&ui_p), 1);                  /* queued: 12 */
     seq_look_hits = 0;
     handoff_gap = seq_gap_second_look;
-    ui_seq_footer_text(&ui_u, left, right);
+    ui_seq_view_footer(&ui_u, &f);
     handoff_gap = 0;
-    TT_CHECK((strcmp(left, "PTN 11") == 0 && strcmp(right, "NEXT 12") == 0) ||
-             (strcmp(left, "PTN 12") == 0 && strcmp(right, "") == 0));
+    TT_CHECK(seq_look_hits >= 1u);                            /* the footer's look went through the gap */
+    TT_CHECK(strcmp(f.banner, "") == 0);
+    TT_CHECK((strcmp(f.left, "PTN 11") == 0 && strcmp(f.right, "NEXT 12") == 0) ||
+             (strcmp(f.left, "PTN 12") == 0 && strcmp(f.right, "INT") == 0));   /* (12 alone: the clock beside it) */
     seq_render_to(15);
     seq_render_to(0);                                         /* (past the pass end, if not in the call) */
-    ui_seq_footer_text(&ui_u, left, right);
-    TT_CHECK(strcmp(left, "PTN 12") == 0 && strcmp(right, "") == 0);
+    ui_seq_view_footer(&ui_u, &f);
+    TT_CHECK(strcmp(f.left, "PTN 12") == 0 && strcmp(f.right, "INT") == 0);
 }
 
 /* The header shows the tempo (>07 120 INT): a TEMPO turn redraws it, stopped or playing */
@@ -1262,7 +1310,7 @@ TT_TEST(seq_rec_key_leds)
  * going down show there and in the readout's line */
 TT_TEST(seq_rec_cursor_has_the_armed_look)
 {
-    char t[UI_SEQ_TEXT_LEN];
+    ui_seq_readout r;
     ui_setup();
     ui_tap(UI_BTN_REC, 1000);
     (void)ui_take(&ui_u, 1001);                               /* phase 8: even */
@@ -1271,8 +1319,9 @@ TT_TEST(seq_rec_cursor_has_the_armed_look)
     TT_CHECK_EQ(ui_seq_roll_take(&ui_u), 1u << 0);
     seq_note(5, 60, 90, 1, 1140);
     TT_CHECK(ui_seq_roll_take(&ui_u) & 1u);
-    ui_seq_chord_text(&ui_u, t);
-    TT_CHECK(strcmp(t, "C4") == 0);
+    ui_seq_view_readout(&ui_u, &r);
+    TT_CHECK_EQ(r.last, UI_SEQ_LAST_ENTRY);
+    TT_CHECK(strcmp(r.word, "REC") == 0 && strcmp(r.text, "C4") == 0);
 }
 
 /* In REC, SEL held does nothing (interaction.md's table: "-"); outside REC it clears the pattern */
@@ -1354,7 +1403,7 @@ static void seq_clock_at(double bpm, uint32_t i0, uint32_t n)
 static int seq_tempo_reads(const char *want_num, const char *want_unit)
 {
     char num[UI_VALUE_LEN], unit[UI_VALUE_LEN];
-    ui_seq_column(&ui_u, 0, num, unit);
+    seq_cell_text(0, num, unit);
     if (strcmp(num, want_num) != 0 || strcmp(unit, want_unit) != 0) {
         printf("    TEMPO reads \"%s %s\", not \"%s %s\"\n", num, unit, want_num, want_unit);
         return 0;
@@ -1371,7 +1420,7 @@ TT_TEST(seq_tempo_shows_the_midi_clock)
     uint32_t t;
     ui_setup();
     ui_tap(UI_BTN_SEQ, 1000);
-    ui_seq_column(&ui_u, 0, num, unit);
+    seq_cell_text(0, num, unit);
     TT_CHECK(strcmp(num, "120") == 0 && strcmp(unit, "BPM") == 0);
     seq_set_clock_source(play_seq(&ui_p), SEQ_CLK_MIDI);
     seq_clock_at(140.0, 0, 96);                               /* (not the pattern's 120) */
@@ -1400,20 +1449,17 @@ TT_TEST(seq_tempo_turn_under_the_clock_says_so)
  * P2-b); MIDI with one; WAITING FOR CLOCK while PLAY waits (case 47) */
 TT_TEST(seq_clock_text_names_the_source)
 {
-    char t[UI_SEQ_TEXT_LEN];
     ui_setup();
-    ui_seq_clock_text(&ui_u, t);
-    TT_CHECK(strcmp(t, "INT") == 0);
+    ui_tap(UI_BTN_SEQ, 500);
+    (void)ui_take(&ui_u, 900);                                /* (no banner: the footer's right is the clock) */
+    TT_CHECK(seq_footer_clock_is("INT"));
     seq_set_clock_source(play_seq(&ui_p), SEQ_CLK_MIDI);      /* G13 MIDI, no clock yet */
-    ui_seq_clock_text(&ui_u, t);
-    TT_CHECK(strcmp(t, "MIDI NO CLOCK") == 0);
+    TT_CHECK(seq_footer_clock_is("MIDI NO CLOCK"));
     seq_clock_at(140.0, 0, 48);
-    ui_seq_clock_text(&ui_u, t);
-    TT_CHECK(strcmp(t, "MIDI") == 0);
+    TT_CHECK(seq_footer_clock_is("MIDI"));
     ui_tap(UI_BTN_PLAY, 1000);
     TT_CHECK(seq_waiting(play_seq(&ui_p)));
-    ui_seq_clock_text(&ui_u, t);
-    TT_CHECK(strcmp(t, "WAITING FOR CLOCK") == 0);
+    TT_CHECK(seq_footer_clock_is("WAITING FOR CLOCK"));
 }
 
 /* The clock changes with no input (it starts, its tempo moves, PLAY waits): SEQ view's TEMPO, header and
@@ -1450,7 +1496,7 @@ TT_TEST(seq_tempo_before_the_clock_comes_in)
     ui_setup();
     ui_tap(UI_BTN_SEQ, 1000);
     seq_set_clock_source(play_seq(&ui_p), SEQ_CLK_MIDI);
-    ui_seq_column(&ui_u, 0, num, unit);
+    seq_cell_text(0, num, unit);
     TT_CHECK(strcmp(num, "--") == 0);
     TT_CHECK(strcmp(unit, "MIDI CLOCK") == 0);
 }
@@ -1475,7 +1521,7 @@ TT_TEST(seq_jittery_clock_settles_on_the_screen)
                 (void)ui_take(&ui_u, ms);
         }
     }
-    ui_seq_column(&ui_u, 0, num, unit);
+    seq_cell_text(0, num, unit);
     TT_CHECK(strcmp(num, "120") == 0);
     TT_CHECK_EQ(redraws, 0u);
 }
@@ -1516,17 +1562,6 @@ TT_TEST(seq_tempo_stays_the_clocks_while_armed)
     seq_clock_at(140.0, 96, 1);                               /* the tick: running */
     TT_CHECK(!seq_waiting(play_seq(&ui_p)));
     TT_CHECK(seq_tempo_reads("140", "MIDI CLOCK"));
-}
-
-static int seq_footer_clock_is(const char *want)
-{
-    char t[UI_SEQ_TEXT_LEN];
-    ui_seq_clock_text(&ui_u, t);
-    if (strcmp(t, want) != 0) {
-        printf("    the clock reads \"%s\", not \"%s\"\n", t, want);
-        return 0;
-    }
-    return 1;
 }
 
 /* G13 MIDI with no clock there (none yet, or lost): the footer says MIDI NO CLOCK and TEMPO has no tempo
@@ -1603,7 +1638,7 @@ TT_TEST(seq_tempo_shown_holds_against_jitter_and_follows_moves)
         seq_clock_in(s, 0xF8u, at);
         for (k = 1; k <= 10u; k++)                            /* the main loop polls on (each 100 ms) */
             seq_clock_poll(s, at + k * (SEQ_CLK_HZ / 10u));
-        ui_seq_column(&ui_u, 0, num, unit);
+        seq_cell_text(0, num, unit);
         TT_CHECK(strcmp(num, "--") == 0);
         TT_CHECK(seq_footer_clock_is("MIDI NO CLOCK"));
     }
@@ -1804,12 +1839,12 @@ TT_TEST(seq_s3_key_transpose_turns_on_and_off)
     char n[UI_VALUE_LEN], un[UI_VALUE_LEN];
     static seq_pattern p;
     seq *s = s3_setup();
-    ui_seq_column(&ui_u, 1, n, un);
+    seq_cell_text(1, n, un);
     TT_CHECK(strcmp(n, "OFF") == 0);
     TT_CHECK(!seq_key_transpose(s));
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB2, 1, 1200);
     TT_CHECK(seq_key_transpose(s));
-    ui_seq_column(&ui_u, 1, n, un);
+    seq_cell_text(1, n, un);
     TT_CHECK(strcmp(n, "ON") == 0);
     ui_event(&ui_u, UI_EV_ENC | UI_ENC_KNOB2, 1, 1300);      /* (held at ON) */
     TT_CHECK(seq_key_transpose(s));
@@ -2071,7 +2106,7 @@ TT_TEST(seq_key_transpose_redraws_transpose_on_s3)
     (void)ui_take_full(&ui_u, 1300);
     TT_CHECK_EQ(ui_seq_ktr_note(&ui_u, 62, 100, 1), 1);
     TT_CHECK(ui_take(&ui_u, 1400) & UI_D_COL(0));
-    ui_seq_column(&ui_u, 0, n, un);
+    seq_cell_text(0, n, un);
     TT_CHECK(strcmp(n, "+2") == 0 && strcmp(un, "st") == 0);
 }
 
@@ -2468,7 +2503,7 @@ TT_TEST(seq_view_readout_last_line_details_the_bend)
     TT_CHECK_EQ(r.live, 0u);
 }
 
-/* A knob cell: the knob's label, its value and unit (ui_seq_column), whether it is the knob last turned,
+/* A knob cell: the knob's label, its value and unit, whether it is the knob last turned,
  * and nothing on a knob the page doesn't use */
 TT_TEST(seq_view_cell_says_the_knob)
 {

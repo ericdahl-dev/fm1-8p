@@ -4,15 +4,16 @@
 each edit's line must be there exactly once, or it stops (a second match edited quietly would time
 another patch). Standard library only.
 
-usage: gate_stage.py DIR MODE BYTES PAD      (DIR: the copy; MODE: plain, sync, xmod, ring, ui, seq, fade, each
-                                             maybe -hn; BYTES: never-run code ahead of the engine, 0 none;
-                                             PAD: tools/gate_pad.c)
+usage: gate_stage.py DIR MODE BYTES PAD      (DIR: the copy; MODE: plain, sync, xmod, ring, ui, seq, fade, rel, off, mix or
+                                             a factory tone, f1..f32, each maybe -hn; BYTES: never-run code
+                                             ahead of the engine, 0 none; PAD: tools/gate_pad.c)
 """
 import os
 import re
 import sys
 
 CPU_TEST = os.path.join("firmware", "cpu_test.c")
+PATCHES = os.path.join("firmware", "patches.c")
 CPU_MOD = os.path.join("firmware", "fm1_8p_cpu", "fm1_8p_cpu.c")
 # The high-note rows' chord (#269): notes 115..125, of which step F plays 115..121
 HN_CHORD = ("static const uint8_t CHORD[FM_MAX_VOICES] = {115, 117, 119, 121, 122, 123, 124, 125};"
@@ -21,14 +22,43 @@ ADD = {"plain": [], "ui": [], "fade": [],
        "sync": ["    {FM_PARAM_OSC_SYNC, 1},"],
        "xmod": ["    {FM_PARAM_OSC_RING, 1},"],
        "ring": ["    {FM_PARAM_OSC_SYNC, 1},", "    {FM_PARAM_OSC_RING, 1},"],
-       "seq": ["    {FM_PARAM_OSC_SYNC, 1},", "    {FM_PARAM_OSC_RING, 1},"]}   # (seq: ring too)
+       "seq": ["    {FM_PARAM_OSC_SYNC, 1},", "    {FM_PARAM_OSC_RING, 1},"],   # (seq: ring too)
+       "rel": ["    {FM_PARAM_OSC_SYNC, 1},", "    {FM_PARAM_OSC_RING, 1},"],   # (rel: ring, and a fifth voice releasing)
+       # (mix: ring, with osc2's level the filter envelope's alone: no limit stops it, so it moves in every block)
+       "mix": ["    {FM_PARAM_OSC_SYNC, 1},", "    {FM_PARAM_OSC_RING, 1},",
+               "    {FM_PARAM_OSC2_LEVEL, 0},", "    {FM_PARAM_OSC_MIX_ENV, 1000},"]}
+ADD["off"] = ADD["mix"]                                                  # (off: mix, all four let go together)
 # The fade row (#168): plain, with step F's patch at the fade's resonance (cpu_test_use_fade_patch), so F times
 # the top's fade to the input, which F's own resonance (700) no longer reaches
 FADE_ON = "    t->fade = 1;                              /* the fade row (#168) */"
 
+# The release row: ring, with a fifth voice in step F whose key goes up after its attack
+# (cpu_test_use_release_patch), so F times four held voices and one releasing
+RELEASE_ON = "    t->release = 1;                           /* the release row */"
+
+
+# The short release row: mix, its four notes let go in one block with a release of 1 ms, over and over
+# (cpu_test_use_short_release_patch), so F times the blocks they end in
+OFF_ON = "    t->off = 1;                               /* the short release row */"
+
+
+# A tone row, f1..f32: step F's whole patch is that factory tone, as the tree's firmware/patches.c has it
+PATCH_START = "static const cpu_test_param FULL_PATCH[] = {\n"
+
 
 class StageError(Exception):
     """An edit's line is not there exactly once, or the mode is not one."""
+
+
+def _tone(d, n):
+    """Factory tone `n` (1..32) of the tree `d` as FULL_PATCH's lines: every field an engine param plays."""
+    s = _read(os.path.join(d, PATCHES))
+    param = dict(re.findall(r"^    \[PATCH_(\w+)\] = FM_PARAM_(\w+),$", s, re.M))
+    m = re.search(rf"^    \{{\"[^\"]*\", \{{ */\* {n} \*/\n(.*?)^    \}}\}},$", s, re.M | re.S)
+    if not m or not param:
+        raise StageError(f"gate_cpu: factory tone {n} not found")
+    return "".join(f"    {{FM_PARAM_{param[f]}, {v}}},\n"
+                   for f, v in re.findall(r"\[PATCH_(\w+)\] = V\((-?\d+)\)", m.group(1)) if f in param)
 
 
 def _read(path):
@@ -55,7 +85,8 @@ def _once(text, pattern, what, repl):
 def stage(d, mode, nbytes, pad):
     """Edits the tree copy `d` for `mode` at `nbytes` of dead code (see the module's usage)."""
     base = mode[:-3] if mode.endswith("-hn") else mode
-    if base not in ADD:
+    tone = re.fullmatch(r"f(\d+)", base)
+    if base not in ADD and not tone:
         raise StageError(f"gate_cpu: {mode}: not a row")
     t = os.path.join(d, CPU_TEST)
     s = _read(t)
@@ -64,7 +95,16 @@ def stage(d, mode, nbytes, pad):
                   lambda m: HN_CHORD)
     if base == "fade":
         s = _once(s, r"^    t->fade = 0;$", "the fade patch's switch", lambda m: FADE_ON)
-    if ADD[base]:
+    if base == "rel":
+        s = _once(s, r"^    t->release = 0;$", "the release patch's switch", lambda m: RELEASE_ON)
+    if base == "off":
+        s = _once(s, r"^    t->off = 0;$", "the short release patch's switch", lambda m: OFF_ON)
+    if tone:
+        a = s.index(PATCH_START) + len(PATCH_START) if s.count(PATCH_START) == 1 else -1
+        if a < 0:
+            raise StageError("gate_cpu: step F's patch not found")
+        s = s[:a] + _tone(d, int(tone.group(1))) + s[s.index("};\n", a):]
+    elif ADD[base]:
         # step F's highpass line, whatever its step (1 before #136, the bass boost after): the params after it
         s = _once(s, r"^    \{FM_PARAM_HIGHPASS_STEP, [A-Z0-9_]*\},$", "step F's patch",
                   lambda m: "\n".join([m.group(0)] + ADD[base]))

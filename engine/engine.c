@@ -1117,28 +1117,55 @@ void fm_engine_patch_loaded(fm_engine *e)
         fm_voice_patch_loaded(&e->voices[i]);
 }
 
+/*
+ * The next chunk of the mix, the one loop under both renders: the voices, the mix gain, the source lowpass and the
+ * chorus, into e->mix and, when the chorus is on, e->mix_right (*right; NULL when it is off: both sides from
+ * e->mix). Returns its frames, at most FM_MIX_FRAMES; the caller plays them, then calls advance_ticks.
+ */
+static uint32_t mix_chunk(fm_engine *e, uint32_t frames, const int32_t **right)
+{
+    uint32_t n = chunk_frames(e, frames), i;
+    uint8_t k;
+    for (i = 0; i < n; i++) e->mix[i] = 0;
+    for (k = 0; k < e->voice_count; k++)
+        if (fm_voice_active(&e->voices[k]))
+            fm_voice_render_add(&e->voices[k], &e->mod, e->mix, e->mix_right, n);
+        else /* its envelopes' releases run on (#396) */
+            fm_voice_idle_pass(&e->voices[k], n);
+    /* sum of the voices (Q8.24) times the mix gain (Q1.30), through the source lowpass (#299) */
+    FM_FAR(fm_out_mix_block)(e->mix, n, e->mix_gain, e->source_lp_a, &e->source_lp);
+    *right = NULL;
+    if (fm_chorus_is_on(&e->chorus)) {
+        FM_FAR(fm_chorus_process_block)(&e->chorus, e->mix, e->mix_right, n);
+        *right = e->mix_right;
+    }
+    return n;
+}
+
 void fm_engine_render(fm_engine *e, int16_t *out, uint32_t frames)
 {
     while (frames) {
-        uint32_t n, i;
-        uint8_t k;
-        n = chunk_frames(e, frames);
-        for (i = 0; i < n; i++) e->mix[i] = 0;
-        for (k = 0; k < e->voice_count; k++)
-            if (fm_voice_active(&e->voices[k]))
-                fm_voice_render_add(&e->voices[k], &e->mod, e->mix, e->mix_right, n);
-            else /* its envelopes' releases run on (#396) */
-                fm_voice_idle_pass(&e->voices[k], n);
-        /* sum of the voices (Q8.24) times the mix gain (Q1.30), through the source lowpass (#299) */
-        FM_FAR(fm_out_mix_block)(e->mix, n, e->mix_gain, e->source_lp_a, &e->source_lp);
-        if (fm_chorus_is_on(&e->chorus)) {
-            FM_FAR(fm_chorus_process_block)(&e->chorus, e->mix, e->mix_right, n);
-            FM_FAR(fm_out_block)(out, e->mix, e->mix_right, n, e->out_shift);
-        } else {
-            FM_FAR(fm_out_block)(out, e->mix, NULL, n, e->out_shift);
-        }
+        const int32_t *right;
+        uint32_t n = mix_chunk(e, frames, &right);
+        FM_FAR(fm_out_block)(out, e->mix, right, n, e->out_shift);
         advance_ticks(e, n);
         out += 2 * n;
+        frames -= n;
+    }
+}
+
+void fm_engine_render_add(fm_engine *e, int32_t *mix, uint32_t frames)
+{
+    while (frames) {
+        const int32_t *right;
+        uint32_t n = mix_chunk(e, frames, &right), i;
+        if (!right) right = e->mix;
+        for (i = 0; i < n; i++) {
+            mix[2 * i] += e->mix[i];
+            mix[2 * i + 1] += right[i];
+        }
+        advance_ticks(e, n);
+        mix += 2 * n;
         frames -= n;
     }
 }
