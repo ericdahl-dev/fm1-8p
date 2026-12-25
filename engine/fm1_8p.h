@@ -157,8 +157,8 @@ fm_status fm_engine_init(fm_engine *e, uint32_t sample_rate,
  * fm_engine_init. On, a release that a new note would cut plays on in a voice
  * past the `voice_count` ones, one at a time, at the same level as they do; no
  * note is ever given to it. It costs one voice more to render while a tail
- * plays, so a patch with a costly pair of oscillators (sync and ring together,
- * or cross-mod) never gets it, nor one with a release under 50 ms. FM_ERR_ARG when every one of the FM_MAX_VOICES
+ * plays, so a patch with sync or cross-mod, too costly for that, never gets it,
+ * nor one with a release under 50 ms. FM_ERR_ARG when every one of the FM_MAX_VOICES
  * voices is in use already.
  */
 fm_status fm_engine_set_spare_voice(fm_engine *e, uint8_t on);

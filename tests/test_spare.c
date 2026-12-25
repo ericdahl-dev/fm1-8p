@@ -199,22 +199,18 @@ TT_TEST(a_held_note_is_stolen_as_without_the_spare_voice)
     TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 4);
 }
 
-/* sync and ring together, or cross-mod: too costly for a fifth voice */
+/* sync, or cross-mod: too costly for a fifth voice; the ring alone is not */
 TT_TEST(a_costly_patch_gets_no_spare_voice)
 {
+    static const uint16_t id[] = {FM_PARAM_OSC_SYNC, FM_PARAM_OSC_XMOD, FM_PARAM_OSC_RING};
     uint8_t k;
-    for (k = 0; k < 2; k++) {
+    for (k = 0; k < 3; k++) {
         spv_against_none();
-        if (k) {
-            spv_set(FM_PARAM_OSC_XMOD, 300);
-        } else {
-            spv_set(FM_PARAM_OSC_SYNC, 1);
-            spv_set(FM_PARAM_OSC_RING, 1);
-        }
+        spv_set(id[k], 1);
         spv_chord();
         spv_on(72);
-        TT_CHECK_EQ(spv_run(100), 0);
-        TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 4);
+        TT_CHECK_EQ(spv_run(100) != 0, k == 2);
+        TT_CHECK_EQ(fm_engine_active_voices(&spv_a), k == 2 ? 5 : 4);
     }
 }
 
@@ -240,13 +236,13 @@ TT_TEST(a_saved_tail_fades_when_the_patch_turns_costly)
     uint32_t i;
     spv_init(&spv_a, 4, 1);
     spv_init(&spv_b, 4, 0);
-    TT_CHECK_EQ(fm_engine_set_param(&spv_a, FM_PARAM_OSC_SYNC, 1), FM_OK);
-    TT_CHECK_EQ(fm_engine_set_param(&spv_b, FM_PARAM_OSC_SYNC, 1), FM_OK);
+    TT_CHECK_EQ(fm_engine_set_param(&spv_a, FM_PARAM_OSC_RING, 1), FM_OK);
+    TT_CHECK_EQ(fm_engine_set_param(&spv_b, FM_PARAM_OSC_RING, 1), FM_OK);
     spv_chord();
     spv_on(72);
     (void)spv_run(20);
     TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 5);
-    TT_CHECK_EQ(fm_engine_set_param(&spv_a, FM_PARAM_OSC_RING, 1), FM_OK);
+    TT_CHECK_EQ(fm_engine_set_param(&spv_a, FM_PARAM_OSC_SYNC, 1), FM_OK);
     was = fm_env_level(&spv_a.voices[4].amp_env);
     for (i = 0; i < SPV_RATE / 100; i++) {
         fm_engine_render(&spv_a, spv_out_a, 1);
@@ -258,18 +254,18 @@ TT_TEST(a_saved_tail_fades_when_the_patch_turns_costly)
     TT_CHECK(worst > 0 && worst < FM_ENV_FULL / 20);
 }
 
-/* a tail saved under sync alone, then the patch turned costly */
+/* a tail saved under the ring alone, then the patch turned costly */
 static void spv_fading(int32_t release_ms)
 {
     spv_init(&spv_a, 4, 1);
     spv_init(&spv_b, 4, 1);
     spv_set(FM_PARAM_AMP_RELEASE_MS, release_ms);
-    spv_set(FM_PARAM_OSC_SYNC, 1);
+    spv_set(FM_PARAM_OSC_RING, 1);
     spv_chord();
     spv_on(72);
     TT_CHECK_EQ(spv_run(1), 0);
     TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 5);
-    TT_CHECK_EQ(fm_engine_set_param(&spv_a, FM_PARAM_OSC_RING, 1), FM_OK);
+    TT_CHECK_EQ(fm_engine_set_param(&spv_a, FM_PARAM_OSC_SYNC, 1), FM_OK);
 }
 
 TT_TEST(a_longer_release_does_not_stretch_the_fade)
@@ -281,7 +277,7 @@ TT_TEST(a_longer_release_does_not_stretch_the_fade)
     TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 4);
 }
 
-/* a load sets one param at a time: sync on, then ring off, is never a costly patch to the ear */
+/* a load sets one param at a time: sync on, then off, is never a costly patch to the ear */
 TT_TEST(settings_passing_through_a_costly_patch_keep_the_tail)
 {
     spv_against_five();
@@ -290,7 +286,7 @@ TT_TEST(settings_passing_through_a_costly_patch_keep_the_tail)
     spv_on(72);
     TT_CHECK_EQ(spv_run(20), 0);
     spv_set(FM_PARAM_OSC_SYNC, 1);
-    spv_set(FM_PARAM_OSC_RING, 0);
+    spv_set(FM_PARAM_OSC_SYNC, 0);
     TT_CHECK_EQ(spv_run(200), 0);
     TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 5);
 }

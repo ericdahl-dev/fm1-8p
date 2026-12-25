@@ -115,10 +115,11 @@ a voice of its own to end in. It is off unless the host asks: the FM-1 does
   note steals a held voice and the tail ends beside it.
 - **Who gets it** is decided by the patch's settings alone, when the note
   starts, never by a measured load, so the module, a render and the gate play
-  alike. Sync and ring together, or cross-mod, cost too much for one voice more:
-  no tail is saved. Nor is one with an amp release under 50 ms or with the gate
-  on: it is hardly missed, and voices ending together cost more than held ones. If the patch is one of those at a render while a tail
-  plays, the tail fades with the gate's time constant (0.6 ms).
+  alike. Sync and cross-mod cost too much for one voice more: no tail is
+  saved. Nor is one with an amp release under 50 ms or with the gate on: it is
+  hardly missed, and voices ending together cost more than held ones. If the
+  patch is one of those at a render while a tail plays, the tail fades with the
+  gate's time constant (0.6 ms).
 - **Level:** each voice stays at `1 / voice_count`, so nothing changes until a
   release would have been cut.
 - No note is ever given to the spare voice, unison leaves it out, and it isn't
