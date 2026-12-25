@@ -565,7 +565,9 @@ The mix is worked out at the filter's control rate (every 16 samples) and
 glides there a sample at a time, so a change of depth or of `osc2_level_permille`
 doesn't click and the envelope doesn't step. No divide runs per sample: the
 glide's step is a division by the constant 16, once a tick, and the amp
-source's reading against the peak is one divide a tick. At depth 0 a voice
+source's reading against the peak is one divide a tick (`fm_share_q30`: the
+FM-1's native 64-by-32 one, and on every other host two 32-bit ones with the
+same result, #515). At depth 0 a voice
 renders exactly as with the fixed mix, on the same path; after depth goes
 back to 0 it glides to `osc2_level_permille` and returns to that path.
 
