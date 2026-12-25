@@ -201,18 +201,21 @@ TT_TEST(a_held_note_is_stolen_as_without_the_spare_voice)
     TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 4);
 }
 
-/* sync, or cross-mod: too costly for a fifth voice; the ring alone is not */
+/* sync, cross-mod or a spike wave: too costly for a fifth voice; the ring and the other waves are not */
 TT_TEST(a_costly_patch_gets_no_spare_voice)
 {
-    static const uint16_t id[] = {FM_PARAM_OSC_SYNC, FM_PARAM_OSC_XMOD, FM_PARAM_OSC_RING};
+    static const struct { uint16_t id; int32_t value; int spare; } c[] = {
+        {FM_PARAM_OSC_SYNC, 1, 0}, {FM_PARAM_OSC_XMOD, 1, 0},
+        {FM_PARAM_OSC1_WAVE, FM_WAVE_SPIKE, 0}, {FM_PARAM_OSC2_WAVE, FM_WAVE_SPIKE, 0},
+        {FM_PARAM_OSC_RING, 1, 1}, {FM_PARAM_OSC1_WAVE, FM_WAVE_PULSE, 1}, {FM_PARAM_OSC2_WAVE, FM_WAVE_SQUARE, 1}};
     uint8_t k;
-    for (k = 0; k < 3; k++) {
+    for (k = 0; k < sizeof c / sizeof c[0]; k++) {
         spv_against_none();
-        spv_set(id[k], 1);
+        spv_set(c[k].id, c[k].value);
         spv_chord();
         spv_on(72);
-        TT_CHECK_EQ(spv_run(100) != 0, k == 2);
-        TT_CHECK_EQ(fm_engine_active_voices(&spv_a), k == 2 ? 5 : 4);
+        TT_CHECK_EQ(spv_run(100) != 0, c[k].spare);
+        TT_CHECK_EQ(fm_engine_active_voices(&spv_a), c[k].spare ? 5 : 4);
     }
 }
 

@@ -44,14 +44,15 @@ static uint8_t sounding_voices(const fm_engine *e)
     return (uint8_t)(e->voice_count + e->spare);
 }
 
-/* No spare voice for a patch with sync or cross-mod, too costly for a voice more,
- * nor for a release under SPARE_RELEASE_MIN_MS: that tail is hardly missed, and
+/* No spare voice for a patch with sync, cross-mod or a spike wave, too costly for
+ * a voice more, nor for a release under SPARE_RELEASE_MIN_MS: that tail is hardly missed, and
  * voices that end together in a block cost more than held ones. By the settings
  * alone, so every device and render decides alike. */
 #define SPARE_RELEASE_MIN_MS 50
 static int spare_barred(const fm_engine *e)
 {
     return e->params[FM_PARAM_OSC_SYNC] || e->params[FM_PARAM_OSC_XMOD] ||
+           e->params[FM_PARAM_OSC1_WAVE] == FM_WAVE_SPIKE || e->params[FM_PARAM_OSC2_WAVE] == FM_WAVE_SPIKE ||
            e->params[FM_PARAM_AMP_GATE] || e->params[FM_PARAM_AMP_RELEASE_MS] < SPARE_RELEASE_MIN_MS;
 }
 
