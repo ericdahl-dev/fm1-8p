@@ -510,8 +510,8 @@ TT_TEST(cpu_test_fade_patch_plays_inside_the_handover)
 }
 
 /* The release patch (cpu_test_use_release_patch; its own CPU row, "rel" in tools/gate_cpu.sh): F's four notes held
- * and a fifth in its release, all five sounding to the end of the gate's hold (86 blocks). No other row's F plays
- * more voices than the device's four, or a release for longer than a steal lets it. */
+ * and a fifth in its release, all five sounding to the end of the gate's hold (86 blocks), and only blocks with the
+ * fifth releasing are timed: not the ones before its key goes up, with five voices held. */
 TT_TEST(cpu_test_release_patch_holds_four_voices_and_releases_a_fifth)
 {
     uint32_t i, b, held, releasing;
@@ -521,6 +521,7 @@ TT_TEST(cpu_test_release_patch_holds_four_voices_and_releases_a_fifth)
     cpu_test_request_voices(&ct_a, (int32_t)CT_FULL);
     for (b = 0; b < 86; b++) {
         cpu_test_render(&ct_a, ct_out, CT_BLOCK);
+        cpu_test_record(&ct_a, b < CT_RELEASE_BLOCK ? CT_BLOCK_TICKS : CT_BLOCK_TICKS / 2u);
         for (i = held = releasing = 0; i < FM_MAX_VOICES; i++) {
             uint8_t stage = ct_a.engine.voices[i].amp_env.stage;
             releasing += stage == FM_ENV_RELEASE;
@@ -531,6 +532,7 @@ TT_TEST(cpu_test_release_patch_holds_four_voices_and_releases_a_fifth)
     }
     TT_CHECK(!cpu_test_failed(&ct_a, CT_FULL));
     TT_CHECK(right);
+    TT_CHECK_EQ(cpu_test_worst_permille(&ct_a, CT_FULL), 500);
 }
 
 static void run_cpu_test_tests(void)

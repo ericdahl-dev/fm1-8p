@@ -39,7 +39,9 @@
  * resonant top alone. A tree from before #168 has no handover and plays its old top here, as at 90. */
 #define CT_FADE_RESONANCE 100
 /* The release row: F's four notes and a fifth, whose key goes up after CT_RELEASE_BLOCK blocks (23 ms, past the
- * attack) with a release of CT_RELEASE_MS, so it is still releasing when the hold ends. */
+ * attack) with a release of CT_RELEASE_MS, so it is still releasing when the hold ends. Only the blocks from the key
+ * up on are timed. One voice more than the device plays (PLAY_VOICES): the load of a spare voice finishing a cut
+ * tail. The block a release ends in is not in it. */
 #define CT_RELEASE_BLOCK 4u
 #define CT_RELEASE_MS 1000
 
@@ -59,7 +61,8 @@ typedef struct {
     volatile uint32_t hold;             /* sweep: blocks per voice count, 0 = off */
     volatile uint32_t held;             /* ISR writes (blocks at the current count), main loop reads */
     volatile uint32_t worst[CT_LAST + 1];   /* ISR writes, main loop reads; [voices] */
-    uint8_t fresh;                      /* ISR only: this block started a count (setup: not timed) */
+    uint8_t fresh;                      /* ISR only: this block is not timed (it started a count, or the release row's
+                                         * fifth key is still down) */
     volatile uint8_t done[CT_LAST];     /* ISR writes: counts whose hold completed, a ring */
     volatile uint32_t done_seq;         /* ISR: +1 per completed hold, after done[] */
     uint32_t taken;                     /* main loop only: completions already taken */

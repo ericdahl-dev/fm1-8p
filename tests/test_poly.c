@@ -546,6 +546,41 @@ TT_TEST(release_ending_mid_chunk_does_not_depend_on_block_size)
     }
 }
 
+/* The same release, its key up at one sample and its first block cut to every length 0..63, so it lands on each
+ * place in a chunk, the first and the last sample too. */
+TT_TEST(release_landing_anywhere_in_a_chunk_sounds_the_same)
+{
+    static int16_t chunked[2 * 4096], single[2 * 4096];
+    uint32_t cut;
+    int filtered, same = 1, landed = 1;
+    for (filtered = 0; filtered < 2; filtered++)
+        for (cut = 0; cut < 64; cut++) {
+            int16_t *out[2];
+            int k;
+            out[0] = chunked;
+            out[1] = single;
+            for (k = 0; k < 2; k++) {
+                init_poly(1);
+                fm_engine_set_param(&poly, FM_PARAM_AMP_RELEASE_MS, 1);
+                if (filtered) {
+                    fm_engine_set_param(&poly, FM_PARAM_FILTER_CUTOFF_CENTS, 9000);
+                    fm_engine_set_param(&poly, FM_PARAM_FILTER_RESONANCE, 700);
+                }
+                fm_engine_note_on(&poly, 60, 100);
+                render_blocks(out[k], 0, 1000, k ? 1 : 64);
+                fm_engine_note_off(&poly, 60);
+                if (cut) render_blocks(out[k], 1000, 1000 + cut, k ? 1 : cut);
+                render_blocks(out[k], 1000 + cut, 3000, k ? 1 : 64);
+                landed &= poly.voices[0].amp_env.stage == FM_ENV_IDLE;
+                fm_engine_note_on(&poly, 67, 100); /* its oscillators carry on from where the release left them */
+                render_blocks(out[k], 3000, 4096, k ? 1 : 64);
+            }
+            same &= memcmp(chunked, single, sizeof chunked) == 0;
+        }
+    TT_CHECK(landed);
+    TT_CHECK(same);
+}
+
 static void run_poly_tests(void)
 {
     TT_RUN(every_note_of_a_full_chord_sounds);
@@ -565,4 +600,5 @@ static void run_poly_tests(void)
     TT_RUN(random_playing_stays_bounded_and_ends_silent);
     TT_RUN(polyphonic_output_does_not_depend_on_block_size);
     TT_RUN(release_ending_mid_chunk_does_not_depend_on_block_size);
+    TT_RUN(release_landing_anywhere_in_a_chunk_sounds_the_same);
 }

@@ -181,8 +181,12 @@ void cpu_test_render(cpu_test *t, int32_t *out, uint32_t n)
         (void)start(t, next, patch_of(t, next));
         t->fresh = 1;
     }
-    if (t->release && t->voices == CT_FULL && t->held == CT_RELEASE_BLOCK)
-        fm_engine_note_off(&t->engine, CHORD[CT_FULL_VOICES]);  /* the release row's fifth note */
+    if (t->release && t->voices == CT_FULL) {   /* the release row: its fifth key up, and no block timed before */
+        if (t->held < CT_RELEASE_BLOCK)
+            t->fresh = 1;
+        else if (t->held == CT_RELEASE_BLOCK)
+            fm_engine_note_off(&t->engine, CHORD[CT_FULL_VOICES]);
+    }
     t->held++;
     if (t->voices == CT_BURST && !t->fresh)
         burst(t);                               /* U is never the last step: no hold to stop it */

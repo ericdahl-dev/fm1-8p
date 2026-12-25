@@ -454,7 +454,8 @@ uint32_t fm_voice_busy_derived(const fm_voice *v, const fm_voice_mod *m)
  * (fm_osc_pair_render): the voice plays all of it and nothing in it can
  * change them. Not with the mix moving (FM_BUSY_MIX), nor while the amp
  * envelope is idle, nor in the chunk its release ends in (the voice stops
- * there): a copy of the envelope, run over the chunk, tells. Otherwise the
+ * there): a copy of the envelope, run over the chunk, tells (landing on the
+ * chunk's last sample counts as ending in it). Otherwise the
  * oscillators run a sample at a time, as far as the voice plays. The one
  * rule for both render loops.
  */
