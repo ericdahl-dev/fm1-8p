@@ -265,6 +265,17 @@ static void restart_lfo(fm_voice *v, const fm_voice_mod *m)
         fm_voice_tick(v, 0, 0, m);
 }
 
+/* A note from silence on a synced pair starts with its own DC offset (#505, osc.h), worked out at osc2_level: the
+ * level itself is still where the last note's mix envelope left it, another patch's too, and glides from there. */
+static void sync_start(fm_voice *v)
+{
+    int32_t level = v->osc.req[1];
+    if (!v->osc.sync) return;
+    fm_osc_pair_set_level(&v->osc, 1, v->mix_base);
+    fm_osc_pair_sync_start(&v->osc);
+    fm_osc_pair_set_level(&v->osc, 1, level);
+}
+
 /* Starts the note from the current level (0 when idle). */
 static void start(fm_voice *v, const fm_voice_mod *m, uint32_t sample_rate,
                   int32_t peak, uint8_t velocity)
@@ -277,6 +288,7 @@ static void start(fm_voice *v, const fm_voice_mod *m, uint32_t sample_rate,
     fm_vfilter_set_key(&v->vf, v->next_key);
     fm_voice_mark(v, FM_BUSY_CUTOFF, 1);
     fm_osc_pair_set_pitch(&v->osc, v->pitch, sample_rate);
+    if (v->amp_env.stage == FM_ENV_IDLE) sync_start(v);
     set_level(v, m, peak);
     gate_on(v); /* both envelopes */
 }
@@ -310,8 +322,9 @@ void fm_voice_change_note(fm_voice *v, const fm_voice_mod *m, uint8_t note,
                           int32_t pitch, int32_t peak, uint8_t velocity,
                           uint32_t sample_rate, int retrigger)
 {
+    int silent = v->amp_env.stage == FM_ENV_IDLE;
     hold(v, note, pitch);
-    if (retrigger || v->amp_env.stage == FM_ENV_IDLE) {
+    if (retrigger || silent) {
         if (retrigger) v->velocity = velocity; /* legato keeps its own */
         restart_lfo(v, m); /* before the gate: it checks for silence */
         apply_pitch(v);
@@ -321,6 +334,7 @@ void fm_voice_change_note(fm_voice *v, const fm_voice_mod *m, uint8_t note,
     v->pitch = pitch;
     fm_vfilter_set_key(&v->vf, note);
     fm_osc_pair_set_pitch(&v->osc, pitch, sample_rate);
+    if (silent) sync_start(v);
     /* the new note's cutoff at once; the 16-sample cadence carries on */
     update_cutoff(v, m, filter_env_level(v));
 }
