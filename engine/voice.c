@@ -452,28 +452,15 @@ uint32_t fm_voice_busy_derived(const fm_voice *v, const fm_voice_mod *m)
 
 /*
  * The samples of the chunk the voice plays: none with the amp envelope idle, all of them unless its release
- * ends in the chunk, and then up to and with the sample it lands on (the voice stops there). A copy of the
- * envelope tells, stepped a straight segment at a time: a segment never lands inside itself (env.h), so the
- * landing is a sample that starts one. Those samples the render loops take as runs, the oscillators more
- * than a sample at a time (fm_osc_pair_render); nothing plays after them. The one rule for both render loops.
+ * ends in the chunk, and then up to and with the sample it lands on (the voice stops there;
+ * fm_env_release_plays). Those samples the render loops take as runs, the oscillators more than a sample at
+ * a time (fm_osc_pair_render); nothing plays after them. The one rule for both render loops.
  */
 static uint32_t chunk_plays(const fm_voice *v, uint32_t frames)
 {
-    fm_env e;
-    uint32_t n = 0;
     if (v->amp_env.stage == FM_ENV_IDLE) return 0;
     if (v->amp_env.stage != FM_ENV_RELEASE) return frames;
-    /* the segment reaches the chunk's last sample or past it: the steps inside it can't land, and the one
-     * after it, if it is the chunk's last, is played whether it lands or not. No copy, no walk. */
-    if (v->amp_env.seg + 1u >= frames) return frames;
-    e = v->amp_env;
-    while (n < frames && e.stage != FM_ENV_IDLE) {
-        uint32_t k = e.seg ? e.seg : 1u;
-        if (k > frames - n) k = frames - n;
-        fm_env_advance(&e, k);
-        n += k;
-    }
-    return n;
+    return fm_env_release_plays(&v->amp_env, frames);
 }
 
 /*
