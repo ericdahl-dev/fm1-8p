@@ -9,6 +9,9 @@
 #define FM1_8P_UNITS_H
 
 #include <stdint.h>
+#ifdef FM_CHECK_ENGINE
+#include <assert.h>
+#endif
 
 /* Milliseconds to samples at `rate` Hz: a negative time is 0, and a count
  * past 32 bits saturates (the product, under 2^63, is formed in 64 bits).
@@ -88,7 +91,7 @@ static inline int32_t fm_share_q30_by32(int32_t level, int32_t peak)
 {
     uint32_t p = (uint32_t)peak, r = (uint32_t)level, d, q, q0;
     if (level >= peak) return 1 << 30;
-    while (p < 1u << 29) { p <<= 1; r <<= 1; } /* a loud note's peak: 0 or 1 times */
+    while (p < 1u << 29) { p <<= 1; r <<= 1; } /* a loud note: 0 or 1 times; velocity 1 at full AMP_VELOCITY: 13 */
     d = p >> 15;
     q = r / d;
     r = (r << 15) - q * p; /* modulo 2^32: right, as it fits */
@@ -99,13 +102,23 @@ static inline int32_t fm_share_q30_by32(int32_t level, int32_t peak)
     return (int32_t)((q << 15) + q0);
 }
 
-/* The same by the core's own divide where it has one 64 bits wide (the FM-1's pi32v2). Every other host
- * takes the 32-bit form, a 64-bit one too, so the tests and the gate's clips play the code they check. */
-static inline int32_t fm_share_q30(int32_t level, int32_t peak)
+/* The same by a 64-bit division, for a core that has one (the FM-1's pi32v2). Compiled everywhere, so the
+ * tests hold the two forms to each other. */
+static inline int32_t fm_share_q30_by64(int32_t level, int32_t peak)
 {
-#ifdef __PI32V2__
     int64_t r = ((int64_t)level << 30) / peak;
     return r > 1 << 30 ? 1 << 30 : (int32_t)r;
+}
+
+/* The one to call. Every host but the FM-1 takes the 32-bit form, a 64-bit one too, so the tests and the
+ * gate's clips play what a 32-bit ARM plays. */
+static inline int32_t fm_share_q30(int32_t level, int32_t peak)
+{
+#ifdef FM_CHECK_ENGINE /* debug builds: the range the two forms agree on */
+    assert(level >= 0 && peak > 0);
+#endif
+#ifdef __PI32V2__
+    return fm_share_q30_by64(level, peak);
 #else
     return fm_share_q30_by32(level, peak);
 #endif

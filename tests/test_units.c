@@ -99,15 +99,8 @@ TT_TEST(units_rate_to_phase_inc_at_the_lfo_and_chorus_limits)
     TT_CHECK(fm_rate_to_phase_inc(6000u, 1000u, 8000u, 0) == 3221225u);
 }
 
-/* A level's share of a peak, Q1.30, by the plain 64-bit division (#515). */
-static int32_t share_by_division(int32_t level, int32_t peak)
-{
-    int64_t q = ((int64_t)level << 30) / peak;
-    return q > 1 << 30 ? 1 << 30 : (int32_t)q;
-}
-
-/* Levels at `peak` whose share is not the division's: the ends (0, peak - 1, peak, peak + 1, the largest
- * level), the half and `n` random ones, for both forms (a host's fm_share_q30 is the 32-bit one). */
+/* Levels at `peak` whose share by the 32-bit form, a host's, is not the 64-bit one's, the FM-1's (#515): the
+ * ends (0, peak - 1, peak, peak + 1, the largest level), the half and `n` random ones. */
 static uint32_t share_misses(int32_t peak, uint32_t n, uint32_t *seed)
 {
     int32_t ends[8];
@@ -118,10 +111,9 @@ static uint32_t share_misses(int32_t peak, uint32_t n, uint32_t *seed)
         int32_t level;
         *seed = *seed * 1664525u + 1013904223u;
         level = i < 8 ? ends[i] : (int32_t)(((uint64_t)*seed * (uint32_t)peak) >> 32); /* 0..peak - 1 */
-        if (fm_share_q30_by32(level, peak) != share_by_division(level, peak) ||
-            fm_share_q30(level, peak) != share_by_division(level, peak)) {
+        if (fm_share_q30_by32(level, peak) != fm_share_q30_by64(level, peak)) {
             if (!bad++) printf("    level %d, peak %d: %d, not %d\n", (int)level, (int)peak,
-                               (int)fm_share_q30_by32(level, peak), (int)share_by_division(level, peak));
+                               (int)fm_share_q30_by32(level, peak), (int)fm_share_q30_by64(level, peak));
         }
     }
     return bad;
