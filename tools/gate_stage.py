@@ -5,7 +5,7 @@ each edit's line must be there exactly once, or it stops (a second match edited 
 another patch). Standard library only.
 
 usage: gate_stage.py DIR MODE BYTES PAD      (DIR: the copy; MODE: plain, sync, xmod, ring, ui, seq, fade, rel, off, mix, xm,
-                                             rel100, off100, mix100, seq100 or a factory tone, f1..f32, each
+                                             rel100, off100 or a factory tone, f1..f32, each
                                              maybe -hn; BYTES: never-run code ahead of the engine, 0 none;
                                              PAD: tools/gate_pad.c)
 """
@@ -32,8 +32,9 @@ ADD["off"] = ADD["mix"]                                                  # (off:
 # The handover's resonance (#168, 90..112: a voice works out both tops of the cutoff range), after a row's
 # other params: a later line of the patch wins over step F's own 700
 RES100 = "    {FM_PARAM_FILTER_RESONANCE, 100},"
-# Rows that run again at that resonance, as ROW100 (#530): the dearest of the rows at 700
-AT_100 = ("rel", "off", "mix", "seq")
+# Rows that run again at that resonance, as ROW100 (#530): the two dearest there (mix and seq at 100 are
+# well under the limit, 57.9 and 55.0 % at worst on main 1a93e67, and are left out for the gate's time)
+AT_100 = ("rel", "off")
 # (xm: real cross-mod (XM AMT, #530; "xmod" above is the ring, the JX-8P's X-MOD, and keeps its name for the
 # rows' history): mix, with osc2 a pulse too and osc1 modulated by it, at depth 1 and the handover's
 # resonance, the dearest setting measured. gate_cpu.sh plays it with the running sequencer, as seq.)

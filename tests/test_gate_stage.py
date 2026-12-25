@@ -146,11 +146,11 @@ class StageTest(unittest.TestCase):
             HP, HP + self.MIX + "    {FM_PARAM_OSC2_WAVE, FM_WAVE_PULSE},\n    {FM_PARAM_OSC_XMOD, 1},\n" + self.RES100))
 
     def test_a_resonance_100_row_is_its_row_with_the_handover_s_resonance_after_its_params(self):
-        for mode in ("rel", "off", "mix", "seq"):
+        for mode in ("rel", "off"):
             self.setUp()
             self.stage(mode)
             want = self.read(CPU_TEST)
-            last = [x for x in (self.MIX if mode in ("off", "mix") else self.MIX[:self.MIX.index("    {FM_PARAM_OSC2")]
+            last = [x for x in (self.MIX if mode == "off" else self.MIX[:self.MIX.index("    {FM_PARAM_OSC2")]
                                 ).splitlines(True)][-1]
             self.assertEqual(want.count(last), 1, mode)
             self.setUp()
@@ -158,7 +158,7 @@ class StageTest(unittest.TestCase):
             self.assertEqual(self.read(CPU_TEST), want.replace(last, last + self.RES100), mode)
 
     def test_only_those_rows_have_a_resonance_100_row(self):
-        for mode in ("plain100", "xm100", "fade100", "f30100", "100", "rel1000"):
+        for mode in ("plain100", "xm100", "fade100", "mix100", "seq100", "f30100", "100", "rel1000"):
             with self.assertRaises(S.StageError, msg=mode):
                 self.stage(mode)
 

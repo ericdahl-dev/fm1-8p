@@ -14,7 +14,7 @@
 # (the ring, the JX-8P's X-MOD) never played: mix with osc2 a pulse too and osc1 modulated by it at depth 1,
 # at resonance 100, played by the running sequencer, the dearest setting measured. It is over the limit
 # today and has its own ceiling instead (tools/gate_cpu_records.py CEILINGS), which only comes down; and
-# "rel100", "off100", "mix100" and "seq100": those rows at resonance 100, inside the handover, where every
+# "rel100" and "off100": those rows at resonance 100, inside the handover, where every
 # voice works out both tops of the cutoff range (their own rows play 700). Device ~= emu x
 # 1.08 (FM-1, 2026-11-12). Each mode also runs as MODE-hn, the high-note row (#269), unpadded: the CPU
 # test's chord set to notes 115, 117, 119, 121, 122..125, where the oscillators and the filter cost most.
@@ -74,7 +74,7 @@ mkdir -p "$OUT" || exit 2
 OUT=$(cd "$OUT" && pwd -P)
 
 # stage MODE BYTES DIR: a copy of TREE in DIR whose step F plays MODE (plain, sync, xmod, ring, ui, seq, fade, rel, off, mix,
-# xm, rel100, off100, mix100, seq100, or a factory tone, f1..f32; MODE-hn: its high-note row, the chord at notes 115..125), with BYTES of never-run code ahead of the
+# xm, rel100, off100, or a factory tone, f1..f32; MODE-hn: its high-note row, the chord at notes 115..125), with BYTES of never-run code ahead of the
 # engine (0: none). The edits: tools/gate_stage.py (each line exactly once; macOS's sed can't run them).
 stage() {
     rm -rf "$3" && mkdir -p "$3" && cp -R "$TREE/." "$3/" && rm -rf "$3/build" || return 1
@@ -84,11 +84,11 @@ stage() {
 # run MODE BYTES: one emulator run (MODE may end in -hn) at that layout, its record (tools/gate_cpu_records.py,
 # read from fm1-emu's own log) into OUT/MODE@BYTES.json and its row into OUT/MODE@BYTES.row ("MODE@BYTES
 # 8 = x %  U = x %  F = x %  N overruns  code N B"); on stdout only why there is none.
-# MODE ui is plain with a page of the UI redrawing every frame (emu-ui, firmware/fm1_8p_cpu_ui); seq, seq100
+# MODE ui is plain with a page of the UI redrawing every frame (emu-ui, firmware/fm1_8p_cpu_ui); seq
 # and xm are played by the running sequencer (emu-seq, firmware/fm1_8p_cpu_seq).
 run() {
     t=$1@$2; d=$OUT/$t; cmd=emu; [ "${1%-hn}" = ui ] && cmd=emu-ui
-    case ${1%-hn} in seq|seq100|xm) cmd=emu-seq ;; esac
+    case ${1%-hn} in seq|xm) cmd=emu-seq ;; esac
     rm -f "$d.row" "$d.json"
     if [ "${GATE_CPU_PREPARE_ONLY:-0}" = 1 ]; then stage "$1" "$2" "$d/src"; return; fi
     stage "$1" "$2" "$d/src" || { failed "$1" "$2" "$t: stage failed (see above)"; return 1; }
@@ -115,10 +115,10 @@ bg() {
     run "$R" "$N" & pids="$pids $!"
 }
 rows=
-for m in plain sync xmod ring ui seq fade rel off mix f30 xm rel100 off100 mix100 seq100; do
+for m in plain sync xmod ring ui seq fade rel off mix f30 xm rel100 off100; do
     case $m in
         ui) [ -d "$TREE/firmware/fm1_8p_cpu_ui" ] || { printf '%-10s n/a (no firmware/fm1_8p_cpu_ui in this tree)\n' ui; continue; } ;;
-        seq|seq100) [ -d "$TREE/firmware/fm1_8p_cpu_seq" ] || { printf '%-10s n/a (no firmware/fm1_8p_cpu_seq in this tree)\n' $m; continue; } ;;
+        seq) [ -d "$TREE/firmware/fm1_8p_cpu_seq" ] || { printf '%-10s n/a (no firmware/fm1_8p_cpu_seq in this tree)\n' seq; continue; } ;;
         xm) [ -d "$TREE/firmware/fm1_8p_cpu_seq" ] || { printf '%-10s n/a (no firmware/fm1_8p_cpu_seq in this tree)\n' xm; continue; }
             grep -qs 'FM_PARAM_OSC_XMOD' "$TREE/engine/fm1_8p_params.h" "$TREE/engine/fm1_8p.h" || { printf '%-10s n/a (no FM_PARAM_OSC_XMOD in this tree)\n' xm; continue; } ;;
         fade) grep -q '^    t->fade = 0;$' "$TREE/firmware/cpu_test.c" || { printf '%-10s n/a (no fade patch switch in this tree)\n' fade; continue; } ;;
