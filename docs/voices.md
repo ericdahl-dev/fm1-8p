@@ -111,8 +111,9 @@ a voice of its own to end in. It is off unless the host asks: the FM-1 does
   plays on, and the second note starts at once from the level it cuts, so
   neither clicks.
 - **The same key again** takes its tail back from the spare voice, as a key
-  struck again always does. The one exception: with every other voice held, the
-  note steals a held voice and the tail ends beside it.
+  struck again always does. Two exceptions: with every other voice held, the
+  note steals a held voice and the tail ends beside it; and a
+  tail that fades because the patch changed (below) is not taken back.
 - **Who gets it** is decided by the patch's settings alone, when the note
   starts, never by a measured load, so the module, a render and the gate play
   alike. Sync and cross-mod cost too much for one voice more: no tail is
@@ -121,7 +122,8 @@ a voice of its own to end in. It is off unless the host asks: the FM-1 does
   patch is one of those at a render while a tail plays, the tail fades with the
   gate's time constant (0.6 ms).
 - **Level:** each voice stays at `1 / voice_count`, so nothing changes until a
-  release would have been cut.
+  release would have been cut. A full chord and a tail, all in phase at the
+  loudest, can reach the soft clip, as 5 voices at that level would.
 - No note is ever given to the spare voice, unison leaves it out, and it isn't
   in `voice_count`. It does follow the bend, the controls and CC 120, and
   `fm_engine_active_voices()` counts it, so a caller doesn't stop under a tail.

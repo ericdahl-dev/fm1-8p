@@ -113,6 +113,8 @@ TT_TEST(a_saved_tail_follows_the_controls_like_any_voice)
     spv_set(FM_PARAM_FILTER_CUTOFF_CENTS, 6000);
     TT_CHECK_EQ(spv_run(30), 0);
     fm_engine_controller(&spv_a, 64, 127), fm_engine_controller(&spv_b, 64, 127);
+    spv_off(72); /* held by the pedal, then let go with it */
+    TT_CHECK_EQ(spv_run(10), 0);
     fm_engine_controller(&spv_a, 64, 0), fm_engine_controller(&spv_b, 64, 0);
     TT_CHECK_EQ(spv_run(10), 0);
     spv_set(FM_PARAM_VOICE_MODE, FM_VOICE_MODE_UNISON); /* no note: every voice ends at its pitch */
