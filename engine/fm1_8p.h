@@ -184,7 +184,8 @@ void fm_engine_controller(fm_engine *e, uint8_t controller, uint8_t value);
  * settings that glide (setting_glide, #146) are at the new patch's values
  * from the next note or render on, so its first note does not start on the
  * way from the last patch's, or from the power-on values (#509); with a
- * voice sounding they glide there. A param set alone, a knob
+ * voice sounding they glide there. (DCO-2's level under a mix envelope still
+ * moves there over the note's first 16 samples.) A param set alone, a knob
  * turned, does not call it: an idle voice's envelopes then carry on, as
  * PG-8X's do through a parameter change (#396).
  */

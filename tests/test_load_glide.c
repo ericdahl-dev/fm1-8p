@@ -31,33 +31,43 @@ static void lg_load(uint32_t t, int glide, int call)
     if (call == LG_CALL_LAST) fm_engine_patch_loaded(&lg_eng);
 }
 
-/* 1. a fresh engine, a tone loaded, its first note at once: as with the glide off, the call before the params or
- * after them. Without the call the note starts on the way from the power-on values, as PG-8X's renders do */
+/* a fresh engine, tone t loaded, `wait` frames rendered, then its first note into lg_buf[n] */
+static void lg_first_note(uint32_t t, int unison, uint32_t wait, int glide, int call, int n)
+{
+    fm_engine_init(&lg_eng, LG_RATE, 4);
+    lg_load(t, glide, call);
+    if (unison) fm_engine_set_param(&lg_eng, FM_PARAM_VOICE_MODE, FM_VOICE_MODE_UNISON);
+    fm_engine_render(&lg_eng, lg_buf[n], wait);
+    fm_engine_note_on(&lg_eng, 60, 100);
+    fm_engine_render(&lg_eng, lg_buf[n], LG_LEN);
+}
+
+/* 1. a fresh engine, a tone loaded, its first note at once or 5 ms on (the FM-1 renders all the time): as with the
+ * glide off, the call before the params or after them, poly and unison. Without the call the note starts on the way
+ * from the power-on values, as PG-8X's renders do */
 TT_TEST(the_first_note_after_a_load_starts_at_the_patchs_own_settings)
 {
-    uint32_t t, gliding = 0;
-    int call;
-    for (t = 0; t < PATCH_COUNT; t++) {
-        fm_engine_init(&lg_eng, LG_RATE, 4);
-        lg_load(t, 0, LG_CALL_FIRST);
-        fm_engine_note_on(&lg_eng, 60, 100);
-        fm_engine_render(&lg_eng, lg_buf[0], LG_LEN);
-        for (call = LG_NO_CALL; call <= LG_CALL_LAST; call++) {
-            int same;
-            fm_engine_init(&lg_eng, LG_RATE, 4);
-            lg_load(t, 1, call);
-            fm_engine_note_on(&lg_eng, 60, 100);
-            fm_engine_render(&lg_eng, lg_buf[1], LG_LEN);
-            same = memcmp(lg_buf[0], lg_buf[1], sizeof lg_buf[0]) == 0;
-            if (call == LG_NO_CALL) gliding += !same;
-            else {
-                if (!same) printf("    F%u, the call %s the params: its first note still glides\n", (unsigned)t + 1,
-                                  call == LG_CALL_FIRST ? "before" : "after");
-                TT_CHECK(same);
+    uint32_t t, w, gliding = 0;
+    int unison, call;
+    for (unison = 0; unison < 2; unison++)
+        for (w = 0; w < 2; w++)
+            for (t = 0; t < PATCH_COUNT; t++) {
+                lg_first_note(t, unison, w * LG_MS(5), 0, LG_CALL_FIRST, 0);
+                for (call = LG_NO_CALL; call <= LG_CALL_LAST; call++) {
+                    int same;
+                    lg_first_note(t, unison, w * LG_MS(5), 1, call, 1);
+                    same = memcmp(lg_buf[0], lg_buf[1], sizeof lg_buf[0]) == 0;
+                    if (call == LG_NO_CALL) gliding += !same;
+                    else {
+                        if (!same)
+                            printf("    F%u%s, the call %s the params, %u ms on: its first note still glides\n",
+                                   (unsigned)t + 1, unison ? " unison" : "",
+                                   call == LG_CALL_FIRST ? "before" : "after", (unsigned)w * 5);
+                        TT_CHECK(same);
+                    }
+                }
             }
-        }
-    }
-    TT_CHECK_EQ(gliding, PATCH_COUNT);
+    TT_CHECK_EQ(gliding, 4 * PATCH_COUNT);
 }
 
 /* 2. the last patch's note over, then a load and a note at once: as with the glide off. Every factory tone

@@ -257,7 +257,8 @@ static int32_t level_gain(const fm_engine *e, int32_t permille)
  * automation: VCA LEVEL 15.9 ms, MIX DCO-2 16.7 / 15.7, VCF FREQ 16.4 /
  * 15.9, VCF ENV, KEY and RES alike, the LFO depth about 20). From init
  * they start at PG-8X's power-on values, so a patch set before the first
- * render glides in from them, as PG-8X's renders start.
+ * render glides in from them, as PG-8X's renders start, unless the load's call
+ * lands them (glide_land, #509).
  */
 static const uint8_t glide_id[FM_GLIDE_SETTINGS] = {
     FM_PARAM_OSC1_LEVEL, FM_PARAM_OSC2_LEVEL, FM_PARAM_FILTER_CUTOFF_CENTS,
