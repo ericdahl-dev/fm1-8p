@@ -71,11 +71,13 @@ typedef struct {
     int32_t pw_mod;    /* pulse width modulation (LFO), Q0.32 of a cycle */
     uint32_t noise;    /* xorshift32 state, never 0 */
     uint8_t wave[2];   /* fm_wave */
-    uint8_t sync;      /* 1: osc2 restarts with every cycle of osc1 */
+    uint8_t sync;      /* 1: osc2 restarts with every cycle of osc1: SYNC set, and osc2 not noise (#498) */
     uint8_t sync_pend; /* a restart's correction is due on the next osc2 sample */
     uint8_t recip0_sh;
-    uint8_t special;   /* sync or cross-mod on */
-    uint8_t only1;     /* osc1 at full, osc2 at 0, nothing special: the fast path */
+    uint8_t special;   /* sync acting, cross-mod on, or a ring that is heard */
+    unsigned only1 : 1; /* osc1 at full, osc2 at 0, nothing special: the fast path */
+    unsigned sync_set : 1; /* SYNC as set (fm_osc_pair_set_sync); one byte with only1, for the RAM
+                            * budget: write the pair from one context only (the FM-1's audio interrupt) */
     uint8_t ring;      /* 1: osc2 times osc1, the JX-8P's SYNC 2 and X-MOD */
     int32_t sync_after; /* polyBLEP terms due on osc2's sample after a restart, Q8.24 */
     int64_t dc_sum;    /* synced: the pair's samples so far in this osc1 cycle, Q8.24 */
@@ -131,7 +133,9 @@ void fm_osc_pair_set_pitch(fm_osc_pair *p, int32_t pitch, uint32_t sample_rate);
 /*
  * Hard sync: with `on`, osc2's phase restarts each time osc1 starts a
  * cycle, at the point within the sample where osc1 wrapped, so the pair
- * sounds at osc1's pitch with osc2's tuning shaping the tone.
+ * sounds at osc1's pitch with osc2's tuning shaping the tone. It does nothing
+ * while osc2 plays noise, as on PG-8X 2.0.13 (#498); the setting is kept, and
+ * acts again when osc2 leaves noise.
  */
 void fm_osc_pair_set_sync(fm_osc_pair *p, uint8_t on);
 /*
