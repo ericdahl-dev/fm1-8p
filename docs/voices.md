@@ -123,8 +123,10 @@ a voice of its own to end in. It is off unless the host asks: the FM-1 does
   patch can save tails low down and not at the top.
 - **If that changes while a tail plays** (a patch load, a control, a high key),
   the spare voice stops before the next sample. A ramp takes the tail's last
-  sample down to 0, by 1/32 of what is left each sample (0.7 ms at 44.1 kHz),
-  so there is no click and no block with five costly voices.
+  sample down to 0, by 1/32 of what is left each sample (a time constant of
+  0.7 ms at 44.1 kHz, gone within 535 samples), so there is no click and no
+  block with five costly voices. No tail is saved until the ramp ends. Turning
+  the spare voice off ends its tail the same way.
 - **Level:** each voice stays at `1 / voice_count`, so nothing changes until a
   release would have been cut. A full chord and a tail, all in phase at the
   loudest, can reach the soft clip, as 5 voices at that level would.

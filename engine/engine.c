@@ -70,16 +70,20 @@ static int sounding_short(const fm_engine *e)
     return 0;
 }
 
-/* Before a render: a patch or a key that bars the spare voice while it plays a tail ends the tail now, since not one
- * block has the time for five such voices. Here and not as a setting changes, so a load that only passes through
- * such a patch keeps the tail. Its last sample ramps to 0 (add_cut), so there is no click. */
-static void spare_check(fm_engine *e)
+/* The spare voice stops here; a tail's last sample ramps to 0 (add_cut), so there is no click. */
+static void end_tail(fm_engine *e)
 {
     fm_voice *spare = &e->voices[e->voice_count];
-    if (e->spare && fm_voice_active(spare) && (spare_barred(e) || sounding_short(e))) {
-        e->cut += e->last[e->voice_count];
-        fm_voice_silence(spare);
-    }
+    if (fm_voice_active(spare)) e->cut += e->last[e->voice_count];
+    fm_voice_silence(spare);
+}
+
+/* Before a render: a patch or a key that bars the spare voice while it plays a tail ends the tail now, since not one
+ * block has the time for five such voices. Here and not as a setting changes, so a load that only passes through
+ * such a patch keeps the tail. */
+static void spare_check(fm_engine *e)
+{
+    if (e->spare && fm_voice_active(&e->voices[e->voice_count]) && (spare_barred(e) || sounding_short(e))) end_tail(e);
 }
 
 /* Pitch of voice `i` playing `note`, Q16.16 semitones: the note, the
@@ -809,7 +813,7 @@ fm_status fm_engine_set_spare_voice(fm_engine *e, uint8_t on)
 {
     if (!e || on > 1 || (on && e->voice_count >= FM_MAX_VOICES))
         return FM_ERR_ARG;
-    if (e->spare) fm_voice_silence(&e->voices[e->voice_count]); /* its tail ends with it */
+    if (e->spare) end_tail(e);
     if (on) fm_voice_take_filter(&e->voices[e->voice_count], &e->voices[0]); /* the patch's, set while it was off */
     e->spare = on;
     return FM_OK;
@@ -1038,8 +1042,8 @@ static void save_tail(fm_engine *e, fm_voice *v, uint8_t note)
 {
     fm_voice *spare = &e->voices[e->voice_count];
     uint8_t i = (uint8_t)(v - e->voices);
-    if (!e->spare || spare_barred(e) || fm_voice_holding(v) > FM_VOICE_RELEASING)
-        return; /* (a held note is stolen, as ever) */
+    if (!e->spare || e->cut || spare_barred(e) || fm_voice_holding(v) > FM_VOICE_RELEASING)
+        return; /* (a held note is stolen, as ever; and a ramp is a voice's worth of the mix until it ends) */
     if (release_short(e, fm_env_key_scale(&e->amp_set, note)) || sounding_short(e)) return;
     if (!fm_voice_plays(spare, note) && (!fm_voice_active(v) || fm_voice_active(spare))) return;
     swap_bytes(v, spare, sizeof *v);
@@ -1210,7 +1214,8 @@ void fm_engine_patch_loaded(fm_engine *e)
  * chorus, into e->mix and, when the chorus is on, e->mix_right (*right; NULL when it is off: both sides from
  * e->mix). Returns its frames, at most FM_MIX_FRAMES; the caller plays them, then calls advance_ticks.
  */
-/* The ramp a cut tail ends in, added to the mix: about 0.7 ms down, with no oscillator or filter */
+/* The ramp a cut tail ends in, added to the mix, with no oscillator or filter: 1/32 of what is left a sample, so at
+ * most some 535 samples from the loudest voice */
 static void add_cut(fm_engine *e, uint32_t n)
 {
     uint32_t i;

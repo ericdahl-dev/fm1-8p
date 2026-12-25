@@ -258,8 +258,9 @@ TT_TEST(a_saved_tail_is_gone_before_a_barred_patch_plays)
 
 /* The largest step, sample to sample, that cutting the tail adds to the output, in 5 ms: against five voices, whose fifth
  * plays the tail on. The release falls to 49 ms, which bars the spare voice and leaves the tail's sound as it is. `ms`
- * are played between the note that saves the tail and the cut. `tail`: the tail's largest sample meanwhile. */
-static void spv_cut_step(uint32_t ms, int32_t *step, int32_t *tail)
+ * are played between the note that saves the tail and the cut. `off`: the host turns the spare voice off instead.
+ * `tail`: the tail's largest sample meanwhile. */
+static void spv_cut_step(uint32_t ms, int off, int32_t *step, int32_t *tail)
 {
     int32_t d, was = 0;
     uint32_t i;
@@ -268,7 +269,8 @@ static void spv_cut_step(uint32_t ms, int32_t *step, int32_t *tail)
     spv_chord();
     spv_on(72);
     TT_CHECK_EQ(spv_run(ms), 0);
-    spv_set(FM_PARAM_AMP_RELEASE_MS, 49);
+    if (off) TT_CHECK_EQ(fm_engine_set_spare_voice(&spv_a, 0), FM_OK);
+    else spv_set(FM_PARAM_AMP_RELEASE_MS, 49);
     *step = *tail = 0;
     for (i = 0; i < SPV_RATE / 200; i++) {
         spv_b.mix_gain = spv_a.mix_gain;
@@ -290,7 +292,7 @@ TT_TEST(a_cut_tail_ends_without_a_step)
     uint32_t ms;
     for (ms = 1; ms < 12; ms++) {
         int32_t step, tail;
-        spv_cut_step(ms, &step, &tail);
+        spv_cut_step(ms, 0, &step, &tail);
         TT_CHECK(tail > 500);
         TT_CHECK(step < tail / 8);
     }
@@ -300,9 +302,42 @@ TT_TEST(a_cut_tail_ends_without_a_step)
 TT_TEST(a_tail_cut_as_it_is_saved_ends_without_a_step)
 {
     int32_t step, tail;
-    spv_cut_step(0, &step, &tail);
+    spv_cut_step(0, 0, &step, &tail);
     TT_CHECK(tail > 500);
     TT_CHECK(step < tail / 8);
+}
+
+/* turned off by the host under a tail: the same ramp */
+TT_TEST(the_spare_voice_turned_off_ends_its_tail_without_a_step)
+{
+    uint32_t ms;
+    for (ms = 1; ms < 12; ms++) {
+        int32_t step, tail;
+        spv_cut_step(ms, 1, &step, &tail);
+        TT_CHECK(tail > 500);
+        TT_CHECK(step < tail / 8);
+    }
+}
+
+/* no tail is saved while the last one's ramp runs, so the mix never holds more than one voice's worth past the four */
+TT_TEST(no_tail_is_saved_under_a_ramp)
+{
+    spv_init(&spv_a, 4, 1);
+    spv_init(&spv_b, 4, 1);
+    spv_chord();
+    spv_on(72);
+    TT_CHECK_EQ(spv_run(1), 0);
+    spv_set(FM_PARAM_AMP_RELEASE_MS, 49);
+    fm_engine_render(&spv_a, spv_out_a, 1);
+    fm_engine_render(&spv_b, spv_out_b, 1);
+    spv_set(FM_PARAM_AMP_RELEASE_MS, 2000);
+    spv_off(61);
+    spv_on(74);
+    TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 4);
+    TT_CHECK_EQ(spv_run(20), 0); /* the ramp is over */
+    spv_off(62);
+    spv_on(75);
+    TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 5);
 }
 
 /* Amp key follow shortens a release up the keyboard: at 1000 per mille a 1000 ms one is under 50 ms from note 88 on. The
@@ -461,6 +496,8 @@ static void run_spare_tests(void)
     TT_RUN(a_saved_tail_is_gone_before_a_barred_patch_plays);
     TT_RUN(a_cut_tail_ends_without_a_step);
     TT_RUN(a_tail_cut_as_it_is_saved_ends_without_a_step);
+    TT_RUN(the_spare_voice_turned_off_ends_its_tail_without_a_step);
+    TT_RUN(no_tail_is_saved_under_a_ramp);
     TT_RUN(all_sound_off_ends_a_cut_tails_ramp);
     TT_RUN(a_key_whose_release_is_short_saves_no_tail);
     TT_RUN(a_key_whose_release_is_short_ends_a_saved_tail);

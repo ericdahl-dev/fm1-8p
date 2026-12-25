@@ -796,7 +796,9 @@ on a held C3 saw (level, L/R correlation and sweep rate).
   `FM_RENDER_ADD_TAIL` frames: the source lowpass holds one sample, the
   chorus's taps reach back less than its 1024-frame line, and its 1-poles
   step at least one unit toward 0. At
-  worst that is about 210 frames at 48 kHz and 820 at 192 kHz.
+  worst that is about 210 frames at 48 kHz and 820 at 192 kHz. A tail cut in
+  the spare voice ramps down for up to 535 frames after its voice stops: 1355 in
+  all, still inside.
 - All state lives in the caller-owned `fm_engine` struct; the engine has no
   globals other than `const` tables, and allocates nothing.
 - On the device, `fm_engine_render` runs in the audio interrupt, which has
