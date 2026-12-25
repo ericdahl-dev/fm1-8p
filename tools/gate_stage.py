@@ -4,9 +4,10 @@
 each edit's line must be there exactly once, or it stops (a second match edited quietly would time
 another patch). Standard library only.
 
-usage: gate_stage.py DIR MODE BYTES PAD      (DIR: the copy; MODE: plain, sync, xmod, ring, ui, seq, fade, rel, off, mix or
-                                             a factory tone, f1..f32, each maybe -hn; BYTES: never-run code
-                                             ahead of the engine, 0 none; PAD: tools/gate_pad.c)
+usage: gate_stage.py DIR MODE BYTES PAD      (DIR: the copy; MODE: plain, sync, xmod, ring, ui, seq, fade, rel, off, mix, xm,
+                                             rel100, off100, mix100, seq100 or a factory tone, f1..f32, each
+                                             maybe -hn; BYTES: never-run code ahead of the engine, 0 none;
+                                             PAD: tools/gate_pad.c)
 """
 import os
 import re
@@ -28,6 +29,15 @@ ADD = {"plain": [], "ui": [], "fade": [],
        "mix": ["    {FM_PARAM_OSC_SYNC, 1},", "    {FM_PARAM_OSC_RING, 1},",
                "    {FM_PARAM_OSC2_LEVEL, 0},", "    {FM_PARAM_OSC_MIX_ENV, 1000},"]}
 ADD["off"] = ADD["mix"]                                                  # (off: mix, all four let go together)
+# The handover's resonance (#168, 90..112: a voice works out both tops of the cutoff range), after a row's
+# other params: a later line of the patch wins over step F's own 700
+RES100 = "    {FM_PARAM_FILTER_RESONANCE, 100},"
+# Rows that run again at that resonance, as ROW100 (#530): the dearest of the rows at 700
+AT_100 = ("rel", "off", "mix", "seq")
+# (xm: real cross-mod (XM AMT, #530; "xmod" above is the ring, the JX-8P's X-MOD, and keeps its name for the
+# rows' history): mix, with osc2 a pulse too and osc1 modulated by it, at depth 1 and the handover's
+# resonance, the dearest setting measured. gate_cpu.sh plays it with the running sequencer, as seq.)
+ADD["xm"] = ADD["mix"] + ["    {FM_PARAM_OSC2_WAVE, FM_WAVE_PULSE},", "    {FM_PARAM_OSC_XMOD, 1},", RES100]
 # The fade row (#168): plain, with step F's patch at the fade's resonance (cpu_test_use_fade_patch), so F times
 # the top's fade to the input, which F's own resonance (700) no longer reaches
 FADE_ON = "    t->fade = 1;                              /* the fade row (#168) */"
@@ -85,6 +95,9 @@ def _once(text, pattern, what, repl):
 def stage(d, mode, nbytes, pad):
     """Edits the tree copy `d` for `mode` at `nbytes` of dead code (see the module's usage)."""
     base = mode[:-3] if mode.endswith("-hn") else mode
+    add = []
+    if base.endswith("100") and base[:-3] in AT_100:
+        base, add = base[:-3], [RES100]
     tone = re.fullmatch(r"f(\d+)", base)
     if base not in ADD and not tone:
         raise StageError(f"gate_cpu: {mode}: not a row")
@@ -104,10 +117,10 @@ def stage(d, mode, nbytes, pad):
         if a < 0:
             raise StageError("gate_cpu: step F's patch not found")
         s = s[:a] + _tone(d, int(tone.group(1))) + s[s.index("};\n", a):]
-    elif ADD[base]:
+    elif ADD[base] + add:
         # step F's highpass line, whatever its step (1 before #136, the bass boost after): the params after it
         s = _once(s, r"^    \{FM_PARAM_HIGHPASS_STEP, [A-Z0-9_]*\},$", "step F's patch",
-                  lambda m: "\n".join([m.group(0)] + ADD[base]))
+                  lambda m: "\n".join([m.group(0)] + ADD[base] + add))
     _write(t, s)
     if nbytes > 0:
         p = _once(_read(pad), r'"\.space [0-9]*"', "the pad's .space", lambda m: f'".space {nbytes}"')

@@ -181,6 +181,71 @@ class RowTest(unittest.TestCase):
             C.row_record("plain", self.LAYS, 3, "64,8")
 
 
+class CeilingTest(unittest.TestCase):
+    """A row with its own ceiling (#530: real cross-mod runs over the limit today): judged by the ceiling, and
+    it says so on every run; every other row keeps the limit."""
+
+    LAYS = [lay("0", 77.0, row="xm"), lay("1024", 78.0, row="xm"), lay("2048", 79.0, row="xm")]
+    XM = "xm         8 = 14.5 %   U = 23.9 %   F = 78.0 % (77.0..79.0, spread 2.0, 3 layouts)    0 overruns code 1000 B"
+
+    def setUp(self):
+        from unittest import mock
+        p = mock.patch.dict(C.CEILINGS, {"xm": 78.0}, clear=True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_a_mean_at_its_ceiling_passes_and_says_it_is_over_the_limit(self):
+        r, lines = C.row_record("xm", self.LAYS, 3, "64.8")
+        self.assertEqual(r["status"], "pass")
+        self.assertEqual(lines, [self.XM, "xm: F mean 78.0 % over the limit 64.8 %, held to its own ceiling "
+                                          "78.0 % (#530)"])
+        self.assertEqual((r["value"]["limit"], r["value"]["ceiling"]), (64.8, 78.0))
+
+    def test_a_mean_over_its_ceiling_fails(self):
+        lays = [lay("0", 77.0, row="xm"), lay("1024", 78.0, row="xm"), lay("2048", 79.3, row="xm")]
+        r, lines = C.row_record("xm", lays, 3, "64.8")
+        self.assertEqual(r["status"], "fail")
+        self.assertEqual(lines[1], "xm: F mean 78.1 % over its own ceiling 78.0 % (the limit is 64.8 %; #530)")
+
+    def test_under_the_limit_its_ceiling_can_go(self):
+        lays = [lay("0", 60.0, row="xm"), lay("1024", 61.0, row="xm")]
+        r, lines = C.row_record("xm", lays, 2, "64.8")
+        self.assertEqual(r["status"], "pass")
+        self.assertEqual(lines[1], "xm: F mean 60.5 % is under the limit 64.8 %: its ceiling 78.0 % can go (#530)")
+
+    def test_another_row_keeps_the_limit(self):
+        lays = [lay("0", 77.0, row="xm-hn"), lay("1024", 78.0, row="xm-hn")]
+        r, lines = C.row_record("xm-hn", lays, 2, "64.8")
+        self.assertEqual(r["status"], "fail")
+        self.assertEqual(lines[1], "xm-hn: F mean 77.5 % over the limit 64.8 %")
+        self.assertNotIn("ceiling", r["value"])
+
+    def test_a_row_past_its_ceiling_makes_the_run_exit_1(self):
+        import contextlib
+        import io
+        import shutil
+        import tempfile
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        for n, f in (("0", 78.0), ("1024", 78.4)):
+            with open(os.path.join(d, f"xm@{n}.json"), "w") as fh:
+                fh.write(C.G.line(lay(n, f, row="xm")) + "\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(C.main(["x", "rows", d, "64.8", "0 1024", "xm"]), 1)
+            C.CEILINGS["xm"] = 78.2
+            self.assertEqual(C.main(["x", "rows", d, "64.8", "0 1024", "xm"]), 0)
+
+
+class TheCeilingsTest(unittest.TestCase):
+    """The ceilings in the tree: only real cross-mod's two rows, each over the default limit (one under it is
+    no ceiling: the row passes the limit, and the entry goes)."""
+
+    def test_only_the_cross_mod_rows_have_one(self):
+        self.assertEqual(sorted(C.CEILINGS), ["xm", "xm-hn"])
+        for row, c in C.CEILINGS.items():
+            self.assertGreater(c, 64.8, row)
+
+
 class RowsCommandTest(unittest.TestCase):
     """gate_cpu.sh's `rows` call: its exit is the verdict's; what it can't judge is 2, never a traceback's 1."""
 

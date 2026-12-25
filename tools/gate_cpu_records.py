@@ -82,11 +82,21 @@ def _limit(text):
     return x
 
 
+# A row's own ceiling (% of a block, F's mean), in place of the limit: for a row that is over the limit today
+# and is in the gate all the same, so that its cost is seen and cannot rise unnoticed. Not a pass mark: the
+# row says on every run that it is over the limit. Each figure is the row's F mean when it went in, to be
+# LOWERED as the cost falls and taken out once the row is under the limit; never raised to let a change in.
+#   xm, xm-hn: real cross-mod (XM AMT; #530). Main 1a93e67, fm1-emu strict, 4 layouts: 78.0 and 80.4.
+CEILINGS = {"xm": 78.0, "xm-hn": 80.4}
+
+
 def row_record(row, layouts, n_all, limit):
     """`row` over its layout records (in GATE_CPU_LAYOUTS' order, `n_all` of them asked for): (its record,
     the lines gate_cpu.sh prints for it). Its 8, U and F are their means over the layouts that passed, F
     with its range; overruns summed, the code size the first layout's. A fail when F's mean is over `limit`
-    (% of a block); a layout over it only adds a warning line. An error when a layout has no figures."""
+    (% of a block); a layout over it only adds a warning line. A row with its own ceiling (CEILINGS) fails
+    over that instead, and says where it stands against the limit either way. An error when a layout has no
+    figures."""
     lim = _limit(limit)
     got = [r for r in layouts if r["status"] == "pass"]
     n = len(got)
@@ -113,7 +123,19 @@ def row_record(row, layouts, n_all, limit):
     lines = [f"{row:<10} 8 = {e / n:4.1f} %   U = {u / n:4.1f} %   F = {m:4.1f} % ({lo:.1f}..{hi:.1f}, "
              f"spread {hi - lo:.1f}, {n} layouts)    {ov} overruns code {code} B"]
     status = "pass"
-    if m > lim:
+    ceiling = CEILINGS.get(row)
+    if ceiling is not None:
+        value["ceiling"] = ceiling
+        if m > ceiling:
+            status = "fail"
+            lines.append(f"{row}: F mean {m:.1f} % over its own ceiling {ceiling:.1f} % (the limit is {lim:.1f} %; #530)")
+        elif m > lim:
+            lines.append(f"{row}: F mean {m:.1f} % over the limit {lim:.1f} %, held to its own ceiling "
+                         f"{ceiling:.1f} % (#530)")
+        else:
+            lines.append(f"{row}: F mean {m:.1f} % is under the limit {lim:.1f} %: its ceiling {ceiling:.1f} % "
+                         "can go (#530)")
+    elif m > lim:
         status = "fail"
         lines.append(f"{row}: F mean {m:.1f} % over the limit {lim:.1f} %")
     elif hi > lim:
