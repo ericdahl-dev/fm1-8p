@@ -155,6 +155,53 @@ TT_TEST(vfilter_at_rest_means_set_to_its_settings)
     TT_CHECK(fm_vfilter_at_rest(f));
 }
 
+/* fm_vfilter_block, as the render calls it: a run of up to 16 samples that ends at the next control point
+ * or before it, the settings updated at each control point. The cadence moves on by the run's samples, so
+ * the control points fall every 16 samples however the runs are cut, and the samples are those of the
+ * filter a sample at a time with the same updates. */
+TT_TEST(vfilter_block_moves_the_cadence_by_its_samples)
+{
+    static fm_vfilter blk, one;
+    int32_t x[16], want[16];
+    uint32_t seed = 7u, at = 0, n, i, runs = 0, points = 0, short_runs = 0;
+    int same = 1, on_time = 1;
+    fm_vfilter_reset(&blk, fm_filter_rate_cents(VF_RATE));
+    fm_vfilter_set_resonance(&blk, 400);
+    one = blk;
+    while (at < 2000u) {
+        uint32_t left = fm_vfilter_phase(&blk);
+        if (!left) { /* a control point: the cutoff moves, as the voice's envelope moves it */
+            int32_t mod = -(int32_t)(3000u + (at * 37u) % 4000u);
+            on_time &= at % FM_VFILTER_CTRL_SAMPLES == 0;
+            fm_vfilter_update(&blk, mod);
+            points++;
+            left = FM_VFILTER_CTRL_SAMPLES;
+        }
+        seed = seed * 1103515245u + 12345u;
+        n = 1u + (seed >> 16) % left; /* 1 to the samples left before the next control point */
+        short_runs += n < left;
+        for (i = 0; i < n; i++) {
+            seed = seed * 1103515245u + 12345u;
+            x[i] = (int32_t)seed >> 7;
+            if (fm_vfilter_due(&one)) { /* the same, a sample at a time */
+                same &= (at + i) % FM_VFILTER_CTRL_SAMPLES == 0;
+                fm_vfilter_update(&one, -(int32_t)(3000u + ((at + i) * 37u) % 4000u));
+            }
+            want[i] = fm_vfilter_run(&one, x[i]);
+        }
+        fm_vfilter_block(&blk, x, n);
+        for (i = 0; i < n; i++) same &= x[i] == want[i];
+        same &= fm_vfilter_phase(&blk) == fm_vfilter_phase(&one);
+        same &= memcmp(fm_vfilter_filter(&blk), fm_vfilter_filter(&one), sizeof(fm_filter)) == 0;
+        at += n;
+        runs++;
+    }
+    TT_CHECK(same);
+    TT_CHECK(on_time);
+    TT_CHECK_EQ(points, (at + FM_VFILTER_CTRL_SAMPLES - 1) / FM_VFILTER_CTRL_SAMPLES);
+    TT_CHECK(short_runs > 100u && runs > points); /* runs that stop short of the control point too */
+}
+
 /* 9. Resonance takes effect at once, as on the filter itself; the
  * highpass on makes the filter no wire, and off a wire again. */
 TT_TEST(vfilter_resonance_and_highpass_pass_through)
@@ -281,6 +328,7 @@ static void run_vfilter_tests(void)
     TT_RUN(vfilter_control_points_every_16_samples);
     TT_RUN(vfilter_pass_keeps_the_last_sample_for_closing);
     TT_RUN(vfilter_at_rest_means_set_to_its_settings);
+    TT_RUN(vfilter_block_moves_the_cadence_by_its_samples);
     TT_RUN(vfilter_resonance_and_highpass_pass_through);
     TT_RUN(vfilter_clear_drops_the_state_keeps_the_settings);
     TT_RUN(vfilter_key_track_range_fits_16_bits);
