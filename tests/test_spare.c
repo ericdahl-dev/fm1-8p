@@ -287,7 +287,7 @@ TT_TEST(a_resonance_gliding_over_the_handover_ends_a_saved_tail)
     spv_tail_through(0, 0, 700, 1); /* set at once, never inside */
 }
 
-/* two pulses with the ring and a still mix: a glide of either level moves it as the envelope would, one of the cutoff doesn't */
+/* a pulse with the ring and a still mix: a glide of either level moves it as the envelope would, one of the cutoff doesn't */
 TT_TEST(a_level_gliding_under_the_dearest_waves_ends_a_saved_tail)
 {
     static const struct { uint16_t id; int spare; } c[] = {
@@ -366,6 +366,76 @@ TT_TEST(a_saved_tail_is_gone_before_a_barred_patch_plays)
         fm_engine_render(&spv_a, spv_out_a, 1);
         TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 4);
     }
+}
+
+/* A patch load as the FM-1 does it, the glide on and every setting at once, under a saved tail and three held keys. No
+ * AMP_LEVEL: its glide moves the mix gain within a block, where spv_run's five voices take four's only at the start. */
+static void spv_load(int32_t sync, int32_t wave, int32_t resonance)
+{
+    spv_set(FM_PARAM_SETTING_GLIDE, 1);
+    spv_set(FM_PARAM_OSC1_WAVE, wave);
+    spv_set(FM_PARAM_OSC_SYNC, sync);
+    spv_set(FM_PARAM_FILTER_RESONANCE, resonance);
+    spv_set(FM_PARAM_FILTER_CUTOFF_CENTS, 9000);
+    fm_engine_patch_loaded(&spv_a), fm_engine_patch_loaded(&spv_b);
+}
+
+/* a load of a patch that keeps the spare voice: the tail plays into it as a fifth voice's would, a synced or a spike
+ * patch passed on the way or not */
+TT_TEST(a_saved_tail_plays_on_through_a_patch_load)
+{
+    int pass;
+    for (pass = 0; pass < 2; pass++) {
+        spv_against_five();
+        spv_chord();
+        spv_on(72);
+        TT_CHECK_EQ(spv_run(10), 0);
+        if (pass) spv_load(1, FM_WAVE_SPIKE, 100);
+        spv_load(0, FM_WAVE_SQUARE, 80);
+        TT_CHECK_EQ(spv_run(200), 0);
+        TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 5);
+    }
+}
+
+/* a load of a synced patch: the tail is gone before its first sample, and the notes struck on it, one of them on the
+ * voice of a release it cuts, play on four voices */
+TT_TEST(a_synced_patch_loaded_under_a_tail_plays_four_voices)
+{
+    uint8_t n;
+    spv_init(&spv_a, 4, 1);
+    spv_init(&spv_b, 4, 1);
+    spv_chord();
+    spv_on(72);
+    TT_CHECK_EQ(spv_run(10), 0);
+    TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 5);
+    spv_load(1, FM_WAVE_SQUARE, 700);
+    spv_off(61);
+    for (n = 74; n < 77; n++) {
+        spv_on(n);
+        fm_engine_render(&spv_a, spv_out_a, 1);
+        fm_engine_render(&spv_b, spv_out_b, 1);
+        TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 4);
+        TT_CHECK_EQ(spv_run(30), 0);
+        TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 4);
+        spv_off(n);
+    }
+}
+
+/* a synced voice's release is cut as without the spare voice, sample for sample, note after note */
+TT_TEST(a_synced_voice_is_stolen_as_without_a_spare_voice)
+{
+    uint8_t n;
+    spv_against_none();
+    spv_set(FM_PARAM_OSC_SYNC, 1);
+    spv_set(FM_PARAM_OSC2_COARSE_SEMIS, 7);
+    spv_chord();
+    for (n = 72; n < 80; n++) {
+        spv_on(n);
+        TT_CHECK_EQ(spv_run(20), 0);
+        spv_off(n);
+        TT_CHECK_EQ(spv_run(3), 0);
+    }
+    TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 4);
 }
 
 /* The largest step, sample to sample, that cutting the tail adds to the output, in 5 ms: against five voices, whose fifth
@@ -611,6 +681,9 @@ static void run_spare_tests(void)
     TT_RUN(no_tail_is_saved_until_the_filters_have_left_the_handover);
     TT_RUN(a_short_release_gets_no_spare_voice);
     TT_RUN(a_saved_tail_is_gone_before_a_barred_patch_plays);
+    TT_RUN(a_saved_tail_plays_on_through_a_patch_load);
+    TT_RUN(a_synced_patch_loaded_under_a_tail_plays_four_voices);
+    TT_RUN(a_synced_voice_is_stolen_as_without_a_spare_voice);
     TT_RUN(a_cut_tail_ends_without_a_step);
     TT_RUN(a_tail_cut_as_it_is_saved_ends_without_a_step);
     TT_RUN(the_spare_voice_turned_off_ends_its_tail_without_a_step);
