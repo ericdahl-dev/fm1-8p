@@ -38,7 +38,6 @@ void fm_voice_reset(fm_voice *v, uint32_t seed, int32_t rate_cents,
     v->pitch = 0;
     v->next_pitch = 0;
     fm_mod_reset(&v->mod);
-    v->lfo_start = 0;
     v->velocity = 127;
     v->note = FM_VOICE_NO_NOTE; /* no last note yet (#164) */
     v->key_down = 0;
@@ -236,13 +235,13 @@ static void set_level(fm_voice *v, const fm_voice_mod *m, int32_t peak)
 }
 
 /*
- * A note starts from silence: the LFO's offsets drop to 0 and its delay
- * counts from control tick `now`, the first tick after the start. A note
- * restruck while it still sounds (the same note again, a unison retrigger)
- * skips this (a steal starts it again: fm_voice_note_on), so the vibrato carries on from where it
- * is instead of jumping.
+ * A note starts from silence: the LFO's offset is 0 until the next control
+ * tick puts it at the depth every voice is at (#501; the delay itself is
+ * the engine's). A note restruck while it still sounds (the same note again,
+ * a unison retrigger) skips this: with a key still down its vibrato carries
+ * on from where it is instead of jumping.
  */
-static void restart_lfo(fm_voice *v, const fm_voice_mod *m, uint32_t now)
+static void restart_lfo(fm_voice *v, const fm_voice_mod *m)
 {
     /* a patch loaded while the voice's last note sounded: the one place
      * the mark is taken, before anything reads the envelopes. Idle now,
@@ -254,7 +253,6 @@ static void restart_lfo(fm_voice *v, const fm_voice_mod *m, uint32_t now)
     }
     if (v->amp_env.stage != FM_ENV_IDLE) return;
     fm_mod_reset(&v->mod);
-    v->lfo_start = now;
     /* an envelope carried on (#396) is on the pitch from the note's first
      * sample, not from its first control tick: the tick's own sums, the
      * LFO at 0 (v->velocity is already the note's). Right here because
@@ -264,16 +262,16 @@ static void restart_lfo(fm_voice *v, const fm_voice_mod *m, uint32_t now)
      * the tick leaves the amp envelope's peak alone (a legato return to an
      * idle voice sets no level after this) */
     if (fm_mod_source_routed(&m->routes, FM_MOD_SRC_PENV))
-        fm_voice_tick(v, 0, m, now);
+        fm_voice_tick(v, 0, m);
 }
 
 /* Starts the note from the current level (0 when idle). */
 static void start(fm_voice *v, const fm_voice_mod *m, uint32_t sample_rate,
-                  int32_t peak, uint8_t velocity, uint32_t now)
+                  int32_t peak, uint8_t velocity)
 {
     v->velocity = velocity;
     fm_vfilter_due_next(&v->vf); /* the new note's cutoff from its first sample */
-    restart_lfo(v, m, now);
+    restart_lfo(v, m);
     apply_pitch(v);
     v->pitch = v->next_pitch;
     fm_vfilter_set_key(&v->vf, v->next_key);
@@ -295,27 +293,27 @@ static void hold(fm_voice *v, uint8_t note, int32_t pitch)
 
 void fm_voice_note_on(fm_voice *v, const fm_voice_mod *m, uint8_t note,
                       int32_t pitch, int32_t peak, uint8_t velocity,
-                      uint32_t now, uint32_t sample_rate)
+                      uint32_t sample_rate)
 {
     if (fm_voice_active(v) && v->note != note) {
-        /* a steal: the LFO starts again, as PG-8X's (#312); the envelopes'
-         * sources carry on, as the envelopes do */
+        /* a steal: the LFO's offset is 0 until the next control tick, as
+         * for a note from silence; the envelopes' sources carry on, as the
+         * envelopes do */
         fm_mod_set_source(&v->mod, FM_MOD_SRC_LFO, 0);
         fm_mod_tick(&v->mod, &m->routes);
-        v->lfo_start = now;
     }
     hold(v, note, pitch);
-    start(v, m, sample_rate, peak, velocity, now);
+    start(v, m, sample_rate, peak, velocity);
 }
 
 void fm_voice_change_note(fm_voice *v, const fm_voice_mod *m, uint8_t note,
                           int32_t pitch, int32_t peak, uint8_t velocity,
-                          uint32_t now, uint32_t sample_rate, int retrigger)
+                          uint32_t sample_rate, int retrigger)
 {
     hold(v, note, pitch);
     if (retrigger || v->amp_env.stage == FM_ENV_IDLE) {
         if (retrigger) v->velocity = velocity; /* legato keeps its own */
-        restart_lfo(v, m, now); /* before the gate: it checks for silence */
+        restart_lfo(v, m); /* before the gate: it checks for silence */
         apply_pitch(v);
         if (retrigger) set_level(v, m, peak);
         gate_on(v); /* both envelopes */
@@ -408,20 +406,8 @@ void fm_voice_set_pitch(fm_voice *v, int32_t pitch, uint32_t sample_rate)
     fm_osc_pair_set_pitch(&v->osc, pitch, sample_rate);
 }
 
-void fm_voice_tick(fm_voice *v, int32_t lfo, const fm_voice_mod *m,
-                   uint32_t now)
+void fm_voice_tick(fm_voice *v, int32_t lfo, const fm_voice_mod *m)
 {
-    uint32_t since;
-    /* zero for delay_ticks, then up by fade_step a tick to full at 3 x delay_ticks (#384); kept as
-     * a start tick, so a tick without modulation has nothing to count */
-    since = now - v->lfo_start; /* wraps after 2^32 ticks (36 days) */
-    if (m->delay_ticks && since < 3 * m->delay_ticks) {
-        int64_t fade = since <= m->delay_ticks
-                           ? 0
-                           : (int64_t)(since - m->delay_ticks) * m->fade_step;
-        if (fade < FM_LFO_FULL) /* Q1.30 * Q1.30 */
-            lfo = (int32_t)(((int64_t)lfo * fade) >> 30);
-    }
     fm_mod_set_source(&v->mod, FM_MOD_SRC_LFO, lfo);
     if (fm_mod_source_routed(&m->routes, FM_MOD_SRC_PENV))
     {

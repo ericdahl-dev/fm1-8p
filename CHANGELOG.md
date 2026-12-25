@@ -8,4 +8,7 @@ sounds adds one to it, and a line here, newest first: the revision, the commit o
 which patches. A patch file keeps the revision each patch was made on
 ([docs/patch-file.md](docs/patch-file.md)).
 
+- **2**: #501. The LFO's delay is one for all voices, not one a voice. A note played with no key down starts it again
+  for everything sounding, at once; a note added while a key is down joins at the depth the others are at. Patches
+  with an LFO delay and depth, when notes overlap.
 - **1**: 1dbdcee (2026-12-24). The start of this list.

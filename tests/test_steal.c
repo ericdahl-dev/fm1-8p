@@ -204,14 +204,13 @@ TT_TEST(a_steal_does_not_click)
     TT_CHECK(low >= peak / 10 * 8);
 }
 
-/* 6. the LFO starts again on a steal, as PG-8X 2.0.13's does (measured 2026-11-20: a stolen voice's vibrato,
- * at +-211 cents, drops to +-17 for the new note's first 0.3 s and builds back over its delay). One voice,
- * a 2 Hz LFO at 1200 cents with a 200 ms delay: C4 held 1 s, in full vibrato, more than a semitone off; E4
- * steals it, and 50 ms on
- * the LFO adds nothing to its pitch */
-TT_TEST(a_steal_starts_the_lfo_delay_again)
+/* 6. a steal under a held key does not start the LFO's delay again, as PG-8X 2.0.13's doesn't (measured
+ * 2026-12-24, 6 voices, a ringing voice stolen and a held one: the new note is in full vibrato from the
+ * first 0.3 s window on; #501, tests/test_lfo_delay.c). One voice, a 2 Hz LFO at 1200 cents with a 200 ms delay: C4
+ * held 1 s, in full vibrato, more than 3 semitones off; E4 steals it, and 1 ms on the LFO has it there still */
+TT_TEST(a_steal_under_a_held_key_keeps_the_lfo_going)
 {
-    int32_t was;
+    int32_t was, now;
     TT_CHECK_EQ(fm_engine_init(&st_eng, ST_RATE, 1), FM_OK);
     TT_CHECK_EQ(fm_engine_set_param(&st_eng, FM_PARAM_LFO_RATE_CENTIHZ, 200), FM_OK);
     TT_CHECK_EQ(fm_engine_set_param(&st_eng, FM_PARAM_LFO_PITCH_CENTS, 1200), FM_OK);
@@ -219,19 +218,18 @@ TT_TEST(a_steal_starts_the_lfo_delay_again)
     fm_engine_note_on(&st_eng, 60, 100);
     st_run(1000);
     was = fm_mod_get(&st_eng.voices[0].mod, FM_MOD_PITCH1);
-    while (was > -(1 << 16) && was < (1 << 16)) { /* past a semitone either way */
+    while (was > -(1 << 14) && was < (1 << 14)) { /* past 3 semitones either way */
         st_run(10);
         was = fm_mod_get(&st_eng.voices[0].mod, FM_MOD_PITCH1);
     }
     fm_engine_note_on(&st_eng, 64, 100);
-    st_run(50);
-    if (fm_mod_get(&st_eng.voices[0].mod, FM_MOD_PITCH1) != 0)
-        printf("    50 ms after the steal the LFO adds %ld (was %ld)\n",
-               (long)fm_mod_get(&st_eng.voices[0].mod, FM_MOD_PITCH1), (long)was);
-    TT_CHECK_EQ(fm_mod_get(&st_eng.voices[0].mod, FM_MOD_PITCH1), 0);
+    st_run(1);
+    now = fm_mod_get(&st_eng.voices[0].mod, FM_MOD_PITCH1);
+    if (labs((long)(now - was)) >= 1500) printf("    1 ms after the steal the LFO adds %ld (was %ld)\n", (long)now, (long)was);
+    TT_CHECK(labs((long)(now - was)) < 1500); /* the triangle moves 524 a ms, in ticks of 0.67 ms */
 }
 
-/* 7. the envelopes' modulation carries on through a steal: only the LFO starts again (Codex P2 on #313). One
+/* 7. the envelopes' modulation carries on through a steal: only the LFO's offset is 0, until the next tick (Codex P2 on #313). One
  * voice, the filter envelope held at full and moving DCO-1 an octave (PITCH ENV, source the filter
  * envelope): C4 held, E4 steals it, and on every sample from the steal on DCO-1's offset is still there */
 TT_TEST(a_steal_keeps_the_envelopes_modulation)
@@ -263,6 +261,6 @@ static void run_steal_tests(void)
     TT_RUN(a_steal_starts_from_the_voices_filter_envelope_level);
     TT_RUN(a_steal_starts_from_the_pedal_held_voices_level);
     TT_RUN(a_steal_does_not_click);
-    TT_RUN(a_steal_starts_the_lfo_delay_again);
+    TT_RUN(a_steal_under_a_held_key_keeps_the_lfo_going);
     TT_RUN(a_steal_keeps_the_envelopes_modulation);
 }

@@ -32,6 +32,7 @@
 #include "test_chorus.c"
 #include "test_lfo.c"
 #include "test_mod.c"
+#include "test_lfo_delay.c"
 #include "test_wheel.c"
 #include "test_vcf_lfo.c"
 #include "test_mod_dest.c"
@@ -94,6 +95,7 @@ int main(void)
     run_chorus_tests();
     run_lfo_tests();
     run_mod_tests();
+    run_lfo_delay_tests();
     run_wheel_tests();
     run_vcf_lfo_tests();
     run_mod_dest_tests();

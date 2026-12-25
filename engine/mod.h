@@ -18,7 +18,7 @@
 #include <assert.h>
 #endif
 
-/* Sources, values in Q1.30: the LFO (after the voice's delay and fade),
+/* Sources, values in Q1.30: the LFO (after its delay and fade),
  * the note's velocity (its amp level, velocity curve applied), envelope 1
  * (the filter envelope's level) and envelope 2 (the amp envelope's level
  * as a share of the note's peak, so velocity doesn't scale it). */
