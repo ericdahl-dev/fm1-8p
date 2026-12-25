@@ -218,6 +218,115 @@ TT_TEST(a_costly_patch_gets_no_spare_voice)
     }
 }
 
+/* Whether a new note's cut release is saved now, for the patch as set. */
+static int spv_saves(void)
+{
+    spv_chord();
+    fm_engine_note_on(&spv_a, 72, 100);
+    return fm_voice_active(&spv_a.voices[4]);
+}
+
+/* inside the filter's handover (resonance 91..111) every voice works out both tops of the cutoff range */
+TT_TEST(a_resonance_inside_the_filters_handover_gets_no_spare_voice)
+{
+    static const struct { int32_t res; int spare; } c[] = {{0, 1}, {90, 1}, {91, 0}, {100, 0}, {111, 0}, {112, 1}, {700, 1}};
+    uint8_t k;
+    for (k = 0; k < sizeof c / sizeof c[0]; k++) {
+        spv_against_none();
+        spv_set(FM_PARAM_FILTER_RESONANCE, c[k].res);
+        TT_CHECK_EQ(spv_saves(), c[k].spare);
+    }
+}
+
+/* two pulses with the ring and a moving mix leave time for a tail only from resonance 150 up; any one of them less, always */
+TT_TEST(the_dearest_waves_get_a_spare_voice_only_with_resonance)
+{
+    static const struct { uint8_t w1, w2, ring; int16_t mix_env, res; uint8_t spare; } c[] = {
+        {FM_WAVE_PULSE, FM_WAVE_PULSE, 1, 1000, 0, 0},   {FM_WAVE_PULSE, FM_WAVE_PULSE, 1, -500, 0, 0},
+        {FM_WAVE_PULSE, FM_WAVE_PULSE, 1, 1000, 149, 0}, {FM_WAVE_PULSE, FM_WAVE_PULSE, 1, 1000, 150, 1},
+        {FM_WAVE_PULSE, FM_WAVE_PULSE, 1, 0, 0, 1},      {FM_WAVE_PULSE, FM_WAVE_PULSE, 0, 1000, 0, 1},
+        {FM_WAVE_SQUARE, FM_WAVE_SQUARE, 1, 1000, 0, 1}};
+    uint8_t k;
+    for (k = 0; k < sizeof c / sizeof c[0]; k++) {
+        spv_against_none();
+        spv_set(FM_PARAM_OSC1_WAVE, c[k].w1);
+        spv_set(FM_PARAM_OSC2_WAVE, c[k].w2);
+        spv_set(FM_PARAM_OSC_RING, c[k].ring);
+        spv_set(FM_PARAM_OSC_MIX_ENV, c[k].mix_env);
+        spv_set(FM_PARAM_FILTER_RESONANCE, c[k].res);
+        TT_CHECK_EQ(spv_saves(), c[k].spare);
+    }
+}
+
+/* A resonance on its way: `from`, settled, to `to`, with a tail saved before the turn. Whether the tail is still there
+ * after the next sample is `want`. */
+static void spv_tail_through(int32_t glide, int32_t from, int32_t to, int want)
+{
+    spv_init(&spv_a, 4, 1);
+    spv_init(&spv_b, 4, 1);
+    spv_set(FM_PARAM_SETTING_GLIDE, glide);
+    spv_set(FM_PARAM_FILTER_RESONANCE, from);
+    TT_CHECK_EQ(spv_run(400), 0);
+    TT_CHECK(spv_saves());
+    fm_engine_render(&spv_a, spv_out_a, SPV_MS);
+    TT_CHECK_EQ(fm_engine_set_param(&spv_a, FM_PARAM_FILTER_RESONANCE, to), FM_OK);
+    fm_engine_render(&spv_a, spv_out_a, 1);
+    TT_CHECK_EQ(fm_voice_active(&spv_a.voices[4]), want);
+}
+
+/* a glide over the handover or into it ends the tail before it gets there: it could be there within the next block */
+TT_TEST(a_resonance_gliding_over_the_handover_ends_a_saved_tail)
+{
+    spv_tail_through(1, 0, 700, 0);
+    spv_tail_through(1, 700, 0, 0);
+    spv_tail_through(1, 0, 100, 0);
+    spv_tail_through(1, 0, 90, 1);
+    spv_tail_through(1, 700, 112, 1);
+    spv_tail_through(0, 0, 700, 1); /* set at once, never inside */
+}
+
+/* two pulses with the ring and a still mix: a glide of either level moves it as the envelope would, one of the cutoff doesn't */
+TT_TEST(a_level_gliding_under_the_dearest_waves_ends_a_saved_tail)
+{
+    static const struct { uint16_t id; int spare; } c[] = {
+        {FM_PARAM_OSC1_LEVEL, 0}, {FM_PARAM_OSC2_LEVEL, 0}, {FM_PARAM_FILTER_CUTOFF_CENTS, 1}};
+    uint8_t k;
+    for (k = 0; k < sizeof c / sizeof c[0]; k++) {
+        spv_against_none();
+        spv_set(FM_PARAM_SETTING_GLIDE, 1);
+        spv_set(FM_PARAM_OSC1_WAVE, FM_WAVE_PULSE);
+        spv_set(FM_PARAM_OSC2_WAVE, FM_WAVE_PULSE);
+        spv_set(FM_PARAM_OSC_RING, 1);
+        TT_CHECK_EQ(spv_run(400), 0);
+        TT_CHECK(spv_saves());
+        TT_CHECK_EQ(fm_engine_set_param(&spv_a, c[k].id, 300), FM_OK);
+        fm_engine_render(&spv_a, spv_out_a, 1);
+        TT_CHECK_EQ(fm_voice_active(&spv_a.voices[4]), c[k].spare);
+    }
+}
+
+/* turned from inside the handover, a sounding filter still takes 12 ms to leave it (and the glide its own time first) */
+TT_TEST(no_tail_is_saved_until_the_filters_have_left_the_handover)
+{
+    int32_t glide;
+    for (glide = 0; glide < 2; glide++) {
+        spv_init(&spv_a, 4, 1);
+        spv_init(&spv_b, 4, 1);
+        spv_set(FM_PARAM_SETTING_GLIDE, glide);
+        spv_set(FM_PARAM_FILTER_RESONANCE, 100);
+        TT_CHECK_EQ(spv_run(400), 0);
+        spv_chord();
+        spv_set(FM_PARAM_FILTER_RESONANCE, 700);
+        TT_CHECK_EQ(spv_run(5), 0);
+        spv_on(72);
+        TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 4);
+        TT_CHECK_EQ(spv_run(400), 0);
+        spv_off(61);
+        spv_on(74);
+        TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 5);
+    }
+}
+
 /* a tail too short to miss is not saved: many voices ending in one block cost more than held ones */
 TT_TEST(a_short_release_gets_no_spare_voice)
 {
@@ -236,7 +345,8 @@ TT_TEST(a_short_release_gets_no_spare_voice)
 /* every setting that bars the spare voice, and a value that does */
 static const struct { uint16_t id; int32_t v; } SPV_BARS[] = {
     {FM_PARAM_OSC_SYNC, 1}, {FM_PARAM_OSC_XMOD, 1}, {FM_PARAM_OSC1_WAVE, FM_WAVE_SPIKE},
-    {FM_PARAM_OSC2_WAVE, FM_WAVE_SPIKE}, {FM_PARAM_AMP_RELEASE_MS, 49}, {FM_PARAM_AMP_GATE, 1}};
+    {FM_PARAM_OSC2_WAVE, FM_WAVE_SPIKE}, {FM_PARAM_AMP_RELEASE_MS, 49}, {FM_PARAM_AMP_GATE, 1},
+    {FM_PARAM_FILTER_RESONANCE, 100}};
 #define SPV_BAR_COUNT (sizeof SPV_BARS / sizeof SPV_BARS[0])
 
 /* a patch turned into one that gets no spare voice under a saved tail: not one block plays five voices of it */
@@ -492,6 +602,11 @@ static void run_spare_tests(void)
     TT_RUN(a_second_tail_is_cut_as_without_the_spare_voice);
     TT_RUN(a_held_note_is_stolen_as_without_the_spare_voice);
     TT_RUN(a_costly_patch_gets_no_spare_voice);
+    TT_RUN(a_resonance_inside_the_filters_handover_gets_no_spare_voice);
+    TT_RUN(the_dearest_waves_get_a_spare_voice_only_with_resonance);
+    TT_RUN(a_resonance_gliding_over_the_handover_ends_a_saved_tail);
+    TT_RUN(a_level_gliding_under_the_dearest_waves_ends_a_saved_tail);
+    TT_RUN(no_tail_is_saved_until_the_filters_have_left_the_handover);
     TT_RUN(a_short_release_gets_no_spare_voice);
     TT_RUN(a_saved_tail_is_gone_before_a_barred_patch_plays);
     TT_RUN(a_cut_tail_ends_without_a_step);

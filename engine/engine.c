@@ -44,15 +44,50 @@ static uint8_t sounding_voices(const fm_engine *e)
     return (uint8_t)(e->voice_count + e->spare);
 }
 
-/* No spare voice for a patch with sync, cross-mod or a spike wave, too costly for a voice more, nor beside a release
- * under SPARE_RELEASE_MIN_MS: that tail is hardly missed, and voices that end together in a block cost more than held
- * ones. By the settings and the keys alone, so every device and render decides alike. */
+/* No spare voice for a patch too costly for a voice more: sync, cross-mod, a spike wave, or the two below; nor beside a
+ * release under SPARE_RELEASE_MIN_MS: that tail is hardly missed, and voices that end together in a block cost more
+ * than held ones. By the settings and the keys alone, so every device and render decides alike. */
 #define SPARE_RELEASE_MIN_MS 50
+
+/* Whether a setting is still on its way (setting_glide) */
+static int gliding(const fm_engine *e, uint16_t id)
+{
+    return e->params[id] != fm_engine_get_param(e, id);
+}
+
+/* The dearest waves: the pulses of a ring whose mix moves (its envelope, or a glide of the levels) */
+static int dear_waves(const fm_engine *e)
+{
+    int mix_moves = e->params[FM_PARAM_OSC_MIX_ENV] || gliding(e, FM_PARAM_OSC1_LEVEL) || gliding(e, FM_PARAM_OSC2_LEVEL);
+    return e->params[FM_PARAM_OSC_RING] && mix_moves &&
+           e->params[FM_PARAM_OSC1_WAVE] == FM_WAVE_PULSE && e->params[FM_PARAM_OSC2_WAVE] == FM_WAVE_PULSE;
+}
+
+/* A resonance too costly for a voice more: inside the filter's handover, where a voice works out both tops of the
+ * cutoff range, and with the dearest waves anything under SPARE_DEAR_RES (up to 112 the top's fade costs too; timed
+ * at 112 and 150). Wherever it can be before the next look: a glide goes from the param to its target. */
+#define SPARE_DEAR_RES 150
+static int spare_res_barred(const fm_engine *e)
+{
+    int32_t lo = e->params[FM_PARAM_FILTER_RESONANCE], hi = fm_engine_get_param(e, FM_PARAM_FILTER_RESONANCE);
+    uint8_t i;
+    if (lo > hi) {
+        int32_t t = lo;
+        lo = hi;
+        hi = t;
+    }
+    if (lo < FM_FILTER_TOP_RES_HI && hi > FM_FILTER_TOP_RES_LO) return 1;
+    if (lo < SPARE_DEAR_RES && dear_waves(e)) return 1;
+    for (i = 0; i < sounding_voices(e); i++)    /* a sounding filter turned from inside it takes 512 samples to leave */
+        if (fm_voice_active(&e->voices[i]) && fm_filter_handover_moving(&e->voices[i].vf.f)) return 1;
+    return 0;
+}
+
 static int spare_barred(const fm_engine *e)
 {
     return e->params[FM_PARAM_OSC_SYNC] || e->params[FM_PARAM_OSC_XMOD] ||
            e->params[FM_PARAM_OSC1_WAVE] == FM_WAVE_SPIKE || e->params[FM_PARAM_OSC2_WAVE] == FM_WAVE_SPIKE ||
-           e->params[FM_PARAM_AMP_GATE];
+           e->params[FM_PARAM_AMP_GATE] || spare_res_barred(e);
 }
 
 /* Whether a key's release is too short, after key follow (`ks`, Q16.16: fm_env_key_scale) */

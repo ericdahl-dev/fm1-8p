@@ -116,7 +116,12 @@ a voice of its own to end in. It is off unless the host asks: the FM-1 does
 - **Who gets it** is decided by the patch's settings and the keys, never by a
   measured load, so the module, a render and the gate play alike. Sync,
   cross-mod and a spike wave on either oscillator cost too much for one voice
-  more: no tail is saved. Nor is one with the gate on, or while the new note's
+  more: no tail is saved. The same goes for a filter resonance of 91 to 111
+  per mille, where every voice works out both tops of the cutoff range, and for
+  two pulse waves with the ring and a moving mix below resonance 150. A
+  resonance gliding over or into that range counts as in it, since it could get
+  there within a block; so does a sounding filter still leaving it. Nor is a
+  tail saved with the gate on, or while the new note's
   or any sounding note's amp release is under 50 ms: such a tail is hardly
   missed, and voices ending together cost more than held ones. That is the
   release the key really gets: key follow shortens it up the keyboard, so a
