@@ -112,9 +112,13 @@ mkdir -p "$T/fm1/dock" "$T/fm1/tc" "$T/fm1/sdk" && : >"$T/fm1/live"
 fm1env() { env JIELI_TOOLCHAIN="$T/fm1/tc" AC79_SDK="$T/fm1/sdk" FM1_DOCK="$T/fm1/dock" FM1_LIVE="$T/fm1/live" "$@"; }
 expect_ok "the CPU rows stage without an emulator" fm1env GATE_CPU_PREPARE_ONLY=1 GATE_CPU_LAYOUTS="0 512 2048" \
     sh tools/gate_cpu.sh "$T/base" "$T/cpu"
-expect_ok "every row at every layout" sh -c "for r in plain sync xmod ring ui seq fade plain-hn sync-hn xmod-hn ring-hn ui-hn seq-hn fade-hn; do for n in 0 512 2048; do test -d '$T/cpu/'\$r@\$n/src || exit 1; done; done"
+expect_ok "every row at every layout" sh -c "for r in plain sync xmod ring ui seq fade rel mix f30 plain-hn sync-hn xmod-hn ring-hn ui-hn seq-hn fade-hn rel-hn mix-hn f30-hn; do for n in 0 512 2048; do test -d '$T/cpu/'\$r@\$n/src || exit 1; done; done"
 expect_ok "SYNC 2's step F has sync then the ring" sh -c "grep -A2 '{FM_PARAM_HIGHPASS_STEP, [A-Z0-9_]*},' '$T/cpu/ring@0/src/firmware/cpu_test.c' | tr -d '\\n ' | grep -q 'OSC_SYNC,1},{FM_PARAM_OSC_RING,1}'"
 expect_ok "plain's step F is the tree's own" cmp "$T/base/firmware/cpu_test.c" "$T/cpu/plain@0/src/firmware/cpu_test.c"
+# The release row: ring, with a fifth voice in step F that is let go
+expect_ok "the release row's step F has its releasing fifth voice" grep -q '^    t->release = 1; ' "$T/cpu/rel@0/src/firmware/cpu_test.c"
+# The mix row: ring, with osc2's level the filter envelope's alone
+expect_ok "the mix row's step F has the mix envelope on" sh -c "grep -q '^    {FM_PARAM_OSC2_LEVEL, 0},' '$T/cpu/mix@0/src/firmware/cpu_test.c' && grep -q '^    {FM_PARAM_OSC_MIX_ENV, 1000},' '$T/cpu/mix-hn@0/src/firmware/cpu_test.c'"
 # The fade row (#168): plain, with step F at the fade's resonance, so F times the top's fade to the input
 expect_ok "the fade row's step F plays the fade patch" grep -q '^    t->fade = 1; ' "$T/cpu/fade@0/src/firmware/cpu_test.c"
 expect_ok "a tree without the fade patch's switch has no fade row" sh -c "rm -rf '$T/nofade' && cp -R '$T/base' '$T/nofade' && sed -i.bak '/^    t->fade = 0;\$/d' '$T/nofade/firmware/cpu_test.c' && env GATE_CPU_PREPARE_ONLY=1 GATE_CPU_HINOTE=0 GATE_CPU_LAYOUTS=0 JIELI_TOOLCHAIN='$T/fm1/tc' AC79_SDK='$T/fm1/sdk' FM1_DOCK='$T/fm1/dock' FM1_LIVE='$T/fm1/live' sh tools/gate_cpu.sh '$T/nofade' '$T/cpu1' && ! test -e '$T/cpu1/fade@0' && test -d '$T/cpu1/plain@0'"
@@ -159,7 +163,7 @@ expect_fail "a mean over GATE_CPU_LIMIT fails the run" rows GATE_CPU_LIMIT=40.5
 expect_ok "and says so" grep -q '^plain: F mean 41\.0 % over the limit 40\.5 %' "$T/out.last"
 expect_ok "a max over it only warns" rows GATE_CPU_LIMIT=41.5
 expect_ok "with its layout" grep -q '^plain: max 42\.0 % over the limit 41\.5 % at layout 2048 (mean ok)' "$T/out.last"
-expect_ok "the rows' records are kept, one a layout and one a row" sh -c "grep -c '\"kind\": \"cpu-layout\"' '$T/cpu-rows/rows.jsonl' | grep -qx 18 && grep -c '\"kind\": \"cpu\"' '$T/cpu-rows/rows.jsonl' | grep -qx 6"
+expect_ok "the rows' records are kept, one a layout and one a row" sh -c "grep -c '\"kind\": \"cpu-layout\"' '$T/cpu-rows/rows.jsonl' | grep -qx 30 && grep -c '\"kind\": \"cpu\"' '$T/cpu-rows/rows.jsonl' | grep -qx 10"
 expect_ok "a mean over the limit is exit 1" sh -c 'env JIELI_TOOLCHAIN="$1/fm1/tc" AC79_SDK="$1/fm1/sdk" FM1_DOCK="$1/fm1/dock" FM1_LIVE="$1/fm1/live" GATE_CPU_BUILD="$1/build-stub.sh" GATE_CPU_LAYOUTS="0 1024 2048" GATE_CPU_HINOTE=0 GATE_CPU_LIMIT=40.5 sh tools/gate_cpu.sh "$1/base" "$1/cpu-rows"; [ $? -eq 1 ]' - "$T"
 expect_fail "a layout whose log has no F fails its row" rows STUB_NO_F=1024
 expect_ok "and says so, and that the row is short of a layout" sh -c "grep -q \"^plain@1024: no F in the log's last sweep\" '$T/out.last' && grep -q '^plain: F at only 2 of 3 layouts\$' '$T/out.last'"

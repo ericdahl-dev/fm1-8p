@@ -425,6 +425,98 @@ TT_TEST(random_unison_playing_stays_within_its_voices_and_bounds)
     TT_CHECK(knee >= KNEE_PIN_RANDOM_UNISON_LO && knee <= KNEE_PIN_RANDOM_UNISON_HI);
 }
 
+/*
+ * Random playing with the mix envelope on and everything that touches the mix changed as it plays, anywhere between
+ * control points: its depth, source and dynamics, both levels, sync, ring, cross-mod, the waves, poly and unison.
+ * `held`[k] counts the changes of kind k made while a held voice's mix was moving; `moving` the renders that began
+ * with a mix moving under cross-mod (0) and in unison (1). Returns the frames rendered.
+ */
+enum { MIX_CHANGES = 9, MIX_FRAMES = 60000 };
+
+static size_t play_random_mix(int16_t *out, uint32_t seed, uint32_t block, uint32_t held[MIX_CHANGES], uint32_t moving[2])
+{
+    static const struct { uint16_t id; int32_t v[4]; } change[MIX_CHANGES] = {
+        {FM_PARAM_OSC_MIX_ENV, {1000, -1000, 400, 0}},
+        {FM_PARAM_OSC2_LEVEL, {0, 300, 600, 1000}},
+        {FM_PARAM_OSC_SYNC, {0, 1, 0, 1}},
+        {FM_PARAM_OSC_RING, {0, 1, 0, 1}},
+        {FM_PARAM_OSC_XMOD, {0, 0, 300, 1000}},
+        {FM_PARAM_VOICE_MODE, {FM_VOICE_MODE_POLY, FM_VOICE_MODE_POLY, FM_VOICE_MODE_UNISON, FM_VOICE_MODE_UNISON}},
+        {FM_PARAM_OSC_MIX_ENV_SOURCE, {0, 1, 0, 1}},
+        {FM_PARAM_OSC1_LEVEL, {0, 500, 1000, 1000}},
+        {FM_PARAM_OSC2_WAVE, {FM_WAVE_SAW, FM_WAVE_PULSE, FM_WAVE_NOISE, FM_WAVE_SPIKE}},
+    };
+    size_t done = 0;
+    int32_t xmod = 0;
+    init_unison(4, 20);
+    fm_engine_set_param(&poly, FM_PARAM_VOICE_MODE, FM_VOICE_MODE_POLY);
+    fm_engine_set_param(&poly, FM_PARAM_OSC2_COARSE_SEMIS, 7);
+    fm_engine_set_param(&poly, FM_PARAM_OSC_MIX_ENV, 1000);
+    fm_engine_set_param(&poly, FM_PARAM_OSC_MIX_ENV_DYNA, (int32_t)(seed % 4u));
+    fm_engine_set_param(&poly, FM_PARAM_FILTER_CUTOFF_CENTS, 9000);
+    fm_engine_set_param(&poly, FM_PARAM_FILTER_ENV_ATTACK_MS, 30);
+    fm_engine_set_param(&poly, FM_PARAM_FILTER_ENV_DECAY_MS, 200);
+    fm_engine_set_param(&poly, FM_PARAM_FILTER_ENV_SUSTAIN, 300);
+    fm_engine_set_param(&poly, FM_PARAM_AMP_DECAY_MS, 300);
+    fm_engine_set_param(&poly, FM_PARAM_AMP_SUSTAIN, 600);
+    while (done < MIX_FRAMES) {
+        uint32_t r, i, k, left, gliding = 0, held_gliding = 0;
+        seed = seed * 1103515245u + 12345u;
+        r = seed >> 8;
+        for (i = 0; i < FM_MAX_VOICES; i++) {
+            const fm_voice *v = &poly.voices[i];
+            if (v->amp_env.stage == FM_ENV_IDLE || !v->mix_step) continue;
+            gliding = 1;
+            if (v->amp_env.stage != FM_ENV_RELEASE) held_gliding = 1;
+        }
+        moving[0] += gliding && xmod;
+        moving[1] += gliding && fm_engine_get_param(&poly, FM_PARAM_VOICE_MODE) == FM_VOICE_MODE_UNISON;
+        switch (r % 8) {
+        case 0: case 1:
+            fm_engine_note_on(&poly, (uint8_t)(36 + (r >> 4) % 48), (uint8_t)(1 + (r >> 10) % 127));
+            break;
+        case 2:
+            fm_engine_note_off(&poly, (uint8_t)(36 + (r >> 4) % 48));
+            break;
+        default:
+            k = (r >> 3) % MIX_CHANGES;
+            held[k] += held_gliding;
+            fm_engine_set_param(&poly, change[k].id, change[k].v[(r >> 12) % 4]);
+            if (change[k].id == FM_PARAM_OSC_XMOD) xmod = change[k].v[(r >> 12) % 4];
+            break;
+        }
+        left = 1 + (r >> 14) % 150;
+        if (left > MIX_FRAMES - done) left = (uint32_t)(MIX_FRAMES - done);
+        while (left) {
+            uint32_t m = left < block ? left : block;
+            fm_engine_render(&poly, out + 2 * done, m);
+            done += m;
+            left -= m;
+        }
+    }
+    return done;
+}
+
+TT_TEST(changes_to_a_moving_mix_as_it_plays_do_not_depend_on_block_size)
+{
+    static int16_t single[2 * MIX_FRAMES], blocked[2 * MIX_FRAMES];
+    static const uint32_t sizes[] = { 64, 7, 256 };
+    uint32_t held[MIX_CHANGES] = { 0 }, moving[2] = { 0 }, unused[MIX_CHANGES] = { 0 }, seed, k;
+    for (seed = 1; seed <= 6; seed++) {
+        play_random_mix(single, seed, 1, held, moving);
+        TT_CHECK(peak_abs(single, 0, MIX_FRAMES) > 1000);
+        for (k = 0; k < sizeof sizes / sizeof sizes[0]; k++) {
+            play_random_mix(blocked, seed, sizes[k], unused, unused);
+            TT_CHECK(memcmp(single, blocked, sizeof single) == 0);
+        }
+    }
+    for (k = 0; k < MIX_CHANGES; k++) TT_CHECK(held[k] >= 20);
+    TT_CHECK(moving[0] >= 100 && moving[1] >= 100);
+    printf("    changes with a held mix moving: depth %u, DCO-2 level %u, sync %u, ring %u, cross-mod %u, mode %u; "
+           "renders moving: cross-mod %u, unison %u\n", held[0], held[1], held[2], held[3], held[4], held[5],
+           moving[0], moving[1]);
+}
+
 /* Renders a note released 10 ms ago for another 100 ms into `out`,
  * after setting `id` to `value` (or nothing, for id FM_PARAM_COUNT). */
 static void release_tail(int16_t *out, uint8_t mode, uint16_t id,
@@ -498,6 +590,7 @@ static void run_unison_tests(void)
     TT_RUN(switching_back_to_poly_restores_normal_allocation);
     TT_RUN(unison_pedal_and_all_notes_off);
     TT_RUN(random_unison_playing_stays_within_its_voices_and_bounds);
+    TT_RUN(changes_to_a_moving_mix_as_it_plays_do_not_depend_on_block_size);
     TT_RUN(setting_mode_or_detune_leaves_a_release_alone);
     TT_RUN(unison_tails_belong_to_no_note_after_switching_to_poly);
     TT_RUN(the_worst_case_chord_stays_below_full_scale);

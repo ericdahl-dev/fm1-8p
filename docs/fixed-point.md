@@ -45,10 +45,13 @@ quarter of the sample rate, so the pulse is forced to a square and divides on
 more than every other sample. The worst case is about 2.28 divisions per
 sample per voice (two pulse or square oscillators at note 127). On the JieLi
 clang toolchain these compile to the native divide, and the branch links with
-no `__*di3` or float helpers (checked by the #12 firmware work). If the CPU
-measurement (#13) shows the divides cost too much, the planned fix is a
-reciprocal of each increment computed on note and retune events, which turns
-every polyBLEP division into a multiply.
+no `__*di3` or float helpers (checked by the #12 firmware work). In the
+saw's polyBLEP only the divide is 64 bits wide: its result x is under 2^16,
+so x^2 and the rest stay in 32 bits, bit for bit the 64-bit sum (#259). The
+sync restart's two sums stay in 64: x can be 2^16 there. A
+reciprocal of each increment in place of the divide cost more CPU than it
+saved in fm1-emu (#263), but fm1-emu has no measured cost for the 64-by-32
+divide, so what the divide costs on the FM-1 is still open.
 
 Every divisor is non-zero by construction, because division by zero does not
 trap on pi32v2; it returns garbage:

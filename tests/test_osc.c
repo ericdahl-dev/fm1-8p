@@ -5,6 +5,7 @@
  * the host plays them.
  */
 #include "../engine/fm1_8p.h"
+#include "../engine/osc.h"
 
 /* Sets up a held note on osc1 alone (osc2 at level 0). */
 static void osc_init(void)
@@ -2315,6 +2316,75 @@ TT_TEST(ringed_pair_render_matches_next_across_changes_between_chunks)
     TT_CHECK_EQ(changes_vs_next(5, 6161, 300), 0);
 }
 
+/* osc2's level moved by `step` before each of `n` samples of fm_osc_pair_next: what a glide is. */
+static void glide_by_next(fm_osc_pair *p, int32_t *out, uint32_t n, int32_t step)
+{
+    uint32_t i;
+    for (i = 0; i < n; i++) {
+        fm_osc_pair_set_level(p, 1, p->req[1] + step);
+        out[i] = fm_osc_pair_next(p);
+    }
+}
+
+/*
+ * Random pairs, changed at random between runs, with osc2's level gliding: from anywhere to anywhere, to 0, to
+ * full, from 0, by 1 a sample, and past both limits. Where fm_osc_pair_render_glide takes a run it gives the
+ * samples and the state of fm_osc_pair_next with the level set before each; where it refuses, it has changed
+ * nothing. `took` counts the runs it took.
+ */
+static int glides_vs_next(int special, uint32_t seed, int pairs, int *took)
+{
+    static fm_osc_pair a, b;
+    int32_t got[FM_OSC_GLIDE_MAX], want[FM_OSC_GLIDE_MAX];
+    int k, run, bad = 0;
+    for (k = 0; k < pairs; k++) {
+        random_pair(&a, &seed, special);
+        b = a;
+        for (run = 0; run < 60; run++) {
+            uint32_t n = pair_rand(&seed) % (FM_OSC_GLIDE_MAX + 1), i;
+            int32_t step, to;
+            int same = 1;
+            switch (pair_rand(&seed) % 6) {
+            case 0: to = 0; break;
+            case 1: to = FM_OSC_LEVEL_FULL; break;
+            default: to = (int32_t)(pair_rand(&seed) * 64u); break;
+            }
+            step = (to - a.req[1]) / FM_OSC_GLIDE_MAX;
+            if (pair_rand(&seed) % 8 == 0) step = (pair_rand(&seed) & 1) ? 1 : -1;
+            if (pair_rand(&seed) % 16 == 0) step *= 2; /* past where it was going, a limit too */
+            if (fm_osc_pair_render_glide(&a, got, n, step)) {
+                (*took)++;
+                fm_osc_pair_set_level(&a, 1, a.req[1] + (int32_t)n * step);
+                glide_by_next(&b, want, n, step);
+                for (i = 0; i < n; i++) same &= got[i] == want[i];
+            } else {
+                same = memcmp(&a, &b, sizeof a) == 0;
+                glide_by_next(&a, got, n, step);
+                glide_by_next(&b, want, n, step);
+            }
+            if (!same || !pairs_match(&a, &b) || a.dc != b.dc || a.dc_sum != b.dc_sum || a.req[1] != b.req[1]) bad++;
+            if (pair_rand(&seed) & 1) {
+                uint32_t s2 = seed;
+                random_change(&a, &seed);
+                random_change(&b, &s2);
+            }
+        }
+    }
+    return bad;
+}
+
+TT_TEST(gliding_pair_render_matches_next_with_the_level_moved_each_sample)
+{
+    int special;
+    for (special = 0; special < 8; special++) {
+        int took = 0;
+        TT_CHECK_EQ(glides_vs_next(special, 7000u + (uint32_t)special, 400, &took), 0);
+        if (special & 2) TT_CHECK_EQ(took, 0); /* cross-mod goes a sample at a time */
+        else TT_CHECK(took > 8000);
+        printf("    special %d: %d of 24000 runs at once\n", special, took);
+    }
+}
+
 /*
  * SYNC 2 switched to X-MOD on a held note (sync off, the ring on): the
  * pair stops taking the DC off at once, rendered in chunks as sample by
@@ -3037,6 +3107,49 @@ static int32_t rising_saw(uint32_t t, uint32_t dt)
 }
 
 /*
+ * The saw's polyBLEP does its sums in 32 bits (#259): the same samples as in
+ * rising_saw's 64, over the increments' whole range, at and next to both edges and the
+ * wrap, a sample at a time and as a chunk.
+ */
+TT_TEST(saw_in_32_bits_is_the_64_bit_one)
+{
+    static const uint32_t near_edge[] = { 0u, 1u, 2u, 0xFFFFu, 0x10000u, 0x10001u };
+    static fm_osc_pair p;
+    uint32_t s = 1, k, i, bad = 0, on_edge = 0;
+    fm_osc_pair_reset(&p, 1);
+    for (k = 0; k < 400000u; k++) {
+        uint32_t dt, t;
+        int32_t one, chunk;
+        s ^= s << 13; s ^= s >> 17; s ^= s << 5;
+        dt = k & 8u ? s % FM_OSC_MAX_INC + 1u : (s >> (1u + (k >> 4) % 31u)) + 1u;
+        if (dt > FM_OSC_MAX_INC) dt = FM_OSC_MAX_INC;
+        s ^= s << 13; s ^= s >> 17; s ^= s << 5;
+        i = near_edge[(k >> 4) % 6u];
+        switch (k & 7u) {
+        case 0: t = i; break;                  /* on the wrap and just after */
+        case 1: t = 0u - i; break;
+        case 2: t = dt - i; break;             /* the polyBLEP's far edges */
+        case 3: t = dt + i; break;
+        case 4: t = 0u - dt + i; break;
+        case 5: t = 0u - dt - i; break;
+        case 6: t = s % dt; break;
+        default: t = 0u - s % dt; break;
+        }
+        on_edge += t < dt || t > 0u - dt;
+        fm_osc_set_inc(&p.osc[0], dt);
+        p.osc[0].phase = t;
+        one = fm_osc_pair_next(&p);
+        p.osc[0].phase = t;
+        fm_osc_pair_render(&p, &chunk, 1);
+        if ((one != -rising_saw(t, dt) || chunk != one) && bad++ < 3)
+            printf("  t %u dt %u: %d and %d, not %d\n", (unsigned)t, (unsigned)dt, (int)one, (int)chunk,
+                   (int)-rising_saw(t, dt));
+    }
+    TT_CHECK_EQ(bad, 0);
+    TT_CHECK(on_edge > 200000u);
+}
+
+/*
  * A saw running free, on either DCO, is the rising saw negated bit for
  * bit, per sample and as a block: only its direction changes.
  */
@@ -3160,6 +3273,7 @@ static void run_osc_tests(void)
     TT_RUN(ring_leaves_no_dc_at_any_level);
     TT_RUN(synced_saw_and_square_mix_follows_pg8x);
     TT_RUN(sync2_saw_ringing_a_spike_follows_pg8x);
+    TT_RUN(saw_in_32_bits_is_the_64_bit_one);
     TT_RUN(free_saw_falls_and_is_the_rising_saw_negated);
     TT_RUN(pairs_without_a_saw_are_unchanged_by_the_saw_flip);
     TT_RUN(cross_mod_by_a_saw_bends_osc2_as_before);
@@ -3249,6 +3363,7 @@ static void run_osc_tests(void)
     TT_RUN(pair_render_with_ring_matches_next_sample_by_sample);
     TT_RUN(synced_pair_render_matches_next_across_changes_between_chunks);
     TT_RUN(ringed_pair_render_matches_next_across_changes_between_chunks);
+    TT_RUN(gliding_pair_render_matches_next_with_the_level_moved_each_sample);
     TT_RUN(synced_pair_render_matches_next_with_osc1_wrapping_at_chunk_edges);
     TT_RUN(ringed_pair_render_matches_next_with_osc1_wrapping_at_chunk_edges);
     TT_RUN(ringed_pair_render_matches_next_when_sync_goes_off);
