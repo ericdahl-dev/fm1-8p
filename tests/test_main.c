@@ -68,6 +68,7 @@
 #include "test_syx_import.c"
 #include "test_slot_bank.c"
 #include "test_patch_now.c"
+#include "test_instrument.c"
 #include "test_text.c"
 
 int main(void)
@@ -127,5 +128,6 @@ int main(void)
     run_jx8p_tests();
     run_syx_import_tests();
     run_slot_bank_tests();
+    run_instrument_tests();
     return tt_report();
 }

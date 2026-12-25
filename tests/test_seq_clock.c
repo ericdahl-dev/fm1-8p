@@ -1005,7 +1005,7 @@ TT_TEST(clock_out_let_go_in_every_order_ends_stopped)
                     ck_mx_block();
                 on = ck.out_on;                     /* (gap 1 is there only while it is set) */
                 handoff_gap = ck_mx_gap;
-                seq_clock_out_stop(&ck);            /* release, as fm1_8p.c's */
+                seq_clock_out_stop(&ck);            /* release, as inst_release's (instrument.c) */
                 handoff_gap = 0;
                 if (where == 3u)
                     ck_mx_block();
@@ -1485,7 +1485,7 @@ TT_TEST(clock_out_ends_with_a_stop_when_let_go_with_an_ask_pending)
             seq_stop(&ck);                     /* STOP, not yet taken */
         else
             seq_play(&ck);                     /* PLAY again, not yet taken */
-        seq_clock_out_stop(&ck);               /* release, as fm1_8p.c's: then seq_stop, then the drain */
+        seq_clock_out_stop(&ck);               /* release, as inst_release's: then seq_stop, then the drain */
         seq_stop(&ck);
         while (seq_clock_out_take(&ck, &b) && ck_n_out < 8192u)
             ck_out[ck_n_out++] = b;
