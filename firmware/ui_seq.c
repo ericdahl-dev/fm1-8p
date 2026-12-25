@@ -76,8 +76,8 @@ void ui_chord_note(ui *u, uint32_t note, uint32_t vel, int on)
 static int ktr_active(const ui *u)
 {
     const seq *s = play_seq(u->p);
-    return seq_key_transpose(s) && s->want && s->playing;   /* (playing, not waiting for a clock; a STOP press:
-                                                             * keys play at once) */
+    return seq_key_transpose(s) && seq_play_on(s) && s->playing;   /* (playing, not waiting for a clock; a STOP
+                                                             * press: keys play at once) */
 }
 
 /* the transpose from the lowest key or MIDI note held for it, as a pitch: C4 (60) is 0 */
@@ -192,7 +192,7 @@ void ui_seq_rec(ui *u)
 void ui_seq_transport(ui *u)
 {
     seq *s = play_seq(u->p);
-    if (s->want)
+    if (seq_play_on(s))
         seq_stop(s);
     else
         seq_play(s);
@@ -306,7 +306,7 @@ static void browse(ui *u, int32_t clicks, uint32_t ms)
         from = (int32_t)pattern_running(pn, 0);
     q = ((from + clicks) % (int32_t)UI_PATTERNS + (int32_t)UI_PATTERNS) % (int32_t)UI_PATTERNS;
     pattern_queue(pn, (uint32_t)q);
-    if (s->want && pattern_queued(pn, 0) >= 0) {   /* queued: say which */
+    if (seq_play_on(s) && pattern_queued(pn, 0) >= 0) { /* queued: say which */
         pattern_number(put_s(u->seq_msg, "NEXT PATTERN "), (uint32_t)q);
         banner(u, u->seq_msg, ms);
     } else {
@@ -333,7 +333,7 @@ void ui_seq_event(ui *u, uint32_t ev, int32_t arg, uint32_t ms)
         roll(u, ROLL_AT(u->seq_cursor));
     }
     if (ev == (UI_EV_BTN_UP | UI_BTN_REC) && tap) {          /* step record: armed or not */
-        if (s->want)
+        if (seq_play_on(s))
             banner(u, "STOP TO RECORD", ms);    /* (playing: no recording, decision Q3) */
         else
             ui_seq_rec(u);
@@ -418,7 +418,7 @@ uint32_t ui_key_led(const ui *u, uint32_t k, int down)
     if (u->state != UI_SEQ) {                   /* the playhead's key while playing; the keypad; held keys */
         if (ui_keypad_led(u, k) == UI_LED_GLOW)
             return UI_LED_GLOW;
-        return (down && u->set.key_leds) || (s->want && at >= 0 && step == at) ? UI_LED_LIT
+        return (down && u->set.key_leds) || (seq_play_on(s) && at >= 0 && step == at) ? UI_LED_LIT
                                                                                : UI_LED_OFF;   /* (G33) */
     }
     if ((u->seq_armed || u->seq_rec) && down)   /* armed or REC: every key plays, lit while held */
@@ -433,7 +433,7 @@ uint32_t ui_key_led(const ui *u, uint32_t k, int down)
     led = st->kind == SEQ_REST ? UI_LED_GLOW : UI_LED_LIT;
     if (st->kind == SEQ_TIE && u->now_ms % 500u >= 400u)    /* a tie: a short dark blink every 500 ms */
         led = UI_LED_OFF;
-    if (s->want && at >= 0) {                   /* playing: the playhead, its step inverted */
+    if (seq_play_on(s) && at >= 0) {            /* playing: the playhead, its step inverted */
         if ((uint32_t)at == k)
             led = st->kind == SEQ_REST ? UI_LED_LIT : UI_LED_OFF;
     } else if (k == u->seq_cursor) {            /* stopped: the cursor blinks lit / glow at 4 Hz (armed: 8) */
@@ -646,7 +646,7 @@ uint32_t ui_seq_roll_take(ui *u)
 void ui_seq_tick(ui *u, uint32_t ms)
 {
     const seq *s = play_seq(u->p);
-    int32_t at = s->want ? seq_step_now(s) : -1;
+    int32_t at = seq_play_on(s) ? seq_step_now(s) : -1;
     uint32_t blink = u->seq_armed || u->seq_rec ? ms / 125u & 1u : 0u;
     if (at != u->shown_playhead) {              /* the playhead: its old and new columns, the header's step */
         if (u->shown_playhead >= 0)
@@ -719,7 +719,7 @@ uint32_t ui_seq_tempo_shown(const ui *u)
 void ui_seq_view_header(const ui *u, ui_seq_header *h)
 {
     const seq *q = play_seq(u->p);
-    const uint32_t want = q->want;              /* (PLAY asked; a STOP shows at once, before its notes let go) */
+    const uint32_t want = seq_play_on(q);    /* (PLAY asked; a STOP shows at once, before its notes let go) */
     int32_t at = want ? seq_step_now(q) : -1;
     char *t = h->transport;
     h->chip = u->seq_rec ? "REC" : "SEQ";       /* (REC: step record) */
@@ -763,7 +763,7 @@ void ui_seq_view_column(const ui *u, uint32_t i, ui_seq_roll_col *c)
     c->note = c->entry = 0;
     c->n = c->entry_n = 0;
     c->held = c->joined = 0;
-    c->playing = q->want && (int32_t)i == seq_step_now(q);   /* (PLAY on, and the playhead here) */
+    c->playing = seq_play_on(q) && (int32_t)i == seq_step_now(q);   /* (PLAY on, and the playhead here) */
     if (c->in) {
         if (st->kind == SEQ_NOTES_ON)
             src = st;
