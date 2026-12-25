@@ -75,6 +75,12 @@ class StageTest(unittest.TestCase):
             HP, HP + "    {FM_PARAM_OSC_SYNC, 1},\n    {FM_PARAM_OSC_RING, 1},\n").replace(
             "    t->release = 0;\n", "    t->release = 1;                           /* the release row */\n"))
 
+    def test_mix_is_ring_with_the_mix_moving(self):
+        self.stage("mix")
+        self.assertEqual(self.read(CPU_TEST), self.orig(CPU_TEST).replace(
+            HP, HP + "    {FM_PARAM_OSC_SYNC, 1},\n    {FM_PARAM_OSC_RING, 1},\n"
+            "    {FM_PARAM_OSC2_LEVEL, 0},\n    {FM_PARAM_OSC_MIX_ENV, 1000},\n"))
+
     def test_a_high_note_row_has_the_high_chord_and_its_mode_s_patch(self):
         self.stage("ring-hn")
         lines = self.read(CPU_TEST).splitlines(True)

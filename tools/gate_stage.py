@@ -4,7 +4,7 @@
 each edit's line must be there exactly once, or it stops (a second match edited quietly would time
 another patch). Standard library only.
 
-usage: gate_stage.py DIR MODE BYTES PAD      (DIR: the copy; MODE: plain, sync, xmod, ring, ui, seq, fade, rel, each
+usage: gate_stage.py DIR MODE BYTES PAD      (DIR: the copy; MODE: plain, sync, xmod, ring, ui, seq, fade, rel, mix, each
                                              maybe -hn; BYTES: never-run code ahead of the engine, 0 none;
                                              PAD: tools/gate_pad.c)
 """
@@ -22,7 +22,10 @@ ADD = {"plain": [], "ui": [], "fade": [],
        "xmod": ["    {FM_PARAM_OSC_RING, 1},"],
        "ring": ["    {FM_PARAM_OSC_SYNC, 1},", "    {FM_PARAM_OSC_RING, 1},"],
        "seq": ["    {FM_PARAM_OSC_SYNC, 1},", "    {FM_PARAM_OSC_RING, 1},"],   # (seq: ring too)
-       "rel": ["    {FM_PARAM_OSC_SYNC, 1},", "    {FM_PARAM_OSC_RING, 1},"]}   # (rel: ring, and a fifth voice releasing)
+       "rel": ["    {FM_PARAM_OSC_SYNC, 1},", "    {FM_PARAM_OSC_RING, 1},"],   # (rel: ring, and a fifth voice releasing)
+       # (mix: ring, with osc2's level the filter envelope's alone: no limit stops it, so it moves in every block)
+       "mix": ["    {FM_PARAM_OSC_SYNC, 1},", "    {FM_PARAM_OSC_RING, 1},",
+               "    {FM_PARAM_OSC2_LEVEL, 0},", "    {FM_PARAM_OSC_MIX_ENV, 1000},"]}
 # The fade row (#168): plain, with step F's patch at the fade's resonance (cpu_test_use_fade_patch), so F times
 # the top's fade to the input, which F's own resonance (700) no longer reaches
 FADE_ON = "    t->fade = 1;                              /* the fade row (#168) */"
