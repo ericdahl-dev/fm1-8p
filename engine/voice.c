@@ -9,6 +9,7 @@
 #endif
 #include "voice.h"
 #include "dyna.h"
+#include "units.h"
 
 /* Keeps a control-rate step inside the render loop that runs it: a call
  * there saves and restores every register, which costs more than the
@@ -137,15 +138,13 @@ void fm_voice_set_resonance(fm_voice *v, int32_t permille)
 /*
  * The amp envelope's level `level` against the note's peak (Q1.30), so
  * velocity doesn't scale the depths that follow envelope 2 (the mix's,
- * the cutoff's). A divide, once a control point (16 samples), only when
- * one of them follows it.
+ * the cutoff's). Once a control point (16 samples), only when one of them
+ * follows it.
  */
 static int32_t amp_share(const fm_voice *v, int32_t level)
 {
-    int64_t r;
     if (v->amp_env.peak <= 0) return 0;
-    r = ((int64_t)level << 30) / v->amp_env.peak;
-    return r > FM_ENV_FULL ? FM_ENV_FULL : (int32_t)r;
+    return fm_share_q30(level, v->amp_env.peak);
 }
 
 /* Envelope 2 for the depths that follow it: the amp envelope's share at
@@ -488,7 +487,7 @@ static int render_plain(fm_voice *v, const fm_voice_mod *m, int32_t *mix,
     i = chunk_plays(v, frames); /* all of it, or up to the sample the release ends on */
     if (i) {
         /* the wire: the pair peaks at 2.0 (both levels full; a ring's up to 3.5, held at 4.0),
-         * within the filter's hold (+-8.0), sync and cross-mod included
+         * within the filter's hold (+-16.0), sync and cross-mod included
          * (extreme_osc_settings_stay_bounded_and_release,
          * max_xmod_and_sync_stay_in_range) */
         FM_FAR(fm_osc_pair_render)(&v->osc, osc, i);

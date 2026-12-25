@@ -4,7 +4,7 @@
 each edit's line must be there exactly once, or it stops (a second match edited quietly would time
 another patch). Standard library only.
 
-usage: gate_stage.py DIR MODE BYTES PAD      (DIR: the copy; MODE: plain, sync, xmod, ring, ui, seq, fade, rel, mix or
+usage: gate_stage.py DIR MODE BYTES PAD      (DIR: the copy; MODE: plain, sync, xmod, ring, ui, seq, fade, rel, off, mix or
                                              a factory tone, f1..f32, each maybe -hn; BYTES: never-run code
                                              ahead of the engine, 0 none; PAD: tools/gate_pad.c)
 """
@@ -27,6 +27,7 @@ ADD = {"plain": [], "ui": [], "fade": [],
        # (mix: ring, with osc2's level the filter envelope's alone: no limit stops it, so it moves in every block)
        "mix": ["    {FM_PARAM_OSC_SYNC, 1},", "    {FM_PARAM_OSC_RING, 1},",
                "    {FM_PARAM_OSC2_LEVEL, 0},", "    {FM_PARAM_OSC_MIX_ENV, 1000},"]}
+ADD["off"] = ADD["mix"]                                                  # (off: mix, all four let go together)
 # The fade row (#168): plain, with step F's patch at the fade's resonance (cpu_test_use_fade_patch), so F times
 # the top's fade to the input, which F's own resonance (700) no longer reaches
 FADE_ON = "    t->fade = 1;                              /* the fade row (#168) */"
@@ -34,6 +35,11 @@ FADE_ON = "    t->fade = 1;                              /* the fade row (#168) 
 # The release row: ring, with a fifth voice in step F whose key goes up after its attack
 # (cpu_test_use_release_patch), so F times four held voices and one releasing
 RELEASE_ON = "    t->release = 1;                           /* the release row */"
+
+
+# The short release row: mix, its four notes let go in one block with a release of 1 ms, over and over
+# (cpu_test_use_short_release_patch), so F times the blocks they end in
+OFF_ON = "    t->off = 1;                               /* the short release row */"
 
 
 # A tone row, f1..f32: step F's whole patch is that factory tone, as the tree's firmware/patches.c has it
@@ -91,6 +97,8 @@ def stage(d, mode, nbytes, pad):
         s = _once(s, r"^    t->fade = 0;$", "the fade patch's switch", lambda m: FADE_ON)
     if base == "rel":
         s = _once(s, r"^    t->release = 0;$", "the release patch's switch", lambda m: RELEASE_ON)
+    if base == "off":
+        s = _once(s, r"^    t->off = 0;$", "the short release patch's switch", lambda m: OFF_ON)
     if tone:
         a = s.index(PATCH_START) + len(PATCH_START) if s.count(PATCH_START) == 1 else -1
         if a < 0:

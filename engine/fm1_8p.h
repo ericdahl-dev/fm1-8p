@@ -217,4 +217,34 @@ fm_status fm_engine_set_output_shift(fm_engine *e, uint8_t shift);
 /* Renders `frames` interleaved stereo frames (L, R) of signed 16-bit. */
 void fm_engine_render(fm_engine *e, int16_t *out, uint32_t frames);
 
+/*
+ * The same sound for a program that mixes it with other sound before an output stage of its own (#500): adds
+ * `frames` interleaved stereo frames (L, R) of the engine's mix to what `mix` holds, so clear it first or let it
+ * hold the other sound. Each call moves the engine on as fm_engine_render does: call one or the other for a block.
+ *
+ * The mix is Q8.24, taken before the soft clip and fm_engine_set_output_shift's gain. int16 full scale, 32768, is
+ * FM_RENDER_ADD_FULL_SCALE here: 0.5 and not 1.0, because fm_engine_render's +6 dB makeup is a doubling on the way
+ * to int16. So up to the soft clip's knee (-2.85 dBFS), at output shift 0, mix >> 8 is fm_engine_render's sample.
+ * Over the knee this one is not bent, so the program must limit its own output.
+ *
+ * One call adds at most FM_RENDER_ADD_MAX to a sample, plus or minus, whatever the patch and the voice count: 17
+ * times full scale (derived in docs/fixed-point.md; the loudest measured is 5.6 times, at full resonance). For
+ * scale: every voice's two saws at full and in phase, the filter open and the highpass off, reach 1.44 times full
+ * scale, 3.2 with the chorus; the spike wave, the ring and the bass boost go higher. int32 holds 15 times
+ * FM_RENDER_ADD_MAX; past that the caller's sum overflows.
+ *
+ * Its end: from FM_RENDER_ADD_TAIL frames after the last voice stops (fm_engine_active_voices is 0) every sample it
+ * adds is exactly 0, until the next note or change. A program may stop calling it there, and start again before the
+ * next note. Test the voices too, not only for zeros: a sounding voice can play 0 (a slow attack, a level at 0).
+ * While it doesn't call, the engine stands still: the LFO and the chorus's sweep, the filter envelope's and envelope
+ * 2's releases on idle voices (#396), a setting on its way to a new value (setting_glide) and the mod wheel go on from
+ * where they stopped. A long filter release can so make the next note audibly brighter than if it had run down: call
+ * on until it has, or fm_engine_patch_loaded before that note, which starts both envelopes from 0. A setting or wheel
+ * moved meanwhile starts its glide with the next call.
+ */
+#define FM_RENDER_ADD_FULL_SCALE (1 << 23)
+#define FM_RENDER_ADD_MAX (17 * FM_RENDER_ADD_FULL_SCALE)
+#define FM_RENDER_ADD_TAIL 2048u
+void fm_engine_render_add(fm_engine *e, int32_t *mix, uint32_t frames);
+
 #endif /* FM1_8P_H */
