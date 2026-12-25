@@ -160,23 +160,29 @@ void fm_engine_note_on(fm_engine *e, uint8_t note, uint8_t velocity);
 void fm_engine_note_off(fm_engine *e, uint8_t note);
 
 /*
- * MIDI control change (controller and value 0..127). Handled: 64
- * (sustain pedal, down at 64 or more), 120 (all sound off: silence now)
- * and 123 (all notes off: release every note, even those the pedal
- * holds). Others are ignored; the mod wheel comes in a later slice.
+ * MIDI control change (controller and value 0..127). Handled: 1 (the mod
+ * wheel), 64 (sustain pedal, down at 64 or more), 120 (all sound off:
+ * silence now), 121 (reset all controllers: the mod wheel down) and 123
+ * (all notes off: release every note, even those the pedal holds).
+ * Others are ignored.
  */
 void fm_engine_controller(fm_engine *e, uint8_t controller, uint8_t value);
 
 /*
- * A new patch has been loaded: call it once at the load, after the load's
- * all notes off (controller 123) and with its params. The new patch's
- * notes do not start from the last patch's envelopes: a voice that is not
- * sounding has its filter envelope and envelope 2 back at 0 now, and a
- * voice still sounding keeps its release, then starts them from 0 at its
- * next note if it has gone idle by then (struck again while it still
- * sounds it carries on, as any note). A param set alone, a knob turned,
- * does not call it: an idle voice's envelopes then carry on, as PG-8X's
- * do through a parameter change (#396).
+ * A new patch has been loaded. A load is, in this order and with no render
+ * between (firmware/play.c, play_render): controller 123 (all notes off),
+ * this call once, then the patch's params. The params may also come before
+ * the call: the sound is the same to the bit.
+ *
+ * The new patch's notes do not start from the last patch's envelopes: a
+ * voice that is not sounding has its filter envelope and envelope 2 back at
+ * 0 now, and a voice still sounding keeps its release, then starts them
+ * from 0 at its next note if it has gone idle by then (struck again while
+ * it still sounds it carries on, as any note). The filter's state goes the
+ * same way: cleared on a voice not sounding, so the last patch does not
+ * drain into the next note as a thump (#504). A param set alone, a knob
+ * turned, does not call it: an idle voice's envelopes then carry on, as
+ * PG-8X's do through a parameter change (#396).
  */
 void fm_engine_patch_loaded(fm_engine *e);
 

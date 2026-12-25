@@ -581,6 +581,11 @@ uint32_t seq_playing(const seq *s)
     return s->want || s->playing;
 }
 
+uint32_t seq_play_on(const seq *s)
+{
+    return s->want != 0;
+}
+
 int32_t seq_step_now(const seq *s)
 {
     return s->step_now;

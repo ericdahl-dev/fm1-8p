@@ -1,6 +1,7 @@
 """Tests for tools/gate_stage.py, the CPU rows' staging edits (#335): what GNU sed did, on macOS too."""
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -17,13 +18,36 @@ HN = ("static const uint8_t CHORD[FM_MAX_VOICES] = {115, 117, 119, 121, 122, 123
       "   /* #269: the high notes */\n")
 
 
+# Step F's hold on the host: prints how many of its 86 blocks end with every voice's mix still gliding
+GLIDING = """
+#include <stdio.h>
+#include "cpu_test.h"
+static cpu_test t;
+static int32_t out[2 * CT_BLOCK];
+int main(void)
+{
+    int b, i, all = 0;
+    if (cpu_test_init(&t)) return 1;
+    cpu_test_request_voices(&t, (int32_t)CT_FULL);
+    for (b = 0; b < 86; b++) {
+        int n = 0;
+        cpu_test_render(&t, out, CT_BLOCK);
+        for (i = 0; i < CT_FULL_VOICES; i++) n += t.engine.voices[i].mix_step != 0;
+        all += n == CT_FULL_VOICES;
+    }
+    printf("%d\\n", all);
+    return 0;
+}
+"""
+
+
 class StageTest(unittest.TestCase):
     """stage(DIR, MODE, BYTES, PAD): DIR, a copy of the tree, edited for one CPU row at one layout."""
 
     def setUp(self):
         self.d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.d)
-        for f in (CPU_TEST, CPU_MOD, "engine/fm1_8p.h"):
+        for f in (CPU_TEST, CPU_MOD, "engine/fm1_8p.h", "firmware/patches.c"):
             os.makedirs(os.path.dirname(os.path.join(self.d, f)), exist_ok=True)
             shutil.copy(os.path.join(ROOT, f), os.path.join(self.d, f))
 
@@ -74,6 +98,54 @@ class StageTest(unittest.TestCase):
         self.assertEqual(self.read(CPU_TEST), self.orig(CPU_TEST).replace(
             HP, HP + "    {FM_PARAM_OSC_SYNC, 1},\n    {FM_PARAM_OSC_RING, 1},\n").replace(
             "    t->release = 0;\n", "    t->release = 1;                           /* the release row */\n"))
+
+    def test_mix_is_ring_with_the_mix_moving(self):
+        self.stage("mix")
+        self.assertEqual(self.read(CPU_TEST), self.orig(CPU_TEST).replace(
+            HP, HP + "    {FM_PARAM_OSC_SYNC, 1},\n    {FM_PARAM_OSC_RING, 1},\n"
+            "    {FM_PARAM_OSC2_LEVEL, 0},\n    {FM_PARAM_OSC_MIX_ENV, 1000},\n"))
+
+    def test_mix_s_step_f_moves_every_voice_s_mix_in_every_block(self):
+        for d in ("engine", "firmware"):
+            shutil.copytree(os.path.join(ROOT, d), os.path.join(self.d, d), dirs_exist_ok=True)
+        for mode, blocks in (("mix", "86"), ("mix-hn", "86")):
+            shutil.copy(os.path.join(ROOT, CPU_TEST), os.path.join(self.d, CPU_TEST))
+            self.stage(mode)
+            src, exe = os.path.join(self.d, "gliding.c"), os.path.join(self.d, "gliding")
+            with open(src, "w") as fh:
+                fh.write(GLIDING)
+            eng = os.path.join(self.d, "engine")
+            subprocess.run([os.environ.get("CC", "cc"), "-std=c99", "-O1", "-I", eng, "-I", os.path.join(self.d, "firmware"),
+                            src, os.path.join(self.d, CPU_TEST)]
+                           + sorted(os.path.join(eng, f) for f in os.listdir(eng) if f.endswith(".c"))
+                           + ["-lm", "-o", exe], check=True)
+            self.assertEqual(subprocess.run([exe], check=True, stdout=subprocess.PIPE).stdout.decode().strip(), blocks)
+
+    def test_a_tone_row_plays_that_factory_tone_as_it_is(self):
+        self.stage("f30-hn")
+        text = self.read(CPU_TEST)
+        patch = text[text.index(S.PATCH_START):]
+        patch = patch[:patch.index("};\n")].splitlines()[1:]
+        # one line per field the engine has a param for, tone 30's values (firmware/patches.c)
+        self.assertEqual(len(patch), len(set(patch)))
+        self.assertGreater(len(patch), 40)
+        for line in ("    {FM_PARAM_OSC_MIX_ENV, 1000},", "    {FM_PARAM_FILTER_ENV_DECAY_MS, 21287},",
+                     "    {FM_PARAM_OSC2_LEVEL, 622},", "    {FM_PARAM_OSC_RING, 1},", "    {FM_PARAM_OSC_SYNC, 0},",
+                     "    {FM_PARAM_OSC2_FINE_CENTS, -12},"):
+            self.assertIn(line, patch)
+        self.assertIn(HN, text)
+        # the rest of the file is the tree's own
+        a, b = self.orig(CPU_TEST), text.replace(HN, "")
+        self.assertEqual(a[a.index("};\n", a.index(S.PATCH_START)):], b[b.index("};\n", b.index(S.PATCH_START)):])
+
+    def test_a_tone_s_long_attack_is_read_as_the_firmware_reads_it(self):
+        self.stage("f17")       # its filter attack is past 32767 ms (#437)
+        self.assertIn("    {FM_PARAM_FILTER_ENV_ATTACK_MS, 38846},\n", self.read(CPU_TEST))
+
+    def test_a_tone_that_is_not_there_stops(self):
+        for mode in ("f0", "f33", "f", "f30x"):
+            with self.assertRaises(S.StageError):
+                self.stage(mode)
 
     def test_a_high_note_row_has_the_high_chord_and_its_mode_s_patch(self):
         self.stage("ring-hn")
