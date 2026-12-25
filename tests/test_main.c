@@ -14,6 +14,9 @@
 #error "fm1_8p.h must not include engine/chorus.h"
 #endif
 
+/* The filter a sample at a time, which the engine no longer has: the tests' reference. */
+#include "filter_sample.c"
+
 #include "test_engine.c"
 #include "test_host.c"
 #include "test_poly.c"
