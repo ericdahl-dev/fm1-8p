@@ -33,7 +33,7 @@
 
 /* The sound of a patch, as a number (#494): add 1 when a change alters how an existing patch sounds, with a
  * line in CHANGELOG.md. Patch files keep it (docs/patch-file.md). It does not cover the voice count. */
-#define FM_SOUND_REVISION 3
+#define FM_SOUND_REVISION 4
 
 #define FM_MAX_VOICES 8
 /* The mix gain over the voice count, Q1.30: 0.25 (the -12 dB of headroom of
@@ -114,7 +114,7 @@ typedef struct {
     uint32_t tick_left;  /* samples until the next control tick */
     uint32_t ticks;      /* control ticks since init */
     uint8_t mod_on;      /* the last tick applied a nonzero depth */
-    uint8_t glide_moving; /* setting_glide (#146): a setting is on its way */
+    uint8_t glide_moving; /* setting_glide (#146): bit 0, a setting is on its way; bit 1, a load (#509) */
     uint8_t wheel_moving; /* the mod wheel (#41) is on its way to wheel_to */
     uint8_t porta_moving; /* portamento (#62): a voice is still gliding */
     uint8_t porta_has;    /* porta_from is a note (none yet after init) */
@@ -184,7 +184,12 @@ void fm_engine_controller(fm_engine *e, uint8_t controller, uint8_t value);
  * from 0 at its next note if it has gone idle by then (struck again while
  * it still sounds it carries on, as any note). The filter's state goes the
  * same way: cleared on a voice not sounding, so the last patch does not
- * drain into the next note as a thump (#504). A param set alone, a knob
+ * drain into the next note as a thump (#504). If no voice is sounding, the
+ * settings that glide (setting_glide, #146) are at the new patch's values
+ * from the next note or render on, so its first note does not start on the
+ * way from the last patch's, or from the power-on values (#509); with a
+ * voice sounding they glide there. (DCO-2's level under a mix envelope still
+ * moves there over the note's first 16 samples.) A param set alone, a knob
  * turned, does not call it: an idle voice's envelopes then carry on, as
  * PG-8X's do through a parameter change (#396).
  */

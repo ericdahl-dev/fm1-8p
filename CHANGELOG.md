@@ -8,6 +8,9 @@ sounds adds one to it, and a line here, newest first: the revision, the commit o
 which patches. A patch file keeps the revision each patch was made on
 ([docs/patch-file.md](docs/patch-file.md)).
 
+- **4**: #509. After a patch load (`fm_engine_patch_loaded`) with no voice sounding, the levels, filter and LFO pitch depths
+  are at the patch's own values from its first note, where they glided there over about 50 ms from the last patch's, or
+  from the power-on values in a fresh engine. Every patch with `setting_glide`, for a note in that time.
 - **3**: #502. The mod wheel's vibrato is always a triangle and ignores the LFO delay, whatever the patch's own LFO
   does. Every patch, only while the wheel is up.
 - **2**: #501. The LFO's delay is one for all voices, not one a voice. A note played with no key down starts it again
