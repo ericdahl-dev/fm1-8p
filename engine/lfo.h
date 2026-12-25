@@ -41,6 +41,9 @@ void fm_lfo_set_wave(fm_lfo *l, uint8_t wave);
  * engine's sample rate; one 64-by-32 divide, on events only. */
 #define FM_LFO_MAX_CENTIHZ 3000
 void fm_lfo_set_rate(fm_lfo *l, int32_t centihz, uint32_t sample_rate);
+/* The triangle at this tick (Q1.30), whatever the waveform, without
+ * advancing: the mod wheel's vibrato (#502). Call it before fm_lfo_tick. */
+int32_t fm_lfo_triangle(const fm_lfo *l);
 /* Value for this tick (Q1.30), then advances one tick. */
 int32_t fm_lfo_tick(fm_lfo *l);
 

@@ -39,9 +39,16 @@ void fm_lfo_set_rate(fm_lfo *l, int32_t centihz, uint32_t sample_rate)
                                   FM_LFO_TICK_SHIFT);
 }
 
+int32_t fm_lfo_triangle(const fm_lfo *l)
+{
+    uint32_t q = l->phase + 0x40000000u; /* 0 at the start, rising */
+    if (q & 0x80000000u) q = ~q;         /* fold: 0..2^31 and back */
+    return (int32_t)q - FM_LFO_FULL;     /* -1.0..+1.0 */
+}
+
 int32_t fm_lfo_tick(fm_lfo *l)
 {
-    uint32_t p = l->phase, q;
+    uint32_t p = l->phase;
     int32_t v;
     switch (l->wave) {
     case FM_LFO_SAW: /* 0 at the start, up to +1, jump to -1, up to 0 */
@@ -53,10 +60,8 @@ int32_t fm_lfo_tick(fm_lfo *l)
     case FM_LFO_RANDOM:
         v = l->held;
         break;
-    default: /* triangle: 0 at the start, rising */
-        q = p + 0x40000000u;
-        if (q & 0x80000000u) q = ~q;  /* fold: 0..2^31 and back */
-        v = (int32_t)q - FM_LFO_FULL; /* -1.0..+1.0 */
+    default:
+        v = fm_lfo_triangle(l);
         break;
     }
     l->phase = p + l->inc;
