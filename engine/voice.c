@@ -452,16 +452,22 @@ uint32_t fm_voice_busy_derived(const fm_voice *v, const fm_voice_mod *m)
 /*
  * 1 if the oscillators can render the whole chunk at once
  * (fm_osc_pair_render): the voice plays all of it and nothing in it can
- * change them. Not while the amp envelope is idle or in its release (the
- * voice stops mid-chunk), nor with the mix moving (FM_BUSY_MIX).
- * Otherwise the oscillators run a sample at a time, as far as the voice
- * plays. The one rule for both render loops.
+ * change them. Not with the mix moving (FM_BUSY_MIX), nor while the amp
+ * envelope is idle, nor in the chunk its release ends in (the voice stops
+ * there): a copy of the envelope, run over the chunk, tells. Otherwise the
+ * oscillators run a sample at a time, as far as the voice plays. The one
+ * rule for both render loops.
  */
-static int osc_chunk_safe(const fm_voice *v)
+static int osc_chunk_safe(const fm_voice *v, uint32_t frames)
 {
     uint8_t stage = v->amp_env.stage;
-    return stage != FM_ENV_IDLE && stage != FM_ENV_RELEASE &&
-           !(fm_voice_busy(v) & FM_BUSY_MIX);
+    if (stage == FM_ENV_IDLE || (fm_voice_busy(v) & FM_BUSY_MIX)) return 0;
+    if (stage == FM_ENV_RELEASE) {
+        fm_env e = v->amp_env;
+        fm_env_advance(&e, frames);
+        return e.stage != FM_ENV_IDLE;
+    }
+    return 1;
 }
 
 /*
@@ -486,7 +492,7 @@ static int render_plain(fm_voice *v, const fm_voice_mod *m, int32_t *mix,
 #ifdef FM_CHECK_BUSY
     assert(!fm_voice_busy_derived(v, m)); /* the busy word hid a processor */
 #endif
-    if (osc_chunk_safe(v) && frames) {
+    if (osc_chunk_safe(v, frames) && frames) {
         /* the note plays the whole chunk: the oscillators all at once */
         FM_FAR(fm_osc_pair_render)(&v->osc, osc, frames);
         for (i = 0; i < frames; i++)
@@ -587,7 +593,7 @@ void fm_voice_render_add(fm_voice *v, const fm_voice_mod *m,
 {
     uint32_t i, told = 0; /* the lazy envelopes know of samples < told */
     if (render_plain(v, m, mix, osc, frames)) return;
-    if (osc_chunk_safe(v)) {
+    if (osc_chunk_safe(v, frames)) {
         render_runs(v, m, mix, osc, frames);
         return;
     }

@@ -505,14 +505,20 @@ static void render_blocks(int16_t *out, uint32_t from, uint32_t to, uint32_t blo
 
 /*
  * One voice: a held note, a steal whose key comes up 264 samples later
- * (inside a chunk, whatever the block size), a release so short it ends
- * there, then another note on the same voice, whose oscillators carry on
+ * (inside a chunk, whatever the block size), a release that ends before
+ * the next note, inside a chunk too, then another note on the same voice, whose oscillators carry on
  * from where the last note left them.
  */
-static void play_steal_release(int16_t *out, uint32_t block)
+static void play_steal_release(int16_t *out, uint32_t block, int32_t release_ms, int filtered)
 {
     init_poly(1);
-    fm_engine_set_param(&poly, FM_PARAM_AMP_RELEASE_MS, 0);
+    fm_engine_set_param(&poly, FM_PARAM_AMP_RELEASE_MS, release_ms);
+    if (filtered) {
+        fm_engine_set_param(&poly, FM_PARAM_OSC2_LEVEL, 700);
+        fm_engine_set_param(&poly, FM_PARAM_FILTER_CUTOFF_CENTS, 9000);
+        fm_engine_set_param(&poly, FM_PARAM_FILTER_RESONANCE, 700);
+        fm_engine_set_param(&poly, FM_PARAM_FILTER_ENV_AMOUNT_CENTS, 3000);
+    }
     fm_engine_note_on(&poly, 60, 100);
     render_blocks(out, 0, 1000, block);
     fm_engine_note_on(&poly, 64, 100); /* steals the voice */
@@ -531,9 +537,13 @@ static void play_steal_release(int16_t *out, uint32_t block)
 TT_TEST(release_ending_mid_chunk_does_not_depend_on_block_size)
 {
     static int16_t whole[2 * 4096], single[2 * 4096];
-    play_steal_release(whole, 64);
-    play_steal_release(single, 1);
-    TT_CHECK(memcmp(whole, single, sizeof whole) == 0);
+    int32_t ms;
+    for (ms = 0; ms < 12; ms++) { /* landing all over a chunk; with the filter at rest and running */
+        play_steal_release(whole, 64, ms, ms & 1);
+        TT_CHECK_EQ(poly.voices[0].amp_env.stage == FM_ENV_IDLE, 0);
+        play_steal_release(single, 1, ms, ms & 1);
+        TT_CHECK(memcmp(whole, single, sizeof whole) == 0);
+    }
 }
 
 static void run_poly_tests(void)
