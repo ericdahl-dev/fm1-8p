@@ -1043,6 +1043,17 @@ FM_HOT static FM_NOINLINE int32_t next_special(fm_osc_pair *p)
     return p->sync ? sync_dc(p, b, p->osc[0].phase < t0) : b;
 }
 
+/* Oscillator `which`'s sample at its phase as wave_at_dt gives it, the pulse's two saws inline (xmod_run's loop:
+ * no call a sample for the wave the cross-mod row plays on both oscillators). */
+FM_HOT static inline int32_t wave_w_at(fm_osc_pair *p, uint8_t which, uint8_t w, uint32_t dt0)
+{
+    fm_osc *o = &p->osc[which];
+    if (w == FM_WAVE_PULSE)
+        return (int32_t)(((int64_t)(saw_at(o->phase, dt0) - saw_at(o->phase + p->pw[which], o->inc)) *
+                          p->pw_gain[which]) >> 30);
+    return wave_at_dt(p, which, dt0);
+}
+
 /*
  * The next `n` samples with cross-mod on and osc2 heard, as next_special gives them, with osc2's level moved by
  * `step` before each (0: as set; otherwise the caller has seen that no sample's level is 0, as
@@ -1052,17 +1063,23 @@ FM_HOT static FM_NOINLINE int32_t next_special(fm_osc_pair *p)
  */
 FM_HOT static FM_NOINLINE void xmod_run(fm_osc_pair *p, int32_t *out, uint32_t n, int32_t step)
 {
+    const uint8_t w0 = p->wave[0], w1 = p->wave[1];
     const uint32_t inc = p->osc[1].inc, xinc = p->xmod_inc;
-    const int32_t level0 = p->level[0], g = wave_level[1][p->wave[1]];
-    const int up = p->wave[0] == FM_WAVE_SAW, ringed = p->ring, sync = p->sync;
+    const int32_t level0 = p->level[0], g = wave_level[1][w1];
+    const int up = w0 == FM_WAVE_SAW, ringed = p->ring, sync = p->sync;
     int32_t req = p->req[1], level = p->level[1];
     uint32_t i;
     for (i = 0; i < n; i++) {
         uint32_t t0 = p->osc[0].phase;
-        int32_t a = wave_at(p, 0), b, m = up ? -a : a;
+        int32_t a = wave_w_at(p, 0, w0, p->osc[0].inc), b, m = up ? -a : a;
         int64_t now = (int64_t)inc + (((int64_t)xinc * m) >> 24);
         p->osc[1].inc = now < 0 ? 0u : now > FM_OSC_MAX_INC ? FM_OSC_MAX_INC : (uint32_t)now;
-        b = osc2_at(p);
+        if (!p->sync_pend) {
+            b = wave_w_at(p, 1, w1, p->osc[1].inc);
+        } else { /* osc2_at's restart sample */
+            b = wave_w_at(p, 1, w1, 0) + p->sync_after;
+            p->sync_pend = 0;
+        }
         b += advance(p);
         if (step) {
             req += step;
