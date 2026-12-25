@@ -174,6 +174,11 @@ int32_t fm_osc_pair_next(fm_osc_pair *p);
  */
 void fm_osc_pair_render(fm_osc_pair *p, int32_t *out, uint32_t n);
 /*
+ * Before a note starts from silence, its pitch and levels set: a synced pair whose DC offset is another sound's gets
+ * its own, and osc2 in step with osc1 (#505). No sync, or an offset already near: nothing.
+ */
+void fm_osc_pair_sync_start(fm_osc_pair *p);
+/*
  * The next `n` mixed samples with osc2's level (as set) moved on by `step`
  * before each: exactly what `n` times fm_osc_pair_set_level and
  * fm_osc_pair_next give. Returns 1 if it ran: osc2's level is then the

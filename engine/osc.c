@@ -1432,3 +1432,72 @@ FM_HOT int fm_osc_pair_render_glide(fm_osc_pair *p, int32_t *out, uint32_t n, in
     }
     return 1;
 }
+
+/*
+ * A synced pair about to start from silence (#505): is its offset (sync_dc) the one for this sound? The mean of the
+ * cycle to come is estimated from a stand-in of SYNC_EST samples, however long the real one is: both increments
+ * scaled to it, osc2 in step from osc1's start, taken halfway between the points so that no restart falls in it. It
+ * is within 0.04 of the offset the pair settles on (the factory tones, keys 36 to 84). An offset within
+ * SYNC_DC_NEAR of the estimate stays: it is the sound's own, and closer than the estimate. Past it the last sound
+ * left it, or none has played, and the estimate takes its place. The cycle's sum so far (dc_sum) becomes part of the
+ * next offset, so a sum from another sound or key does the same harm a cycle later; a quiet start shows it soonest
+ * (22 CLAV), hence the tighter SYNC_SUM_NEAR. That also finds osc2 out of step, as after another key: it made the
+ * sum. Where either is off, osc2 goes in step with osc1 and the sum is what the cycle so far would have left. Once per
+ * note on a synced pair, nothing per sample.
+ */
+#define SYNC_EST_LOG2 7
+#define SYNC_EST (1 << SYNC_EST_LOG2)
+#define SYNC_EST_RUN 32 /* samples at a time, on the stack */
+#define SYNC_DC_NEAR (1 << 20) /* 1/16 of a wave's peak, Q8.24 */
+#define SYNC_SUM_NEAR (1 << 16) /* 1/256 of a wave's peak, over the cycle, Q8.24 */
+void fm_osc_pair_sync_start(fm_osc_pair *p)
+{
+    uint32_t inc0 = p->osc[0].inc, inc1 = p->osc[1].inc, xmod_inc = p->xmod_inc, noise = p->noise;
+    uint32_t t0 = p->osc[0].phase, t1 = p->osc[1].phase, step = 1u << (32 - SYNC_EST_LOG2), k, i;
+    uint32_t before = t0 >> (32 - SYNC_EST_LOG2); /* the points osc1 is past */
+    uint32_t in_step; /* osc2's phase in step with osc1 */
+    uint8_t special = p->special;
+    int32_t out[SYNC_EST_RUN], mean, d;
+    int64_t sum = 0, part = 0, off, most;
+    int near;
+    uint64_t len, inc;
+    if (!p->sync || inc0 == 0) return;
+    len = ((uint64_t)step * p->recip0) >> p->recip0_sh; /* a stand-in sample in real ones, Q16 */
+    p->sync = 0;
+    p->special = p->ring || p->xmod;
+    p->osc[0].inc = step;
+    inc = (len * inc1) >> 16;
+    p->osc[1].inc = inc > 0x7FFFFFFFu ? 0x7FFFFFFFu : (uint32_t)inc;
+    p->xmod_inc = (uint32_t)((len * xmod_inc) >> 16);
+    p->osc[0].phase = step / 2;
+    p->osc[1].phase = p->osc[1].inc / 2;
+    for (k = 0; k < SYNC_EST; k += SYNC_EST_RUN) {
+        FM_FAR(fm_osc_pair_render)(p, out, SYNC_EST_RUN);
+        for (i = 0; i < SYNC_EST_RUN; i++) {
+            if (k + i < before) part += out[i];
+            sum += out[i];
+        }
+    }
+    p->sync = 1;
+    p->special = special;
+    p->osc[0].inc = inc0;
+    p->osc[1].inc = inc1;
+    p->xmod_inc = xmod_inc;
+    p->osc[0].phase = t0;
+    p->osc[1].phase = t1;
+    p->noise = noise;
+    mean = (int32_t)(sum >> SYNC_EST_LOG2);
+    d = mean - p->dc;
+    in_step = (uint32_t)(((((uint64_t)t0 * p->recip0) >> p->recip0_sh) * inc1) >> 16); /* restart_x, from flash */
+    near = d <= SYNC_DC_NEAR && d >= -SYNC_DC_NEAR;
+    if (near) mean = p->dc;
+    part = ((part - (int64_t)before * mean) >> 8) * (int64_t)len >> 8;
+    off = p->dc_sum - part;
+    most = ((int64_t)SYNC_SUM_NEAR * (int64_t)len) >> (16 - SYNC_EST_LOG2);
+    if (near && off <= most && off >= -most) return;
+    p->dc = mean;
+    p->dc_sum = part;
+    p->osc[1].phase = in_step;
+    p->sync_pend = 0;
+    p->sync_after = 0;
+}
