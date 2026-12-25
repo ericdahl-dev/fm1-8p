@@ -504,7 +504,7 @@ static int render_plain(fm_voice *v, const fm_voice_mod *m, int32_t *mix,
         if (v->amp_env.stage == FM_ENV_IDLE) break; /* the release ended */
         level = fm_env_step(&v->amp_env);
         /* the wire: the pair peaks at 2.0 (both levels full; a ring's up to 3.5, held at 4.0),
-         * within the filter's hold (+-8.0), sync and cross-mod included
+         * within the filter's hold (+-16.0), sync and cross-mod included
          * (extreme_osc_settings_stay_bounded_and_release,
          * max_xmod_and_sync_stay_in_range) */
         last = FM_FAR(fm_osc_pair_next)(&v->osc);
