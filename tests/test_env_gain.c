@@ -101,8 +101,69 @@ TT_TEST(env_gain_add_of_no_samples_changes_nothing)
     TT_CHECK_EQ(memcmp(&a, &b, sizeof a), 0);
 }
 
+/*
+ * fm_env_release_plays against the count taken a sample at a time: fm_env_next on a copy until the stage goes
+ * idle. Random releases, most of them short (segments of a few samples, where the chunk crosses many), with key
+ * follow and a raised floor, asked at every stretch from 1 to 70 samples and at random points of the release.
+ * The envelope asked is not changed. The run must reach the edges the count turns on: a segment that ends one
+ * and two samples before the stretch does, a landing on the stretch's last sample and on its last but one, in
+ * the envelope's first segment and in a later one.
+ */
+TT_TEST(env_release_plays_counts_to_the_landing_sample)
+{
+    uint32_t t, n, asked = 0, ended = 0, on_last = 0, on_last_but_one = 0, seg_n1 = 0, seg_n2 = 0;
+    uint32_t later_last = 0, later_last_but_one = 0;
+    int same = 1;
+    eg_seed = 777u;
+    for (t = 0; t < 40000u; t++) {
+        fm_env_settings set;
+        fm_env e;
+        uint32_t k, steps;
+        set.attack_samples = eg_rand() % 40u;
+        set.decay_samples = eg_rand() % 400u;
+        set.release_samples = eg_rand() % 3u ? 1u + eg_rand() % 300u : eg_time();
+        set.sustain = (int32_t)(eg_rand() % ((1u << 30) + 1u));
+        set.key_follow = eg_rand() % 2u ? 0 : (int32_t)(eg_rand() % 1001u);
+        set.attack_min = 0u;
+        fm_env_init(&e, &set);
+        if (eg_rand() % 2u) fm_env_set_floor(&e, FM_ENV_FLOOR + (int32_t)(eg_rand() % 2000000u));
+        e.peak = (int32_t)(1u + eg_rand() % (1u << 30));
+        fm_env_key(&e, (uint8_t)(eg_rand() % 128u));
+        fm_env_gate_on(&e);
+        for (k = eg_rand() % 300u; k; k--) fm_env_next(&e);
+        fm_env_gate_off(&e);
+        steps = eg_rand() % 4u ? eg_rand() % 40u : eg_rand() % 3000u; /* into the release */
+        for (k = 0; k < steps && e.stage == FM_ENV_RELEASE; k++) fm_env_next(&e);
+        if (e.stage != FM_ENV_RELEASE) continue;
+        for (n = 1; n <= 70u; n++) {
+            fm_env c = e, before = e;
+            uint32_t want = 0, got, first_seg = e.seg;
+            while (want < n && c.stage != FM_ENV_IDLE) { fm_env_next(&c); want++; }
+            got = fm_env_release_plays(&e, n);
+            same &= got == want && memcmp(&e, &before, sizeof e) == 0;
+            asked++;
+            seg_n1 += first_seg + 1u == n;
+            seg_n2 += first_seg + 2u == n;
+            if (c.stage == FM_ENV_IDLE) {
+                ended++;
+                on_last += want == n;
+                on_last_but_one += want + 1u == n;
+                later_last += want == n && first_seg + 1u < n;          /* past the first segment's own end */
+                later_last_but_one += want + 1u == n && first_seg + 2u < n;
+            }
+        }
+    }
+    TT_CHECK(same);
+    TT_CHECK(asked > 1000000u);
+    TT_CHECK(ended > 100000u);
+    TT_CHECK(seg_n1 > 10000u && seg_n2 > 10000u);
+    TT_CHECK(on_last > 1000u && on_last_but_one > 1000u);
+    TT_CHECK(later_last > 1000u && later_last_but_one > 1000u);
+}
+
 static void run_env_gain_tests(void)
 {
     TT_RUN(env_gain_add_is_the_per_sample_loop_over_random_notes);
     TT_RUN(env_gain_add_of_no_samples_changes_nothing);
+    TT_RUN(env_release_plays_counts_to_the_landing_sample);
 }
