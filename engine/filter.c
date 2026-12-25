@@ -908,24 +908,25 @@ FM_HOT static void block_highpass(fm_filter *f, int32_t *x, uint32_t n)
 FM_HOT static void block_section1(fm_filter *f, const int32_t *x, int32_t *u, uint32_t n)
 {
     int32_t a1 = f->a1, a2 = f->a2, a3 = f->a3, a = f->a, z3 = f->z3, zt = f->zt;
-    int32_t i1 = f->s[0], i2 = f->s[1], c0 = f->c[0], c1 = f->c[1];
+    int32_t i1 = f->s[0], i2 = f->s[1];
+    uint32_t c0 = (uint32_t)f->c[0], c1 = (uint32_t)f->c[1]; /* under 2^30 */
     uint32_t i;
     for (i = 0; i < n; i++) {
         int32_t v3 = (mul_q30(x[i], a) >> 1) - i2, v1, dv;
         int64_t p = (int64_t)a1 * i1 + (int64_t)a2 * v3 + c0;
         v1 = (int32_t)(p >> 30);
-        c0 = (int32_t)(p & 0x3FFFFFFF);
+        c0 = (uint32_t)p & 0x3FFFFFFFu;
         p = (int64_t)a2 * i1 + (int64_t)a3 * v3 + c1;
         dv = (int32_t)(p >> 30);
-        c1 = (int32_t)(p & 0x3FFFFFFF);
+        c1 = (uint32_t)p & 0x3FFFFFFFu;
         u[i] = i2 + dv + (int32_t)(((int64_t)dv * z3) >> 30) - (int32_t)(((int64_t)i1 * zt) >> 27);
         i1 = 2 * v1 - i1;
         i2 += 2 * dv;
     }
     f->s[0] = i1;
     f->s[1] = i2;
-    f->c[0] = c0;
-    f->c[1] = c1;
+    f->c[0] = (int32_t)c0;
+    f->c[1] = (int32_t)c1;
 }
 
 /* Section 2 with its zeros and the output's hold: u[] (Q9.23) to Q8.24, in place. */
