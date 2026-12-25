@@ -226,6 +226,47 @@ TT_TEST(render_at_the_device_gain_is_the_engines_render)
     TT_CHECK(!louder);
 }
 
+/* render -S: the engine's spare voice. Four notes, the first let go, and a fifth: four voices and the spare one
+ * play what five voices do, at 5/4 of their level; with -o too, whose DCO-2 offset the spare voice shares. */
+TT_TEST(render_with_the_spare_voice_finishes_a_cut_release)
+{
+    static const uint8_t trk[] = {
+        0x00, 0x90, 60, 30, 0x00, 0x90, 64, 30, 0x00, 0x90, 67, 30, 0x00, 0x90, 71, 30,
+        0x60, 0x80, 60, 0, 0x08, 0x90, 74, 30, 0x60, 0x80, 74, 0, 0x00, 0xFF, 0x2F, 0x00};
+    render_opts o;
+    uint32_t frames, rate, f2, r2, i, k, far = 0;
+    int16_t *a, *b;
+    FILE *f = fopen("build/spare.mid", "wb");
+    TT_CHECK(f != NULL);
+    fwrite("MThd\0\0\0\6\0\0\0\1\0\140MTrk\0\0\0", 1, 21, f);
+    fputc((int)sizeof trk, f);
+    fwrite(trk, 1, sizeof trk, f);
+    fclose(f);
+    for (k = 0; k < 2; k++) {
+        memset(&o, 0, sizeof o);
+        o.sample_rate = 44100;
+        o.osc2_offset_milli = k * 250;
+        o.param_id[0] = FM_PARAM_AMP_RELEASE_MS, o.param_value[0] = 2000;
+        o.param_id[1] = FM_PARAM_OSC2_LEVEL, o.param_value[1] = 1000;
+        o.param_id[2] = FM_PARAM_OSC2_FINE_CENTS, o.param_value[2] = 9;
+        o.param_id[3] = FM_PARAM_AMP_LEVEL, o.param_value[3] = 500; /* under the soft clip */
+        o.param_count = 4;
+        o.voice_count = 5;
+        TT_CHECK_EQ(render_midi_file("build/spare.mid", "build/spare-5.wav", &o), 0);
+        o.voice_count = 4;
+        o.spare = 1;
+        TT_CHECK_EQ(render_midi_file("build/spare.mid", "build/spare-4.wav", &o), 0);
+        a = read_wav_pcm("build/spare-5.wav", &frames, &rate);
+        b = read_wav_pcm("build/spare-4.wav", &f2, &r2);
+        TT_CHECK(a != NULL && b != NULL);
+        TT_CHECK_EQ(frames, f2);
+        for (i = 0; i < 2 * frames; i++) far += abs(5 * a[i] - 4 * b[i]) > 9; /* (each rounded) */
+        free(a);
+        free(b);
+    }
+    TT_CHECK_EQ(far, 0);
+}
+
 TT_TEST(same_midi_file_renders_byte_identical_wav)
 {
     render_opts o = { .sample_rate = 44100, .tail_ms = 400 };
@@ -702,6 +743,7 @@ TT_TEST(render_offset_moves_a_free_dco2_and_leaves_a_synced_one)
 
 static void run_host_tests(void)
 {
+    TT_RUN(render_with_the_spare_voice_finishes_a_cut_release);
     TT_RUN(slurp_fails_cleanly_on_missing_and_empty_files);
     TT_RUN(wav_header_has_requested_rate_and_length);
     TT_RUN(one_note_midi_file_renders_at_note_pitch);

@@ -36,6 +36,91 @@ typedef char fm_require_arithmetic_shift[((-8 >> 1) == -4) ? 1 : -1];
 typedef char fm_require_engine_within_its_32_bit_budget[
     (sizeof(void *) != 4 || sizeof(fm_engine) <= FM_ENGINE_BUDGET_32) ? 1 : -1];
 
+/* Voices that can sound: the played ones, then the spare one when it is on.
+ * Whatever a sounding voice follows (a bend, a setting, a control tick)
+ * goes over these; giving a note a voice goes over `voice_count` alone. */
+static uint8_t sounding_voices(const fm_engine *e)
+{
+    return (uint8_t)(e->voice_count + e->spare);
+}
+
+/* No spare voice for a patch too costly for a voice more: sync, cross-mod, a spike wave, or the two below; nor beside a
+ * release under SPARE_RELEASE_MIN_MS: that tail is hardly missed, and voices that end together in a block cost more
+ * than held ones. By the settings and the keys alone, so every device and render decides alike. */
+#define SPARE_RELEASE_MIN_MS 50
+
+/* Whether a setting is still on its way (setting_glide) */
+static int gliding(const fm_engine *e, uint16_t id)
+{
+    return e->params[id] != fm_engine_get_param(e, id);
+}
+
+/* The dearest waves: a pulse in a ring whose mix moves (its envelope, or a glide of the levels) */
+static int dear_waves(const fm_engine *e)
+{
+    int mix_moves = e->params[FM_PARAM_OSC_MIX_ENV] || gliding(e, FM_PARAM_OSC1_LEVEL) || gliding(e, FM_PARAM_OSC2_LEVEL);
+    return e->params[FM_PARAM_OSC_RING] && mix_moves &&
+           (e->params[FM_PARAM_OSC1_WAVE] == FM_WAVE_PULSE || e->params[FM_PARAM_OSC2_WAVE] == FM_WAVE_PULSE);
+}
+
+/* A resonance too costly for a voice more: inside the filter's handover, where a voice works out both tops of the
+ * cutoff range, and with the dearest waves anything under SPARE_DEAR_RES (up to 112 the top's fade costs too; timed
+ * at 112 and 150). Wherever it can be before the next look: a glide goes from the param to its target. */
+#define SPARE_DEAR_RES 150
+static int spare_res_barred(const fm_engine *e)
+{
+    int32_t lo = e->params[FM_PARAM_FILTER_RESONANCE], hi = fm_engine_get_param(e, FM_PARAM_FILTER_RESONANCE);
+    uint8_t i;
+    if (lo > hi) {
+        int32_t t = lo;
+        lo = hi;
+        hi = t;
+    }
+    if (lo < FM_FILTER_TOP_RES_HI && hi > FM_FILTER_TOP_RES_LO) return 1;
+    if (lo < SPARE_DEAR_RES && dear_waves(e)) return 1;
+    for (i = 0; i < sounding_voices(e); i++)    /* a sounding filter turned from inside it takes 512 samples to leave */
+        if (fm_voice_active(&e->voices[i]) && fm_vfilter_handover_moving(&e->voices[i].vf)) return 1;
+    return 0;
+}
+
+static int spare_barred(const fm_engine *e)
+{
+    return e->params[FM_PARAM_OSC_SYNC] || e->params[FM_PARAM_OSC_XMOD] ||
+           e->params[FM_PARAM_OSC1_WAVE] == FM_WAVE_SPIKE || e->params[FM_PARAM_OSC2_WAVE] == FM_WAVE_SPIKE ||
+           e->params[FM_PARAM_AMP_GATE] || spare_res_barred(e);
+}
+
+/* Whether a key's release is too short, after key follow (`ks`, Q16.16: fm_env_key_scale) */
+static int release_short(const fm_engine *e, uint32_t ks)
+{
+    return (((uint64_t)(uint32_t)e->params[FM_PARAM_AMP_RELEASE_MS] * ks) >> 16) < SPARE_RELEASE_MIN_MS;
+}
+
+/* and whether any sounding note's is, on the time scale it started with */
+static int sounding_short(const fm_engine *e)
+{
+    uint8_t i;
+    for (i = 0; i < sounding_voices(e); i++)
+        if (fm_voice_active(&e->voices[i]) && release_short(e, e->voices[i].amp_env.ks)) return 1;
+    return 0;
+}
+
+/* The spare voice stops here; a tail's last sample ramps to 0 (add_cut), so there is no click. */
+static void end_tail(fm_engine *e)
+{
+    fm_voice *spare = &e->voices[e->voice_count];
+    if (fm_voice_active(spare)) e->cut += e->last[e->voice_count];
+    fm_voice_silence(spare);
+}
+
+/* Before a render: a patch or a key that bars the spare voice while it plays a tail ends the tail now, since not one
+ * block has the time for five such voices. Here and not as a setting changes, so a load that only passes through
+ * such a patch keeps the tail. */
+static void spare_check(fm_engine *e)
+{
+    if (e->spare && fm_voice_active(&e->voices[e->voice_count]) && (spare_barred(e) || sounding_short(e))) end_tail(e);
+}
+
 /* Pitch of voice `i` playing `note`, Q16.16 semitones: the note, the
  * bend and the voice's unison detune. Both oscillators follow it. */
 static int32_t voice_pitch(const fm_engine *e, uint8_t i, uint8_t note)
@@ -84,7 +169,7 @@ static int32_t unison_detune(const fm_engine *e, uint8_t i)
 static void retune(fm_engine *e)
 {
     uint8_t i;
-    for (i = 0; i < e->voice_count; i++) { /* idle voices get theirs at note on */
+    for (i = 0; i < sounding_voices(e); i++) { /* idle voices get theirs at note on */
         fm_voice *v = &e->voices[i];
         uint8_t note = fm_voice_note(v);
         if (fm_voice_active(v) && note != FM_VOICE_NO_NOTE)
@@ -219,13 +304,13 @@ static int apply_env_param(fm_engine *e, uint16_t id, int32_t v)
     /* catch up before writing shared settings, or the lag steps the past
      * on the new value: every voice's envelope on them (filter_env and,
      * with the gate, env2 are lazy; amp_env is stepped, never behind) */
-    for (i = 0; i < e->voice_count; i++)
+    for (i = 0; i < sounding_voices(e); i++)
         fm_env_catch_up(set_env(e, i, filter));
     if (time) {
         *time = fm_ms_to_samples(v, e->sample_rate);
     } else
         *sustain = fm_permille_to_q30(v);
-    for (i = 0; i < e->voice_count; i++) {
+    for (i = 0; i < sounding_voices(e); i++) {
         fm_env *env = set_env(e, i, filter);
         /* an idle one leaves IDLE only by fm_env_gate_on, which reads
          * the settings and recomputes sus_level itself */
@@ -349,7 +434,7 @@ static void lfo_routes(fm_engine *e)
     if (cut == e->mod.routes.depth[FM_MOD_SRC_LFO][FM_MOD_CUTOFF])
         return; /* (a wheel tick or a pitch or PW edit: the voices stay on their path) */
     fm_mod_set_route(&e->mod.routes, FM_MOD_SRC_LFO, FM_MOD_CUTOFF, cut);
-    for (i = 0; i < e->voice_count; i++)
+    for (i = 0; i < sounding_voices(e); i++)
         fm_voice_mark(&e->voices[i], FM_BUSY_CUTOFF, 1);
 }
 
@@ -416,7 +501,7 @@ static void porta_init(fm_engine *e)
     if (!ms || !e->sample_rate) {
         e->porta_k = 0;
         if (e->porta_moving) {
-            for (i = 0; i < e->voice_count; i++)
+            for (i = 0; i < sounding_voices(e); i++)
                 e->porta[i] = 0;
             e->porta_moving = 0;
             retune(e);
@@ -440,7 +525,7 @@ static void porta_init(fm_engine *e)
 static void porta_tick(fm_engine *e)
 {
     uint8_t i, moving = 0;
-    for (i = 0; i < e->voice_count; i++) {
+    for (i = 0; i < sounding_voices(e); i++) {
         fm_voice *v = &e->voices[i];
         uint8_t note = fm_voice_note(v);
         int32_t g = e->porta[i], d;
@@ -619,7 +704,7 @@ static void apply_param(fm_engine *e, uint16_t id)
     }
     if (id == FM_PARAM_FILTER_CUTOFF_CENTS) /* once for every voice (#253) */
         v = fm_filter_linear_cents(v);
-    for (i = 0; i < e->voice_count; i++) {
+    for (i = 0; i < sounding_voices(e); i++) {
         fm_voice *vc = &e->voices[i];
         switch (id) {
         case FM_PARAM_FILTER_CUTOFF_CENTS:
@@ -675,7 +760,7 @@ static void unison_reset(fm_engine *e)
 static void end_mode(fm_engine *e)
 {
     uint8_t i;
-    for (i = 0; i < e->voice_count; i++) {
+    for (i = 0; i < sounding_voices(e); i++) {
         fm_voice *v = &e->voices[i];
         if (fm_voice_let_go(v)) fm_voice_age(v, ++e->stamp);
     }
@@ -692,6 +777,9 @@ fm_status fm_engine_init(fm_engine *e, uint32_t sample_rate,
         return FM_ERR_ARG;
     e->sample_rate = sample_rate;
     e->voice_count = voice_count;
+    e->spare = 0;
+    e->cut = 0;
+    for (i = 0; i < FM_MAX_VOICES; i++) e->last[i] = 0;
     e->out_shift = 0; /* the engine's own level (#342) */
     /* each voice at 1 / voice_count, then -8.83 dB: the -12 dB of
      * headroom (#24: both oscillators at full peak at 2.0, and the chorus
@@ -753,6 +841,16 @@ fm_status fm_engine_init(fm_engine *e, uint32_t sample_rate,
         e->params[id] = fm_param_info_get(id)->def;
     for (id = 0; id < FM_PARAM_COUNT; id++)
         apply_param(e, id);
+    return FM_OK;
+}
+
+fm_status fm_engine_set_spare_voice(fm_engine *e, uint8_t on)
+{
+    if (!e || on > 1 || (on && e->voice_count >= FM_MAX_VOICES))
+        return FM_ERR_ARG;
+    if (e->spare) end_tail(e);
+    if (on) fm_voice_take_filter(&e->voices[e->voice_count], &e->voices[0]); /* the patch's, set while it was off */
+    e->spare = on;
     return FM_OK;
 }
 
@@ -961,6 +1059,33 @@ static void unison_note_off(fm_engine *e, uint8_t note)
     }
 }
 
+/* By the byte: a voice is too large to hold on the stack for this. */
+static void swap_bytes(void *a, void *b, uint32_t n)
+{
+    unsigned char *x = a, *y = b;
+    while (n--) {
+        unsigned char t = x[n];
+        x[n] = y[n];
+        y[n] = t;
+    }
+}
+
+/* `note` is about to take voice `v`: a release it would cut trades places with
+ * the spare voice, idle, and plays on there, so the note starts as it would on
+ * any idle voice. The spare voice's own note again takes its tail back. */
+static void save_tail(fm_engine *e, fm_voice *v, uint8_t note)
+{
+    fm_voice *spare = &e->voices[e->voice_count];
+    uint8_t i = (uint8_t)(v - e->voices);
+    if (!e->spare || e->cut || spare_barred(e) || fm_voice_holding(v) > FM_VOICE_RELEASING)
+        return; /* (a held note is stolen, as ever; and a ramp is a voice's worth of the mix until it ends) */
+    if (release_short(e, fm_env_key_scale(&e->amp_set, note)) || sounding_short(e)) return;
+    if (!fm_voice_plays(spare, note) && (!fm_voice_active(v) || fm_voice_active(spare))) return;
+    swap_bytes(v, spare, sizeof *v);
+    swap_bytes(&e->porta[i], &e->porta[e->voice_count], sizeof e->porta[0]);
+    swap_bytes(&e->last[i], &e->last[e->voice_count], sizeof e->last[0]);
+}
+
 void fm_engine_note_on(fm_engine *e, uint8_t note, uint8_t velocity)
 {
     if (e->sample_rate == 0 || note > 127 || velocity > 127)
@@ -980,6 +1105,7 @@ void fm_engine_note_on(fm_engine *e, uint8_t note, uint8_t velocity)
         if (!v) {
             v = find_last(e, note);
             if (!v) v = pick_voice(e);
+            save_tail(e, v, note);
         }
         porta_start(e, (uint8_t)(v - e->voices), note);
         poly_play(e, v, note, peak, velocity);
@@ -1015,7 +1141,7 @@ void fm_engine_controller(fm_engine *e, uint8_t controller, uint8_t value)
         fm_chorus_silence(&e->chorus);
         e->source_lp = 0;
     }
-    for (i = 0; i < e->voice_count; i++) {
+    for (i = 0; i < sounding_voices(e); i++) {
         fm_voice *v = &e->voices[i];
         switch (controller) {
         case 64: /* sustain pedal: up lets go of the notes it held */
@@ -1023,6 +1149,7 @@ void fm_engine_controller(fm_engine *e, uint8_t controller, uint8_t value)
             break;
         case 120: /* all sound off: silent now */
             fm_voice_silence(v);
+            e->cut = 0;
             break;
         case 123: /* all notes off: release, even notes the pedal holds */
             if (key_or_pedal(v)) release(e, v);
@@ -1043,7 +1170,7 @@ void fm_engine_pitch_bend(fm_engine *e, uint16_t value)
 uint8_t fm_engine_active_voices(const fm_engine *e)
 {
     uint8_t i, n = 0;
-    for (i = 0; i < e->voice_count; i++)
+    for (i = 0; i < sounding_voices(e); i++)
         if (fm_voice_active(&e->voices[i])) n++;
     return n;
 }
@@ -1074,7 +1201,7 @@ static void control_tick(fm_engine *e)
     /* with every depth at 0 (after one tick that clears any offset still
      * applied) the voices have nothing to do */
     if (lfo_live(e))
-        for (k = 0; k < e->voice_count; k++)
+        for (k = 0; k < sounding_voices(e); k++)
             if (fm_voice_active(&e->voices[k]))
                 fm_voice_tick(&e->voices[k], lfo, &e->mod, e->ticks);
     e->mod_on = (uint8_t)(fm_mod_source_routed(&e->mod.routes, FM_MOD_SRC_LFO) ||
@@ -1113,7 +1240,7 @@ static void advance_ticks(fm_engine *e, uint32_t n)
 void fm_engine_patch_loaded(fm_engine *e)
 {
     uint8_t i;
-    for (i = 0; i < e->voice_count; i++)
+    for (i = 0; i < sounding_voices(e); i++)
         fm_voice_patch_loaded(&e->voices[i]);
 }
 
@@ -1122,16 +1249,30 @@ void fm_engine_patch_loaded(fm_engine *e)
  * chorus, into e->mix and, when the chorus is on, e->mix_right (*right; NULL when it is off: both sides from
  * e->mix). Returns its frames, at most FM_MIX_FRAMES; the caller plays them, then calls advance_ticks.
  */
+/* The ramp a cut tail ends in, added to the mix, with no oscillator or filter: 1/32 of what is left a sample, so at
+ * most some 535 samples from the loudest voice */
+static void add_cut(fm_engine *e, uint32_t n)
+{
+    uint32_t i;
+    for (i = 0; i < n && e->cut; i++) {
+        e->cut -= e->cut / 32 + (e->cut > 0) - (e->cut < 0);
+        e->mix[i] += e->cut;
+    }
+}
+
 static uint32_t mix_chunk(fm_engine *e, uint32_t frames, const int32_t **right)
 {
     uint32_t n = chunk_frames(e, frames), i;
     uint8_t k;
     for (i = 0; i < n; i++) e->mix[i] = 0;
-    for (k = 0; k < e->voice_count; k++)
-        if (fm_voice_active(&e->voices[k]))
+    for (k = 0; k < sounding_voices(e); k++)
+        if (fm_voice_active(&e->voices[k])) {
+            int32_t before = e->mix[n - 1u];
             fm_voice_render_add(&e->voices[k], &e->mod, e->mix, e->mix_right, n);
-        else /* its envelopes' releases run on (#396) */
+            e->last[k] = e->mix[n - 1u] - before;
+        } else /* its envelopes' releases run on (#396) */
             fm_voice_idle_pass(&e->voices[k], n);
+    add_cut(e, n);
     /* sum of the voices (Q8.24) times the mix gain (Q1.30), through the source lowpass (#299) */
     FM_FAR(fm_out_mix_block)(e->mix, n, e->mix_gain, e->source_lp_a, &e->source_lp);
     *right = NULL;
@@ -1144,6 +1285,7 @@ static uint32_t mix_chunk(fm_engine *e, uint32_t frames, const int32_t **right)
 
 void fm_engine_render(fm_engine *e, int16_t *out, uint32_t frames)
 {
+    spare_check(e);
     while (frames) {
         const int32_t *right;
         uint32_t n = mix_chunk(e, frames, &right);
@@ -1156,6 +1298,7 @@ void fm_engine_render(fm_engine *e, int16_t *out, uint32_t frames)
 
 void fm_engine_render_add(fm_engine *e, int32_t *mix, uint32_t frames)
 {
+    spare_check(e);
     while (frames) {
         const int32_t *right;
         uint32_t n = mix_chunk(e, frames, &right), i;

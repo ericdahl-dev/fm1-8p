@@ -181,6 +181,10 @@ static inline uint32_t fm_voice_stamp(const fm_voice *v)
  * note, for the key to get the voice back (#164). */
 void fm_voice_silence(fm_voice *v);
 
+/* The filter settings of `from`, a voice of the same engine, on the idle voice
+ * `v`, its filter silent. */
+void fm_voice_take_filter(fm_voice *v, const fm_voice *from);
+
 /* The amp envelope reads `amp` (envelope 2's settings, or the gate's with
  * amp_gate, #63). A sounding note takes the new times at once. */
 void fm_voice_set_amp(fm_voice *v, const fm_env_settings *amp);

@@ -180,6 +180,7 @@ int play_init(play *p)
     pattern_init(&p->pat, &p->seq);
     patch_now_init(&p->now, PLAY_PROG_P + PATCH_SOUNDTRACK, PATCHES[PATCH_SOUNDTRACK].name);   /* no slots */
     if (fm_engine_init(&p->engine, PLAY_FS, PLAY_VOICES) != FM_OK ||
+        fm_engine_set_spare_voice(&p->engine, 1) != FM_OK ||   /* a cut release plays on (docs/voices.md) */
         fm_engine_set_output_shift(&p->engine, FM_OUT_SHIFT_DEVICE) != FM_OK)   /* the module's gain (#342) */
         return -1;
     p->patch = &PATCHES[PATCH_SOUNDTRACK];

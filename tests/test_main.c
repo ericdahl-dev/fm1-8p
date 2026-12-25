@@ -22,6 +22,7 @@
 #include "test_poly.c"
 #include "test_last_voice.c"
 #include "test_steal.c"
+#include "test_spare.c"
 #include "test_env_carry.c"
 #include "test_env_gain.c"
 #include "test_load_filter.c"
@@ -83,6 +84,7 @@ int main(void)
     run_poly_tests();
     run_last_voice_tests();
     run_steal_tests();
+    run_spare_tests();
     run_render_add_tests();
     run_env_carry_tests();
     run_env_gain_tests();

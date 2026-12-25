@@ -94,6 +94,8 @@ void fm_env_init(fm_env *e, const fm_env_settings *set);
 void fm_env_set_floor(fm_env *e, int32_t floor);
 /* Back to idle, keeping its settings. */
 void fm_env_reset(fm_env *e);
+/* What key follow makes of the times at `note`, Q16.16: fm_env_key gives it to an envelope, in ks. */
+uint32_t fm_env_key_scale(const fm_env_settings *set, uint8_t note);
 /* The time scale for `note` from the key follow setting: call before
  * fm_env_gate_on. Exactly 1.0 when the setting is 0. */
 void fm_env_key(fm_env *e, uint8_t note);

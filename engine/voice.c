@@ -393,6 +393,14 @@ void fm_voice_silence(fm_voice *v)
     v->new_patch = 0;
 }
 
+void fm_voice_take_filter(fm_voice *v, const fm_voice *from)
+{
+    v->vf = from->vf;
+    fm_vfilter_clear(&v->vf);
+    /* the filter and its envelope's routing are the patch's; a bit too many only costs time until the next note */
+    v->busy |= from->busy | FM_BUSY_CUTOFF;
+}
+
 void fm_voice_set_amp(fm_voice *v, const fm_env_settings *amp)
 {
     if (v->amp_env.set == amp) return;

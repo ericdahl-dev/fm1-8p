@@ -31,6 +31,8 @@ static void usage(void)
             "                 mixed at 1.44/(2 x VOICES), so fewer voices play louder\n"
             "  -d             at the FM-1 module's output gain (x %u, the device's\n"
             "                 level; default: the engine's own)\n"
+            "  -S             with the spare voice, as the FM-1 plays: a release a\n"
+            "                 new note would cut plays on (VOICES up to 7)\n"
             "  -o MILLI       DCO-2's start phase moved on by MILLI thousandths of a\n"
             "                 cycle on each voice's first note, 0..999, where DCO-2\n"
             "                 runs free (not synced); for the scorecard (#382)\n"
@@ -116,6 +118,8 @@ int main(int argc, char **argv)
             }
         } else if (strcmp(opt, "-d") == 0) {
             o.output_shift = FM_OUT_SHIFT_DEVICE;   /* a flag: no value (#342) */
+        } else if (strcmp(opt, "-S") == 0) {
+            o.spare = 1;                            /* a flag too */
         } else if (strcmp(opt, "-s") == 0) {
             if (args_parse_setting(argv[++i], &o) != 0) {
                 fprintf(stderr, "bad setting: %s\n", argv[i]);

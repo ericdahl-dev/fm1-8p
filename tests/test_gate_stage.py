@@ -19,6 +19,30 @@ HN = ("static const uint8_t CHORD[FM_MAX_VOICES] = {115, 117, 119, 121, 122, 123
 
 
 # Step F's hold on the host: prints how many of its 86 blocks end with every voice's mix still gliding
+SAVED = """
+#include <stdio.h>
+#include "cpu_test.h"
+static cpu_test t;
+static int32_t out[2 * CT_BLOCK];
+int main(void)
+{
+    int b, i, first = -1, n = 0;
+    if (cpu_test_init(&t)) return 1;
+    cpu_test_request_voices(&t, (int32_t)CT_FULL);
+    for (b = 0; b < 86; b++) {
+        int held = 0;
+        cpu_test_render(&t, out, CT_BLOCK);
+        for (i = 0; i < 4; i++) held += fm_voice_active(&t.engine.voices[i]) && t.engine.voices[i].key_down;
+        if (held == 4 && t.engine.spare && t.engine.voices[4].amp_env.stage == FM_ENV_RELEASE) {
+            if (first < 0) first = b;
+            n++;
+        }
+    }
+    printf("%d %d\\n", first, n);
+    return cpu_test_failed(&t, CT_FULL);
+}
+"""
+
 GLIDING = """
 #include <stdio.h>
 #include "cpu_test.h"
@@ -111,6 +135,30 @@ class StageTest(unittest.TestCase):
             HP, HP + "    {FM_PARAM_OSC_SYNC, 1},\n    {FM_PARAM_OSC_RING, 1},\n"
             "    {FM_PARAM_OSC2_LEVEL, 0},\n    {FM_PARAM_OSC_MIX_ENV, 1000},\n").replace(
             "    t->off = 0;\n", "    t->off = 1;                               /* the short release row */\n"))
+
+    def test_spare_is_two_pulses_with_the_ring_the_mix_moving_and_the_spare_patch_on(self):
+        self.stage("spare")
+        self.assertEqual(self.read(CPU_TEST), self.orig(CPU_TEST).replace(
+            HP, HP + "    {FM_PARAM_OSC_RING, 1},\n    {FM_PARAM_OSC2_LEVEL, 0},\n    {FM_PARAM_OSC_MIX_ENV, 1000},\n"
+            "    {FM_PARAM_OSC1_WAVE, FM_WAVE_PULSE},\n    {FM_PARAM_OSC2_WAVE, FM_WAVE_PULSE},\n").replace(
+            "    t->spare = 0;\n", "    t->spare = 1;                             /* the spare voice row */\n"))
+
+    def test_spare_s_step_f_plays_four_notes_and_a_saved_tail_under_the_sequencer(self):
+        for d in ("engine", "firmware"):
+            shutil.copytree(os.path.join(ROOT, d), os.path.join(self.d, d), dirs_exist_ok=True)
+        for mode in ("spare", "spare-hn"):
+            shutil.copy(os.path.join(ROOT, CPU_TEST), os.path.join(self.d, CPU_TEST))
+            self.stage(mode)
+            src, exe = os.path.join(self.d, "saved.c"), os.path.join(self.d, "saved")
+            with open(src, "w") as fh:
+                fh.write(SAVED)
+            eng, fw = os.path.join(self.d, "engine"), os.path.join(self.d, "firmware")
+            subprocess.run([os.environ.get("CC", "cc"), "-std=c99", "-O1", "-DCPU_SEQ", "-I", eng, "-I", fw, src,
+                            os.path.join(self.d, CPU_TEST), os.path.join(fw, "seq.c"), os.path.join(fw, "seq_meter.c")]
+                           + sorted(os.path.join(eng, f) for f in os.listdir(eng) if f.endswith(".c"))
+                           + ["-lm", "-o", exe], check=True)
+            # the tail is saved at the sequencer's second step (block 8) and plays to the hold's end
+            self.assertEqual(subprocess.run([exe], check=True, stdout=subprocess.PIPE).stdout.decode().strip(), "8 78", mode)
 
     def test_mix_s_step_f_moves_every_voice_s_mix_in_every_block(self):
         for d in ("engine", "firmware"):

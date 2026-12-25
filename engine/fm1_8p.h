@@ -69,7 +69,8 @@ typedef enum {
  * the chorus) must raise the base. The FM-1 build checks the 32-bit budget
  * (engine/engine.c), the host tests the 64-bit one (tests/test_chorus.c).
  */
-#define FM_ENGINE_BUDGET_BASE_32 8832u     /* +2048: the chorus delay line's samples are int32, not int16 (#433) */
+#define FM_ENGINE_BUDGET_BASE_32 8840u     /* +2048: the chorus delay line's samples are int32, not int16 (#433); +8 of
+                                            * the 36 bytes a cut tail's ramp takes (last, cut) */
 #define FM_ENGINE_BUDGET_BASE_64 9000u     /* +2048: the chorus delay line (#433), as on 32-bit */
 #define FM_ENGINE_BUDGET_32 (FM_ENGINE_BUDGET_BASE_32 + 4u * (unsigned)FM_PARAM_COUNT)
 #define FM_ENGINE_BUDGET_64 (FM_ENGINE_BUDGET_BASE_64 + 4u * (unsigned)FM_PARAM_COUNT)
@@ -91,6 +92,7 @@ typedef struct {
     uint32_t sample_rate;
     uint8_t voice_count;
     uint8_t out_shift; /* fm_engine_set_output_shift (#342) */
+    uint8_t spare;     /* 1: voices[voice_count] is the spare voice (fm_engine_set_spare_voice) */
     int32_t params[FM_PARAM_COUNT];
     int32_t mix_gain; /* Q1.30, applied to the sum of the voices */
     int32_t source_lp; /* the source lowpass's last input, Q8.24 (engine/output.h, #299) */
@@ -123,6 +125,10 @@ typedef struct {
     int32_t porta[FM_MAX_VOICES];
     int32_t porta_k;
     int32_t porta_from, porta_newest;
+    /* a tail cut short in the spare voice ends in a ramp: the last sample each voice added to the mix, and what is left
+     * of the ramp, Q8.24 */
+    int32_t last[FM_MAX_VOICES];
+    int32_t cut;
     int32_t mix[FM_MIX_FRAMES]; /* render scratch, Q8.24; kept off the stack */
     /* the chorus's right side, Q8.24; before the chorus writes it, the
      * voices' scratch (each voice's oscillators for the chunk): the chorus
@@ -150,6 +156,18 @@ typedef struct {
  */
 fm_status fm_engine_init(fm_engine *e, uint32_t sample_rate,
                          uint8_t voice_count);
+
+/*
+ * The spare voice (docs/voices.md#the-spare-voice), 1 on or 0 off; off after
+ * fm_engine_init. On, a release that a new note would cut plays on in a voice
+ * past the `voice_count` ones, one at a time, at the same level as they do; no
+ * note is ever given to it. It costs one voice more to render while a tail
+ * plays, so a patch with sync, cross-mod or a spike wave, too costly for that,
+ * never gets it, nor one with the gate on, nor any key while a sounding note's
+ * release, after key follow, is under 50 ms. FM_ERR_ARG
+ * when every one of the FM_MAX_VOICES voices is in use already.
+ */
+fm_status fm_engine_set_spare_voice(fm_engine *e, uint8_t on);
 
 /*
  * Note numbers and velocities are MIDI 0..127; others are ignored.
@@ -227,11 +245,13 @@ void fm_engine_render(fm_engine *e, int16_t *out, uint32_t frames);
  * to int16. So up to the soft clip's knee (-2.85 dBFS), at output shift 0, mix >> 8 is fm_engine_render's sample.
  * Over the knee this one is not bent, so the program must limit its own output.
  *
- * One call adds at most FM_RENDER_ADD_MAX to a sample, plus or minus, whatever the patch and the voice count: 17
+ * With the spare voice off, as it is until fm_engine_set_spare_voice turns it on, one call adds at most
+ * FM_RENDER_ADD_MAX to a sample, plus or minus, whatever the patch and the voice count: 17
  * times full scale (derived in docs/fixed-point.md; the loudest measured is 5.6 times, at full resonance). For
  * scale: every voice's two saws at full and in phase, the filter open and the highpass off, reach 1.44 times full
  * scale, 3.2 with the chorus; the spike wave, the ring and the bass boost go higher. int32 holds 15 times
- * FM_RENDER_ADD_MAX; past that the caller's sum overflows.
+ * FM_RENDER_ADD_MAX; past that the caller's sum overflows. With the spare voice on, a saved tail is one voice more at
+ * the same level: the most is then FM_RENDER_ADD_MAX * (voice_count + 1) / voice_count, twice it with one voice.
  *
  * Its end: from FM_RENDER_ADD_TAIL frames after the last voice stops (fm_engine_active_voices is 0) every sample it
  * adds is exactly 0, until the next note or change. A program may stop calling it there, and start again before the

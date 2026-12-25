@@ -186,11 +186,16 @@ static uint32_t exp2_cents(int32_t cents)
 }
 
 
+uint32_t fm_env_key_scale(const fm_env_settings *set, uint8_t note)
+{
+    int32_t f = set->key_follow;
+    return f ? exp2_cents(-f * ((int32_t)note - KEY_CENTER) / 10) : (uint32_t)1 << 16;
+}
+
 void fm_env_key(fm_env *e, uint8_t note)
 {
-    int32_t f = e->set->key_follow;
     catch_up(e); /* the samples so far at the old note's scale */
-    e->ks = f ? exp2_cents(-f * ((int32_t)note - KEY_CENTER) / 10) : (uint32_t)1 << 16;
+    e->ks = fm_env_key_scale(e->set, note);
 }
 
 static int32_t advance(fm_env *e, uint32_t n);

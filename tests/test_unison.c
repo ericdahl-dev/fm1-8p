@@ -30,7 +30,8 @@ static void worst_unison_setup(int mode, int32_t res, int32_t cents, int mix_env
     }
 }
 
-static int worst_unison_peak(int32_t res, int *wrapped)
+/* `more`: the spare voice's share on top (docs/voices.md#the-spare-voice), as a fifth voice in phase with four */
+static int worst_unison_peak(int32_t res, int more, int *wrapped)
 {
     static int16_t out[2 * 4410];
     int peak = 0, mode, i;
@@ -38,6 +39,7 @@ static int worst_unison_peak(int32_t res, int *wrapped)
     for (mode = 0; mode < FM_CHORUS_MODE_COUNT; mode++)
     for (cents = 8400; cents <= FM_FILTER_OPEN_CENTS; cents += 100) {
         worst_unison_setup(mode, res, cents, 1);
+        if (more) poly.mix_gain += poly.mix_gain / 4;
         fm_engine_note_on(&poly, 60, 127);
         fm_engine_render(&poly, out, 4410);
         for (i = 0; i < 2 * 4410; i++) {
@@ -63,10 +65,24 @@ TT_TEST(the_worst_case_chord_stays_below_full_scale)
     int wrapped = 0, peak = 0, p;
     int32_t res;
     for (res = 0; res <= 700; res += 350) {
-        p = worst_unison_peak(res, &wrapped);
+        p = worst_unison_peak(res, 0, &wrapped);
         if (p > peak) peak = p;
     }
     printf("    worst-case peak: %d (%.1f dBFS)\n", peak, 20 * log10(peak / 32768.0));
+    TT_CHECK(peak < 32767);
+    TT_CHECK(!wrapped);
+}
+
+/* ... and with the spare voice's tail in phase with a full chord too, a quarter louder: the soft clip still holds it */
+TT_TEST(the_worst_case_chord_and_a_saved_tail_do_not_wrap)
+{
+    int wrapped = 0, peak = 0, p;
+    int32_t res;
+    for (res = 0; res <= 700; res += 350) {
+        p = worst_unison_peak(res, 1, &wrapped);
+        if (p > peak) peak = p;
+    }
+    printf("    worst-case peak with a saved tail: %d (%.1f dBFS)\n", peak, 20 * log10(peak / 32768.0));
     TT_CHECK(peak < 32767);
     TT_CHECK(!wrapped);
 }
@@ -578,5 +594,6 @@ static void run_unison_tests(void)
     TT_RUN(setting_mode_or_detune_leaves_a_release_alone);
     TT_RUN(unison_tails_belong_to_no_note_after_switching_to_poly);
     TT_RUN(the_worst_case_chord_stays_below_full_scale);
+    TT_RUN(the_worst_case_chord_and_a_saved_tail_do_not_wrap);
     TT_RUN(mix_env_past_full_adds_nothing_to_the_worst_case);
 }

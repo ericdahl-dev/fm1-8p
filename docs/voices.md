@@ -94,6 +94,54 @@ back and carries on from the level there.
 Ages are kept as a counter of note ons and offs (`stamp`), compared as a
 wrapping 32-bit difference, so they never overflow in practice (2^31 events).
 
+## The spare voice
+
+With 4 voices, a chord change often steals voices whose releases still sound,
+and those tails stop short. `fm_engine_set_spare_voice(e, 1)` gives one of them
+a voice of its own to end in. It is off unless the host asks: the FM-1 does
+(`play_init`), and the render tool does with `-S`.
+
+- **What it saves:** when a new note would take a **releasing** voice, that
+  voice trades places with the spare one, which is idle. The tail plays on
+  sample for sample, and the note starts as it would on any idle voice: with
+  one tail saved, 4 voices and the spare play exactly what 5 voices play at the
+  same mix gain (`tests/test_spare.c`).
+- **What it leaves alone:** a held or pedal-held note is stolen as above. So is
+  a second releasing voice while the spare still plays a tail: the first tail
+  plays on, and the second note starts at once from the level it cuts, so
+  neither clicks.
+- **The same key again** takes its tail back from the spare voice, as a key
+  struck again always does. One exception: with every other voice held, the
+  note steals a held voice and the tail ends beside it.
+- **Who gets it** is decided by the patch's settings and the keys, never by a
+  measured load, so the module, a render and the gate play alike. Sync,
+  cross-mod and a spike wave on either oscillator cost too much for one voice
+  more: no tail is saved. The same goes for a filter resonance of 91 to 111
+  per mille, where every voice works out both tops of the cutoff range, and for
+  a pulse wave on either oscillator with the ring and a moving mix below
+  resonance 150. A
+  resonance gliding over or into that range counts as in it, since it could get
+  there within a block; so does a sounding filter still leaving it. Nor is a
+  tail saved with the gate on, or while the new note's
+  or any sounding note's amp release is under 50 ms: such a tail is hardly
+  missed, and voices ending together cost more than held ones. That is the
+  release the key really gets: key follow shortens it up the keyboard, so a
+  patch can save tails low down and not at the top.
+- **If that changes while a tail plays** (a patch load, a control, a high key),
+  the spare voice stops before the next sample. A ramp takes the tail's last
+  sample down to 0, by 1/32 of what is left each sample (a time constant of
+  0.7 ms at 44.1 kHz, gone within 535 samples), so there is no click and no
+  block with five costly voices. No tail is saved until the ramp ends. Turning
+  the spare voice off ends its tail the same way.
+- **Level:** each voice stays at `1 / voice_count`, so nothing changes until a
+  release would have been cut. A full chord and a tail, all in phase at the
+  loudest, can reach the soft clip, as 5 voices at that level would.
+- No note is ever given to the spare voice, unison leaves it out, and it isn't
+  in `voice_count`. It does follow the bend, the controls and CC 120, and
+  `fm_engine_active_voices()` counts it, so a caller doesn't stop under a tail.
+- It is `voices[voice_count]`, a voice `fm_engine` already has, so it needs
+  `voice_count` below `FM_MAX_VOICES`.
+
 ## Release and idle
 
 A note off starts the release (unless the pedal holds the note). When the
