@@ -360,6 +360,29 @@ static int32_t advance(fm_env *e, uint32_t n)
     return e->level;
 }
 
+uint32_t fm_env_release_plays(const fm_env *e, uint32_t n)
+{
+    fm_env c;
+    uint32_t left = n;
+#ifdef FM_CHECK_ENGINE
+    assert(e->stage == FM_ENV_RELEASE && e->lag == 0);
+#endif
+    /* The steps inside a segment can't land (no segment lands inside itself), and the one after it, if it is
+     * the last of the n, is played whether it lands or not: a segment that reaches the last sample but one
+     * plays them all. Most chunks of a release end here, before the copy. */
+    if (e->seg + 1u >= left) return n;
+    c = *e;
+    for (;;) {
+        left -= c.seg; /* c.seg + 1 < left */
+        c.level += (int32_t)c.seg * c.step;
+        c.seg = 0;
+        fm_env_next(&c); /* a segment starts, or the release ends */
+        left--;
+        if (c.stage == FM_ENV_IDLE) return n - left;
+        if (c.seg + 1u >= left) return n;
+    }
+}
+
 int32_t fm_env_level(fm_env *e)
 {
     catch_up(e);

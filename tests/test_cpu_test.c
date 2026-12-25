@@ -432,7 +432,7 @@ TT_TEST(cpu_test_full_patch_plays_the_bass_boost)
     TT_CHECK_EQ(fm_engine_get_param(&ct_a.engine, FM_PARAM_HIGHPASS_STEP), FM_FILTER_HIGHPASS_BOOST);
 }
 
-/* F's filter does real work, off fm_filter_run's wide-open fast path (a wire): in every voice, from the third block, the lowpass
+/* F's filter does real work, off the wide-open fast path (a wire): in every voice, from the third block, the lowpass
  * is below open (fade, and with it the resonance, engaged) and the highpass is on, each on its own. */
 TT_TEST(cpu_test_full_patch_filter_is_off_the_fast_path)
 {

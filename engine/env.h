@@ -171,6 +171,14 @@ static inline void fm_env_gain_add(fm_env *e, int32_t *mix, const int32_t *x, ui
  */
 int32_t fm_env_advance(fm_env *e, uint32_t n);
 
+/*
+ * How many of a releasing envelope's next `n` samples play: all `n`, or, if the release ends among them, up to
+ * and with the sample it lands on (the level reaches 0 there and the stage goes idle). What `n` calls of
+ * fm_env_next would show, without making them: a straight segment at a time, and the envelope is not changed.
+ * Only for an envelope in its release that is stepped, not skipped (lag 0).
+ */
+uint32_t fm_env_release_plays(const fm_env *e, uint32_t n);
+
 /* The most samples a skip leaves uncaught: one catch-up steps fewer than
  * this plus the skip that reached it, so its cost is bounded (a segment
  * crosses up to 64 samples in a few operations). One FM-1 render block

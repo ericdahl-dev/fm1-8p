@@ -19,7 +19,7 @@ static const cpu_test_param FULL_PATCH[] = {
     {FM_PARAM_LFO_PITCH_CENTS, 30},
     {FM_PARAM_LFO_PW_PCT, 25},
     {FM_PARAM_AMP_VELOCITY, 100},
-    /* the filter never on fm_filter_run's wide-open fast path: a resonant lowpass whose envelope sweeps
+    /* the filter never on the wide-open fast path (a wire): a resonant lowpass whose envelope sweeps
      * it from 10500 up to 14100 cents, into the top of its range, and the highpass's bass boost (step 4,
      * the JX-8P's HPF 0: 23 of 32 factory tones, and its costliest path). The envelope adds in linear cents
      * (#253): 3030 of them on 10500's base come to 14100, as 3600 cents did before.

@@ -96,18 +96,6 @@ static inline int32_t fm_vfilter_cutoff(const fm_vfilter *vf)
     return vf->cutoff;
 }
 
-/* Called once a sample, before the sample runs: 1 if it is a control
- * point (the voice updates the cutoff and its other control-rate work). */
-static inline int fm_vfilter_due(fm_vfilter *vf)
-{
-    if (vf->phase == 0) {
-        vf->phase = FM_VFILTER_CTRL_SAMPLES - 1;
-        return 1;
-    }
-    vf->phase--;
-    return 0;
-}
-
 /* The next sample is a control point (a note starts: its cutoff from its
  * first sample). */
 static inline void fm_vfilter_due_next(fm_vfilter *vf)
@@ -116,9 +104,9 @@ static inline void fm_vfilter_due_next(fm_vfilter *vf)
 }
 
 /* `n` samples passed a wire without running it (the voice's fast path),
- * `last` the last of them: the wire keeps it, as fm_filter_run would (a
- * filter that closes carries on from it), and the cadence moves on as n
- * calls of fm_vfilter_due would. */
+ * `last` the last of them: the wire keeps it, as running them would (a
+ * filter that closes carries on from it), and the cadence moves on by
+ * the n samples. */
 static inline void fm_vfilter_pass(fm_vfilter *vf, int32_t last, uint32_t n)
 {
     if (n) fm_filter_pass_wire(&vf->f, last);
@@ -155,14 +143,8 @@ static inline int fm_vfilter_is_wire(const fm_vfilter *vf)
     return fm_filter_is_wire(&vf->f);
 }
 
-/* One sample through the filter (Q8.24). */
-static inline int32_t fm_vfilter_run(fm_vfilter *vf, int32_t in)
-{
-    return fm_filter_run(&vf->f, in);
-}
-
-/* `n` samples through the filter, in place, none of them past the next control point: as fm_vfilter_run
- * and fm_vfilter_due for each: the cadence moves on past them. */
+/* `n` samples through the filter, in place, none of them past the next control point: the cadence moves
+ * on past them. */
 static inline void fm_vfilter_block(fm_vfilter *vf, int32_t *x, uint32_t n)
 {
     vf->phase = (uint8_t)((vf->phase - n) & (FM_VFILTER_CTRL_SAMPLES - 1));
