@@ -1,6 +1,7 @@
 """Tests for tools/gate_stage.py, the CPU rows' staging edits (#335): what GNU sed did, on macOS too."""
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -15,6 +16,29 @@ CPU_MOD = "firmware/fm1_8p_cpu/fm1_8p_cpu.c"
 HP = "    {FM_PARAM_HIGHPASS_STEP, FM_FILTER_HIGHPASS_BOOST},\n"
 HN = ("static const uint8_t CHORD[FM_MAX_VOICES] = {115, 117, 119, 121, 122, 123, 124, 125};"
       "   /* #269: the high notes */\n")
+
+
+# Step F's hold on the host: prints how many of its 86 blocks end with every voice's mix still gliding
+GLIDING = """
+#include <stdio.h>
+#include "cpu_test.h"
+static cpu_test t;
+static int32_t out[2 * CT_BLOCK];
+int main(void)
+{
+    int b, i, all = 0;
+    if (cpu_test_init(&t)) return 1;
+    cpu_test_request_voices(&t, (int32_t)CT_FULL);
+    for (b = 0; b < 86; b++) {
+        int n = 0;
+        cpu_test_render(&t, out, CT_BLOCK);
+        for (i = 0; i < CT_FULL_VOICES; i++) n += t.engine.voices[i].mix_step != 0;
+        all += n == CT_FULL_VOICES;
+    }
+    printf("%d\\n", all);
+    return 0;
+}
+"""
 
 
 class StageTest(unittest.TestCase):
@@ -80,6 +104,22 @@ class StageTest(unittest.TestCase):
         self.assertEqual(self.read(CPU_TEST), self.orig(CPU_TEST).replace(
             HP, HP + "    {FM_PARAM_OSC_SYNC, 1},\n    {FM_PARAM_OSC_RING, 1},\n"
             "    {FM_PARAM_OSC2_LEVEL, 0},\n    {FM_PARAM_OSC_MIX_ENV, 1000},\n"))
+
+    def test_mix_s_step_f_moves_every_voice_s_mix_in_every_block(self):
+        for d in ("engine", "firmware"):
+            shutil.copytree(os.path.join(ROOT, d), os.path.join(self.d, d), dirs_exist_ok=True)
+        for mode, blocks in (("mix", "86"), ("mix-hn", "86")):
+            shutil.copy(os.path.join(ROOT, CPU_TEST), os.path.join(self.d, CPU_TEST))
+            self.stage(mode)
+            src, exe = os.path.join(self.d, "gliding.c"), os.path.join(self.d, "gliding")
+            with open(src, "w") as fh:
+                fh.write(GLIDING)
+            eng = os.path.join(self.d, "engine")
+            subprocess.run([os.environ.get("CC", "cc"), "-std=c99", "-O1", "-I", eng, "-I", os.path.join(self.d, "firmware"),
+                            src, os.path.join(self.d, CPU_TEST)]
+                           + sorted(os.path.join(eng, f) for f in os.listdir(eng) if f.endswith(".c"))
+                           + ["-lm", "-o", exe], check=True)
+            self.assertEqual(subprocess.run([exe], check=True, stdout=subprocess.PIPE).stdout.decode().strip(), blocks)
 
     def test_a_tone_row_plays_that_factory_tone_as_it_is(self):
         self.stage("f30-hn")

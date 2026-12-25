@@ -1391,7 +1391,7 @@ FM_HOT int fm_osc_pair_render_glide(fm_osc_pair *p, int32_t *out, uint32_t n, in
     if (n < 2 || n > FM_OSC_GLIDE_MAX || p->xmod ||
         (p->wave[0] == FM_WAVE_NOISE && p->wave[1] == FM_WAVE_NOISE) ||
         first < 0 || first > FM_OSC_LEVEL_FULL || last < 0 || last > FM_OSC_LEVEL_FULL ||
-        (first * g) >> 30 == 0 || (last * g) >> 30 == 0)
+        ((int64_t)(int32_t)first * g) >> 30 == 0 || ((int64_t)(int32_t)last * g) >> 30 == 0)
         return 0;
     t = p->osc[0].phase;
     if (level0 || p->ring) {

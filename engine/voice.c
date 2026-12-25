@@ -555,6 +555,10 @@ static FM_ALWAYS_INLINE void control_point(fm_voice *v, const fm_voice_mod *m,
                    env2_share(v, level) : 0);
 }
 
+#if FM_VFILTER_CTRL_SAMPLES > FM_OSC_GLIDE_MAX
+#error "a run between control points must fit fm_osc_pair_render_glide"
+#endif
+
 /*
  * The oscillators' next `n` samples for a voice whose mix is busy, up to the next control point at most: the mix
  * stands still, or glides by the same step all the way. Out of line, so the voices without one don't pay for it.
