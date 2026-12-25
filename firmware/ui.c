@@ -592,6 +592,23 @@ static int32_t table_step(const uint16_t *t, int32_t n, int32_t v, int32_t click
     return t[i < 0 ? 0 : i >= n ? n - 1 : i];
 }
 
+/* table_step a click at a time, with the stored patch's value `stop` an entry of its own (#413): a click
+ * that would pass it lands on it, so one click and back returns to a value between the table's entries
+ * (or past its end) and the patch is no longer edited */
+static int32_t table_step_stop(const uint16_t *t, int32_t n, int32_t v, int32_t clicks, int32_t stop)
+{
+    int32_t way = clicks > 0 ? 1 : -1;
+    for (; clicks; clicks -= way) {
+        int32_t next = table_step(t, n, v, way);
+        if (way > 0 ? stop > v && (stop < next || next == v) : stop < v && (stop > next || next == v))
+            next = stop;
+        if (next == v)                          /* at an end: the rest of the turn changes nothing */
+            break;
+        v = next;
+    }
+    return v;
+}
+
 int32_t ui_time_step(int32_t ms, int32_t clicks)
 {
     return table_step(UI_TIMES, (int32_t)UI_TIME_COUNT, ms, clicks);
@@ -745,10 +762,11 @@ static void turn(ui *u, uint32_t k, int32_t clicks, uint32_t ms)
             }
         set_slot(u, s, s->order[i]);
     } else if (s->how == UI_HOW_TIME || s->how == UI_HOW_RATE) {   /* its table: an entry a click, four fast */
-        play_set_param(u->p, s->id, table_step(s->how == UI_HOW_TIME ? UI_TIMES : UI_RATES,
-                                               (int32_t)(s->how == UI_HOW_TIME ? UI_TIME_COUNT : UI_RATE_COUNT),
-                                               play_get_param(u->p, s->id),
-                                               clicks >= 3 || clicks <= -3 ? 4 * clicks : clicks));
+        play_set_param(u->p, s->id, table_step_stop(s->how == UI_HOW_TIME ? UI_TIMES : UI_RATES,
+                                                    (int32_t)(s->how == UI_HOW_TIME ? UI_TIME_COUNT : UI_RATE_COUNT),
+                                                    play_get_param(u->p, s->id),
+                                                    clicks >= 3 || clicks <= -3 ? 4 * clicks : clicks,
+                                                    u->p->stored[s->id]));
     } else if (s->id == FM_PARAM_LFO_PITCH_CENTS || s->id == FM_PARAM_LFO_PITCH_OSC2_CENTS) {
         int32_t v = play_get_param(u->p, s->id), way = clicks > 0 ? 1 : -1, fast = clicks >= 3 || clicks <= -3;
         for (; clicks; clicks -= way) {         /* 1 to 99 ct by 1 (fast 10), from 100 by 10 (fast 50) */
