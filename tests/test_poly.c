@@ -581,6 +581,106 @@ TT_TEST(release_landing_anywhere_in_a_chunk_sounds_the_same)
     TT_CHECK(same);
 }
 
+/*
+ * A mix envelope (or none, then a glide back) through a note's attack, decay, sustain, a retrigger, a depth change
+ * with the note held, its release and the next note, rendered `block` frames a call. A block of 1 is the sample at
+ * a time path.
+ */
+typedef struct {
+    int32_t level, depth, source, dyna, sync, ring, wave1, wave2, sustain;
+} mix_case;
+
+static void play_mix(int16_t *out, uint32_t block, const mix_case *c)
+{
+    init_poly(2);
+    fm_engine_set_param(&poly, FM_PARAM_OSC1_WAVE, c->wave1);
+    fm_engine_set_param(&poly, FM_PARAM_OSC2_WAVE, c->wave2);
+    fm_engine_set_param(&poly, FM_PARAM_OSC2_COARSE_SEMIS, 7);
+    fm_engine_set_param(&poly, FM_PARAM_OSC_SYNC, c->sync);
+    fm_engine_set_param(&poly, FM_PARAM_OSC_RING, c->ring);
+    fm_engine_set_param(&poly, FM_PARAM_OSC2_LEVEL, c->level);
+    fm_engine_set_param(&poly, FM_PARAM_OSC_MIX_ENV_SOURCE, c->source);
+    fm_engine_set_param(&poly, FM_PARAM_OSC_MIX_ENV_DYNA, c->dyna);
+    fm_engine_set_param(&poly, FM_PARAM_OSC_MIX_ENV, c->depth);
+    fm_engine_set_param(&poly, FM_PARAM_FILTER_CUTOFF_CENTS, 9000);
+    fm_engine_set_param(&poly, FM_PARAM_FILTER_RESONANCE, 400);
+    fm_engine_set_param(&poly, FM_PARAM_AMP_DECAY_MS, 10);
+    fm_engine_set_param(&poly, FM_PARAM_AMP_SUSTAIN, c->sustain);
+    fm_engine_set_param(&poly, FM_PARAM_AMP_RELEASE_MS, 3);
+    fm_engine_set_param(&poly, FM_PARAM_FILTER_ENV_ATTACK_MS, 4);
+    fm_engine_set_param(&poly, FM_PARAM_FILTER_ENV_DECAY_MS, 3);
+    fm_engine_set_param(&poly, FM_PARAM_FILTER_ENV_SUSTAIN, c->sustain);
+    fm_engine_set_param(&poly, FM_PARAM_FILTER_ENV_RELEASE_MS, 2);
+    fm_engine_note_on(&poly, 57, 90);
+    render_blocks(out, 0, 1500, block); /* attack, decay, sustain */
+    fm_engine_note_on(&poly, 57, 120);
+    render_blocks(out, 1500, 1900, block);
+    fm_engine_note_on(&poly, 64, 40);
+    render_blocks(out, 1900, 2300, block);
+    fm_engine_set_param(&poly, FM_PARAM_OSC_MIX_ENV, -c->depth / 2);
+    render_blocks(out, 2300, 2500, block);
+    fm_engine_note_off(&poly, 57);
+    render_blocks(out, 2500, 2700, block);
+    fm_engine_set_param(&poly, FM_PARAM_OSC_MIX_ENV, 0); /* it glides back to osc2_level */
+    render_blocks(out, 2700, 2800, block);
+    fm_engine_set_param(&poly, FM_PARAM_OSC_MIX_ENV, c->depth);
+    fm_engine_note_off(&poly, 64);
+    render_blocks(out, 2800, 3600, block);
+    fm_engine_note_on(&poly, 60, 100);
+    render_blocks(out, 3600, 4096, block);
+}
+
+TT_TEST(a_moving_mix_does_not_depend_on_block_size)
+{
+    static int16_t single[2 * 4096], blocked[2 * 4096];
+    static const uint32_t sizes[] = {64, 7, 256};
+    static const int32_t mixes[][2] = {{0, 1000}, {500, 1000}, {1000, 700}, {1000, -1000}, {300, -1000}, {0, -500}, {600, 90}};
+    static const int32_t waves[][2] = {{0, 0}, {2, 2}, {0, 4}, {2, 3}, {3, 3}, {4, 1}};
+    uint32_t m, w, s;
+    int special, bad = 0, silent = 0;
+    for (m = 0; m < sizeof mixes / sizeof mixes[0]; m++)
+    for (w = 0; w < sizeof waves / sizeof waves[0]; w++)
+    for (special = 0; special < 4; special++) {
+        mix_case c;
+        c.level = mixes[m][0];
+        c.depth = mixes[m][1];
+        c.source = (int32_t)((m + w) & 1u);
+        c.dyna = (int32_t)(w % 4u);
+        c.sync = special & 1;
+        c.ring = special >> 1;
+        c.wave1 = waves[w][0];
+        c.wave2 = waves[w][1];
+        c.sustain = (m & 1u) ? 1000 : 300;
+        play_mix(single, 1, &c);
+        silent += peak_abs(single, 0, 4096) < 1000;
+        for (s = 0; s < sizeof sizes / sizeof sizes[0]; s++) {
+            play_mix(blocked, sizes[s], &c);
+            bad += memcmp(single, blocked, sizeof single) != 0;
+        }
+    }
+    TT_CHECK_EQ(silent, 0);
+    TT_CHECK_EQ(bad, 0);
+}
+
+/* Random playing (play_random) with a mix envelope on, with sync and the ring too. */
+TT_TEST(random_playing_with_a_moving_mix_does_not_depend_on_block_size)
+{
+    static int16_t whole[2 * 400 * 64], blocked[2 * 400 * 64];
+    static const uint32_t sizes[] = {64, 7, 256};
+    int k, special;
+    for (special = 0; special < 4; special++)
+        for (k = -1; k < 3; k++) {
+            init_poly(4);
+            fm_engine_set_param(&poly, FM_PARAM_OSC_SYNC, special & 1);
+            fm_engine_set_param(&poly, FM_PARAM_OSC_RING, special >> 1);
+            fm_engine_set_param(&poly, FM_PARAM_OSC2_LEVEL, 400);
+            fm_engine_set_param(&poly, FM_PARAM_OSC_MIX_ENV, special & 1 ? -900 : 900);
+            fm_engine_set_param(&poly, FM_PARAM_FILTER_ENV_DECAY_MS, 20);
+            play_random(k < 0 ? whole : blocked, 400, 64, k < 0 ? 1 : sizes[k]);
+            if (k >= 0) TT_CHECK(memcmp(whole, blocked, sizeof whole) == 0);
+        }
+}
+
 static void run_poly_tests(void)
 {
     TT_RUN(every_note_of_a_full_chord_sounds);
@@ -601,4 +701,6 @@ static void run_poly_tests(void)
     TT_RUN(polyphonic_output_does_not_depend_on_block_size);
     TT_RUN(release_ending_mid_chunk_does_not_depend_on_block_size);
     TT_RUN(release_landing_anywhere_in_a_chunk_sounds_the_same);
+    TT_RUN(a_moving_mix_does_not_depend_on_block_size);
+    TT_RUN(random_playing_with_a_moving_mix_does_not_depend_on_block_size);
 }
