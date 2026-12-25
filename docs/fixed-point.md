@@ -777,6 +777,13 @@ on a held C3 saw (level, L/R correlation and sweep rate).
   checks that blocks of 1, 255, 256 and 4096 frames give byte-identical
   output.
 - Output is interleaved stereo `int16_t` (L, R, L, R ...).
+- `fm_engine_render_add` (#500) adds the same mix to the caller's `int32_t`
+  buffer (Q8.24, L, R, L, R ...) before the makeup and the soft clip, for a
+  program with an output stage of its own. int16 full scale is 2^23 there
+  (`FM_RENDER_ADD_FULL_SCALE`). One loop, `mix_chunk`, makes the mix for both.
+  The most one call adds to a sample is 8.2 (16.4 times full scale; the
+  header says 17): each voice is at most the filter's hold, 16.0, the voices'
+  sum times the mix gain at most 5.77, and the chorus adds at most 2.42.
 - All state lives in the caller-owned `fm_engine` struct; the engine has no
   globals other than `const` tables, and allocates nothing.
 - On the device, `fm_engine_render` runs in the audio interrupt, which has
