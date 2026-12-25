@@ -8,7 +8,8 @@
 # the input and the resonant top's tables are read too (#168: F's own
 # 700 reaches the resonant top, which has no fade); and "rel": ring with a fifth voice in step F, its key up after
 # the attack, so four voices held and one releasing; and "mix": ring with the filter envelope alone setting
-# osc2's level (MIX ENV), so each voice's mix moves in every block. Device ~= emu x
+# osc2's level (MIX ENV), so each voice's mix moves in every block; and "f30": factory tone 30 as it is, a real
+# tone with a slow mix envelope and the ring. Device ~= emu x
 # 1.08 (FM-1, 2026-11-12). Each mode also runs as MODE-hn, the high-note row (#269), unpadded: the CPU
 # test's chord set to notes 115, 117, 119, 121, 122..125, where the oscillators and the filter cost most.
 # F plays only the first 4 (CT_FULL_VOICES; seq: the first 4 of its 6-note chord), 115..121; the 8 and U
@@ -66,8 +67,8 @@ done
 mkdir -p "$OUT" || exit 2
 OUT=$(cd "$OUT" && pwd -P)
 
-# stage MODE BYTES DIR: a copy of TREE in DIR whose step F plays MODE (plain, sync, xmod, ring, ui, seq, fade, rel, mix;
-# MODE-hn: its high-note row, the chord at notes 115..125), with BYTES of never-run code ahead of the
+# stage MODE BYTES DIR: a copy of TREE in DIR whose step F plays MODE (plain, sync, xmod, ring, ui, seq, fade, rel, mix,
+# or a factory tone, f1..f32; MODE-hn: its high-note row, the chord at notes 115..125), with BYTES of never-run code ahead of the
 # engine (0: none). The edits: tools/gate_stage.py (each line exactly once; macOS's sed can't run them).
 stage() {
     rm -rf "$3" && mkdir -p "$3" && cp -R "$TREE/." "$3/" && rm -rf "$3/build" || return 1
@@ -106,7 +107,7 @@ bg() {
     run "$R" "$N" & pids="$pids $!"
 }
 rows=
-for m in plain sync xmod ring ui seq fade rel mix; do
+for m in plain sync xmod ring ui seq fade rel mix f30; do
     case $m in
         ui) [ -d "$TREE/firmware/fm1_8p_cpu_ui" ] || { printf '%-10s n/a (no firmware/fm1_8p_cpu_ui in this tree)\n' ui; continue; } ;;
         seq) [ -d "$TREE/firmware/fm1_8p_cpu_seq" ] || { printf '%-10s n/a (no firmware/fm1_8p_cpu_seq in this tree)\n' seq; continue; } ;;

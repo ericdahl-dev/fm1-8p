@@ -23,7 +23,7 @@ class StageTest(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.d)
-        for f in (CPU_TEST, CPU_MOD, "engine/fm1_8p.h"):
+        for f in (CPU_TEST, CPU_MOD, "engine/fm1_8p.h", "firmware/patches.c"):
             os.makedirs(os.path.dirname(os.path.join(self.d, f)), exist_ok=True)
             shutil.copy(os.path.join(ROOT, f), os.path.join(self.d, f))
 
@@ -80,6 +80,32 @@ class StageTest(unittest.TestCase):
         self.assertEqual(self.read(CPU_TEST), self.orig(CPU_TEST).replace(
             HP, HP + "    {FM_PARAM_OSC_SYNC, 1},\n    {FM_PARAM_OSC_RING, 1},\n"
             "    {FM_PARAM_OSC2_LEVEL, 0},\n    {FM_PARAM_OSC_MIX_ENV, 1000},\n"))
+
+    def test_a_tone_row_plays_that_factory_tone_as_it_is(self):
+        self.stage("f30-hn")
+        text = self.read(CPU_TEST)
+        patch = text[text.index(S.PATCH_START):]
+        patch = patch[:patch.index("};\n")].splitlines()[1:]
+        # one line per field the engine has a param for, tone 30's values (firmware/patches.c)
+        self.assertEqual(len(patch), len(set(patch)))
+        self.assertGreater(len(patch), 40)
+        for line in ("    {FM_PARAM_OSC_MIX_ENV, 1000},", "    {FM_PARAM_FILTER_ENV_DECAY_MS, 21287},",
+                     "    {FM_PARAM_OSC2_LEVEL, 622},", "    {FM_PARAM_OSC_RING, 1},", "    {FM_PARAM_OSC_SYNC, 0},",
+                     "    {FM_PARAM_OSC2_FINE_CENTS, -12},"):
+            self.assertIn(line, patch)
+        self.assertIn(HN, text)
+        # the rest of the file is the tree's own
+        a, b = self.orig(CPU_TEST), text.replace(HN, "")
+        self.assertEqual(a[a.index("};\n", a.index(S.PATCH_START)):], b[b.index("};\n", b.index(S.PATCH_START)):])
+
+    def test_a_tone_s_long_attack_is_read_as_the_firmware_reads_it(self):
+        self.stage("f17")       # its filter attack is past 32767 ms (#437)
+        self.assertIn("    {FM_PARAM_FILTER_ENV_ATTACK_MS, 38846},\n", self.read(CPU_TEST))
+
+    def test_a_tone_that_is_not_there_stops(self):
+        for mode in ("f0", "f33", "f", "f30x"):
+            with self.assertRaises(S.StageError):
+                self.stage(mode)
 
     def test_a_high_note_row_has_the_high_chord_and_its_mode_s_patch(self):
         self.stage("ring-hn")
