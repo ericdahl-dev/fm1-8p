@@ -43,6 +43,7 @@
 #include "test_dyna.c"
 #include "test_glide.c"
 #include "test_patch_store.c"
+#include "test_patch_vectors.c"
 #include "test_pattern_store.c"
 #include "test_ui_save.c"
 #include "test_ui_seq.c"
@@ -100,6 +101,7 @@ int main(void)
     run_dyna_tests();
     run_glide_tests();
     run_patch_store_tests();
+    run_patch_vectors_tests();
     run_pattern_store_tests();
     run_ui_save_tests();
     run_ui_seq_tests();

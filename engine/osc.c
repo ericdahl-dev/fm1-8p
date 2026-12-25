@@ -334,21 +334,21 @@ FM_HOT static int32_t spike_at(const fm_osc_pair *p, uint8_t i, uint32_t t)
 /* polyBLEP rising saw at phase t with increment dt, Q8.24 (the pulse's and square's two). */
 FM_HOT static int32_t saw_at(uint32_t t, uint32_t dt)
 {
-    /* naive saw 2t - 1 as Q0.31: -1.0 at t = 0, rising to +1.0 */
-    int64_t v = (int32_t)(t ^ 0x80000000u);
+    /* naive saw 2t - 1 as Q0.31 (-1.0 at t = 0, rising to +1.0), to Q8.24 */
+    int32_t v = (int32_t)(t ^ 0x80000000u) >> 7;
 
+    /* The polyBLEP in Q16, x under 1.0 there, so x^2 fits 32 bits: 64-bit arithmetic only for the
+     * divide (#259). */
     if (dt) {
-        int64_t blep = 0; /* Q16 */
         if (t < dt) { /* just after the wrap: x = t/dt in [0, 1) */
-            int64_t x = (int64_t)(((uint64_t)t << 16) / dt);
-            blep = 2 * x - ((x * x) >> 16) - 65536;
+            uint32_t x = (uint32_t)(((uint64_t)t << 16) / dt);
+            v -= ((int32_t)(2u * x - ((x * x) >> 16)) - 65536) * 256; /* Q16 -> Q8.24 */
         } else if (t > 0u - dt) { /* just before: x = (1 - t)/dt */
-            int64_t x = (int64_t)(((uint64_t)(0u - t) << 16) / dt);
-            blep = ((x * x) >> 16) - 2 * x + 65536;
+            uint32_t x = (uint32_t)(((uint64_t)(0u - t) << 16) / dt);
+            v -= ((int32_t)((x * x) >> 16) - (int32_t)(2u * x) + 65536) * 256;
         }
-        v -= blep * 32768; /* Q16 -> Q0.31 (no left shift of negatives) */
     }
-    return (int32_t)(v >> 7);
+    return v;
 }
 
 /*
@@ -820,7 +820,8 @@ FM_HOT static int32_t osc2_gain(const fm_osc_pair *p, int64_t v)
  * `t` for a wrap due later in that sample, negated: a restart came first,
  * so that wrap never happens. The same sum saw_at made (one division, as
  * there), times the wave's gain and, for the saw, its falling sign
- * (osc2_gain).
+ * (osc2_gain). In 64 bits, unlike saw_at's: t can be the edge itself, where
+ * x is 65536 and x^2 needs 33 bits.
  */
 FM_HOT static int32_t unwrap_blep(const fm_osc_pair *p, uint32_t t, uint32_t dt)
 {
