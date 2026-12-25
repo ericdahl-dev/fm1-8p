@@ -916,7 +916,7 @@ static const int32_t ring_c[FM_WAVE_COUNT] = { 3942615, 2516582, 3523215, 0, 297
  * moved through the audio (CHURCHBELL's sub-audio, #266). Its widest
  * reach (a pulse osc1: osc2 times 2.66, plus 0.15 of osc1, plus osc1 at
  * full) is under 4.0, so the hold only guards the sums. It stays inside
- * the filter's hold (+-8.0, FM_FILTER_HOLD), which the open-filter render
+ * the filter's hold (+-16.0, FM_FILTER_HOLD), which the open-filter render
  * passes straight through.
  */
 /* The ring's a and b for osc1's wave, times osc2's wave level: osc2's

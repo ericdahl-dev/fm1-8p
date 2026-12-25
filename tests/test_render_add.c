@@ -27,7 +27,8 @@ static void ra_start(fm_engine *e, uint32_t tone, int chorus, int unison, uint8_
 }
 
 /* 1. the mix through the engine's own output stage is fm_engine_render's output, byte for byte, whatever the block
- * sizes: each chorus mode, poly and unison, notes and a release */
+ * sizes: each chorus mode, poly and unison, notes and a release. Every fourth block both engines play
+ * fm_engine_render: a program may change over between blocks. A call for no frames does nothing */
 TT_TEST(the_added_mix_through_the_output_stage_is_the_render)
 {
     static const uint32_t block[] = {1, 7, 64, 65, 256, RA_BLOCK};
@@ -52,6 +53,13 @@ TT_TEST(the_added_mix_through_the_output_stage_is_the_render)
                 }
                 memset(ra_mix, 0, sizeof ra_mix);
                 fm_engine_render(&ra_a, ra_want, n);
+                fm_engine_render_add(&ra_b, ra_mix, 0);
+                if (k % 4 == 3) {
+                    fm_engine_render(&ra_b, ra_out, n);
+                    TT_CHECK(memcmp(ra_out, ra_want, n * 4) == 0);
+                    done += n;
+                    continue;
+                }
                 fm_engine_render_add(&ra_b, ra_mix, n);
                 for (i = 0; i < n; i++) {
                     l[i] = ra_mix[2 * i];
@@ -86,17 +94,17 @@ TT_TEST(the_mix_is_added_to_what_the_buffer_holds)
         if (i >= 2 * n) TT_CHECK_EQ(ra_mix[i], 0);
     }
     TT_CHECK(differ > 100);
-    fm_engine_render_add(&ra_a, ra_mix, 0); /* no frames: nothing */
 }
 
 /* 3. the scale the header gives: under the soft clip's knee the mix times 32768 / FM_RENDER_ADD_FULL_SCALE, rounded
- * down, is fm_engine_render's sample */
+ * down, is fm_engine_render's sample. An output shift does not reach the mix */
 TT_TEST(the_mix_is_the_renders_level_under_the_knee)
 {
     uint32_t i;
     int32_t peak = 0;
     ra_start(&ra_a, 0, 2, 0, 4);
     ra_start(&ra_b, 0, 2, 0, 4);
+    TT_CHECK_EQ(fm_engine_set_output_shift(&ra_b, 2), FM_OK);
     fm_engine_note_on(&ra_a, 60, 100);
     fm_engine_note_on(&ra_b, 60, 100);
     memset(ra_mix, 0, sizeof ra_mix);
@@ -111,7 +119,8 @@ TT_TEST(the_mix_is_the_renders_level_under_the_knee)
 }
 
 /* 4. the mix stays within FM_RENDER_ADD_MAX: every voice count, both oscillators full, full resonance swept from
- * closed to open, unison without detune and a chord, the chorus off and on */
+ * closed to open, unison without detune and a chord, the chorus off and on. A measured peak, not the proof: that is
+ * in docs/fixed-point.md */
 TT_TEST(the_mix_stays_within_the_largest_value_the_header_gives)
 {
     int32_t top = 0;

@@ -225,7 +225,7 @@ resonant 4-pole (24 dB/octave) lowpass.
   that, resonance 1000 rings down instead. The resonance's feedback goes
   through a soft clip: a wire up to +-2.0, then a quadratic knee that flattens
   at +-4.0. Only the feedback does: the ladder's input is the signal less the
-  clipped feedback, held to +-8.0 (`FM_FILTER_HOLD`). So with no resonance the
+  clipped feedback, held to +-16.0 (`FM_FILTER_HOLD`). So with no resonance the
   lowpass is linear at any level an oscillator pair reaches. A ring's peaks
   pass +-2.0, and bending them added DC and sub-audio PG-8X doesn't have
   (CHURCHBELL, ORGAN 1). With a quiet input, the loop saturates as it did
