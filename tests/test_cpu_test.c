@@ -509,8 +509,33 @@ TT_TEST(cpu_test_fade_patch_plays_inside_the_handover)
     TT_CHECK(both > 0);     /* and in some, the fade to the input too: both tops' work in one apply() */
 }
 
+/* The release patch (cpu_test_use_release_patch; its own CPU row, "rel" in tools/gate_cpu.sh): F's four notes held
+ * and a fifth in its release, all five sounding to the end of the gate's hold (86 blocks). No other row's F plays
+ * more voices than the device's four, or a release for longer than a steal lets it. */
+TT_TEST(cpu_test_release_patch_holds_four_voices_and_releases_a_fifth)
+{
+    uint32_t i, b, held, releasing;
+    int right = 1;
+    TT_CHECK_EQ(cpu_test_init(&ct_a), 0);
+    cpu_test_use_release_patch(&ct_a, 1);
+    cpu_test_request_voices(&ct_a, (int32_t)CT_FULL);
+    for (b = 0; b < 86; b++) {
+        cpu_test_render(&ct_a, ct_out, CT_BLOCK);
+        for (i = held = releasing = 0; i < FM_MAX_VOICES; i++) {
+            uint8_t stage = ct_a.engine.voices[i].amp_env.stage;
+            releasing += stage == FM_ENV_RELEASE;
+            held += stage != FM_ENV_RELEASE && stage != FM_ENV_IDLE;
+        }
+        right &= b < CT_RELEASE_BLOCK ? held == CT_FULL_VOICES + 1u && releasing == 0
+                                      : held == CT_FULL_VOICES && releasing == 1;
+    }
+    TT_CHECK(!cpu_test_failed(&ct_a, CT_FULL));
+    TT_CHECK(right);
+}
+
 static void run_cpu_test_tests(void)
 {
+    TT_RUN(cpu_test_release_patch_holds_four_voices_and_releases_a_fifth);
     TT_RUN(cpu_test_fade_patch_plays_inside_the_handover);
     TT_RUN(cpu_test_full_patch_plays_resonance_700);
     TT_RUN(cpu_test_fade_patch_sweeps_the_filter_through_its_fade);

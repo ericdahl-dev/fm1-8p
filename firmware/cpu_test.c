@@ -76,7 +76,7 @@ static int start(cpu_test *t, uint8_t voices, patch_kind patch)
     uint8_t engine_voices = voices == CT_FULL ? CT_SEQ_VOICES
                             : voices > FM_MAX_VOICES ? FM_MAX_VOICES : voices;
 #else
-    uint8_t engine_voices = voices == CT_FULL ? CT_FULL_VOICES
+    uint8_t engine_voices = voices == CT_FULL ? (uint8_t)(CT_FULL_VOICES + t->release)
                             : voices > FM_MAX_VOICES ? FM_MAX_VOICES : voices;
 #endif
     t->held = 0;
@@ -92,6 +92,8 @@ static int start(cpu_test *t, uint8_t voices, patch_kind patch)
             rc = fm_engine_set_param(&t->engine, t->patch[i].id, t->patch[i].value);
         if (rc == FM_OK && t->fade)             /* the fade row: the patch at CT_FADE_RESONANCE */
             rc = fm_engine_set_param(&t->engine, FM_PARAM_FILTER_RESONANCE, CT_FADE_RESONANCE);
+        if (rc == FM_OK && t->release)
+            rc = fm_engine_set_param(&t->engine, FM_PARAM_AMP_RELEASE_MS, CT_RELEASE_MS);
     }
     if (rc != FM_OK) {
         t->failed = t->failed | (1u << voices);
@@ -140,6 +142,7 @@ int cpu_test_init(cpu_test *t)
     t->fresh = 0;
     t->chord_full = 0;
     t->fade = 0;
+    t->release = 0;
     t->failed = 0;
     cpu_test_set_full_patch(t, NULL, 0);
 #ifdef CPU_SEQ
@@ -178,6 +181,8 @@ void cpu_test_render(cpu_test *t, int32_t *out, uint32_t n)
         (void)start(t, next, patch_of(t, next));
         t->fresh = 1;
     }
+    if (t->release && t->voices == CT_FULL && t->held == CT_RELEASE_BLOCK)
+        fm_engine_note_off(&t->engine, CHORD[CT_FULL_VOICES]);  /* the release row's fifth note */
     t->held++;
     if (t->voices == CT_BURST && !t->fresh)
         burst(t);                               /* U is never the last step: no hold to stop it */
@@ -233,6 +238,8 @@ void cpu_test_sweep(cpu_test *t, uint32_t hold) { t->hold = hold; }
 void cpu_test_use_full_patch(cpu_test *t, int on) { t->chord_full = (uint8_t)(on != 0); }
 
 void cpu_test_use_fade_patch(cpu_test *t, int on) { t->fade = (uint8_t)(on != 0); }
+
+void cpu_test_use_release_patch(cpu_test *t, int on) { t->release = (uint8_t)(on != 0); }
 
 int cpu_test_failed(const cpu_test *t, uint32_t voices)
 {
