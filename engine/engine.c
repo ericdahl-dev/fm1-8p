@@ -44,20 +44,24 @@ static uint8_t sounding_voices(const fm_engine *e)
     return (uint8_t)(e->voice_count + e->spare);
 }
 
-/* A patch whose oscillators cost too much for a voice more: no spare voice.
- * By its settings alone, so every device and render decides alike. */
-static int spare_too_costly(const fm_engine *e)
+/* No spare voice for a patch whose oscillators cost too much for a voice more,
+ * nor for a release under SPARE_RELEASE_MIN_MS: that tail is hardly missed, and
+ * voices that end together in a block cost more than held ones. By the settings
+ * alone, so every device and render decides alike. */
+#define SPARE_RELEASE_MIN_MS 50
+static int spare_barred(const fm_engine *e)
 {
-    return (e->params[FM_PARAM_OSC_SYNC] && e->params[FM_PARAM_OSC_RING]) || e->params[FM_PARAM_OSC_XMOD];
+    return (e->params[FM_PARAM_OSC_SYNC] && e->params[FM_PARAM_OSC_RING]) || e->params[FM_PARAM_OSC_XMOD] ||
+           e->params[FM_PARAM_AMP_GATE] || e->params[FM_PARAM_AMP_RELEASE_MS] < SPARE_RELEASE_MIN_MS;
 }
 
-/* Before a render: a patch that turned too costly while the spare voice plays a
+/* Before a render: a patch that turned into a barred one while the spare voice plays a
  * tail fades it out as fast as the gate closes. Here and not as a setting
  * changes, so a load that only passes through such a patch keeps the tail, and
  * a new release time can't slow the fade. */
 static void spare_check(fm_engine *e)
 {
-    if (e->spare && spare_too_costly(e))
+    if (e->spare && spare_barred(e))
         fm_env_fade(&e->voices[e->voice_count].amp_env, e->gate_set.release_samples);
 }
 
@@ -1015,7 +1019,7 @@ static void save_tail(fm_engine *e, fm_voice *v, uint8_t note)
 {
     fm_voice *spare = &e->voices[e->voice_count];
     uint8_t i = (uint8_t)(v - e->voices);
-    if (!e->spare || spare_too_costly(e) || fm_voice_holding(v) > FM_VOICE_RELEASING)
+    if (!e->spare || spare_barred(e) || fm_voice_holding(v) > FM_VOICE_RELEASING)
         return; /* (a held note is stolen, as ever) */
     if (!fm_voice_plays(spare, note) && (!fm_voice_active(v) || fm_voice_active(spare))) return;
     swap_bytes(v, spare, sizeof *v);

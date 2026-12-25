@@ -132,10 +132,10 @@ TT_TEST(a_saved_tail_follows_the_controls_like_any_voice)
 TT_TEST(the_spare_voice_is_free_again_when_its_tail_ends)
 {
     spv_against_five();
-    spv_set(FM_PARAM_AMP_RELEASE_MS, 20);
+    spv_set(FM_PARAM_AMP_RELEASE_MS, 50);
     spv_chord();
     spv_on(72);
-    TT_CHECK_EQ(spv_run(400), 0);
+    TT_CHECK_EQ(spv_run(800), 0);
     TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 4);
     spv_off(61);
     TT_CHECK_EQ(spv_run(5), 0);
@@ -218,6 +218,21 @@ TT_TEST(a_costly_patch_gets_no_spare_voice)
     }
 }
 
+/* a tail too short to miss is not saved: many voices ending in one block cost more than held ones */
+TT_TEST(a_short_release_gets_no_spare_voice)
+{
+    uint8_t k;
+    for (k = 0; k < 3; k++) { /* 49 ms, 50 ms, and the gate's release whatever the setting */
+        spv_against_none();
+        spv_set(FM_PARAM_AMP_RELEASE_MS, k ? 50 : 49);
+        spv_set(FM_PARAM_AMP_GATE, k == 2);
+        spv_chord();
+        spv_on(72);
+        TT_CHECK_EQ(spv_run(1) != 0, k == 1);
+        TT_CHECK_EQ(fm_voice_active(&spv_a.voices[4]), k == 1);
+    }
+}
+
 /* a patch turned costly under a saved tail: it fades within 10 ms, with no step a release would not make */
 TT_TEST(a_saved_tail_fades_when_the_patch_turns_costly)
 {
@@ -259,7 +274,7 @@ static void spv_fading(int32_t release_ms)
 
 TT_TEST(a_longer_release_does_not_stretch_the_fade)
 {
-    spv_fading(30);
+    spv_fading(50);
     (void)spv_run(1);
     TT_CHECK_EQ(fm_engine_set_param(&spv_a, FM_PARAM_AMP_RELEASE_MS, 32000), FM_OK);
     (void)spv_run(10);
@@ -327,6 +342,7 @@ static void run_spare_tests(void)
     TT_RUN(a_second_tail_is_cut_as_without_the_spare_voice);
     TT_RUN(a_held_note_is_stolen_as_without_the_spare_voice);
     TT_RUN(a_costly_patch_gets_no_spare_voice);
+    TT_RUN(a_short_release_gets_no_spare_voice);
     TT_RUN(a_saved_tail_fades_when_the_patch_turns_costly);
     TT_RUN(a_longer_release_does_not_stretch_the_fade);
     TT_RUN(settings_passing_through_a_costly_patch_keep_the_tail);
