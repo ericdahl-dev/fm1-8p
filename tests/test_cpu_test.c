@@ -535,8 +535,37 @@ TT_TEST(cpu_test_release_patch_holds_four_voices_and_releases_a_fifth)
     TT_CHECK_EQ(cpu_test_worst_permille(&ct_a, CT_FULL), 500);
 }
 
+/* The short release (cpu_test_use_short_release_patch; its own CPU row, "off" in tools/gate_cpu.sh): F's four notes
+ * down for CT_OFF_BLOCKS blocks, then all let go in one block, over and over, each with a release of 1 ms at the key
+ * follow of a factory tone. Only the blocks from the keys' release on are timed, and the voices end in them. */
+TT_TEST(cpu_test_short_release_patch_lets_four_voices_go_together)
+{
+    uint32_t i, b, sounding, ended = 0;
+    int right = 1;
+    TT_CHECK_EQ(cpu_test_init(&ct_a), 0);
+    cpu_test_use_short_release_patch(&ct_a, 1);
+    cpu_test_request_voices(&ct_a, (int32_t)CT_FULL);
+    for (b = 0; b < 86; b++) {
+        int down = b % (2u * CT_OFF_BLOCKS) < CT_OFF_BLOCKS;
+        cpu_test_render(&ct_a, ct_out, CT_BLOCK);
+        cpu_test_record(&ct_a, down ? CT_BLOCK_TICKS : CT_BLOCK_TICKS / 2u);
+        for (i = sounding = 0; i < FM_MAX_VOICES; i++) {
+            uint8_t stage = ct_a.engine.voices[i].amp_env.stage;
+            sounding += stage != FM_ENV_IDLE;
+            right &= stage != (down ? FM_ENV_RELEASE : FM_ENV_SUSTAIN);
+        }
+        if (down) right &= sounding == CT_FULL_VOICES;
+        else ended += sounding == 0;
+    }
+    TT_CHECK(!cpu_test_failed(&ct_a, CT_FULL));
+    TT_CHECK(right);
+    TT_CHECK(ended >= 20);
+    TT_CHECK_EQ(cpu_test_worst_permille(&ct_a, CT_FULL), 500);
+}
+
 static void run_cpu_test_tests(void)
 {
+    TT_RUN(cpu_test_short_release_patch_lets_four_voices_go_together);
     TT_RUN(cpu_test_release_patch_holds_four_voices_and_releases_a_fifth);
     TT_RUN(cpu_test_fade_patch_plays_inside_the_handover);
     TT_RUN(cpu_test_full_patch_plays_resonance_700);

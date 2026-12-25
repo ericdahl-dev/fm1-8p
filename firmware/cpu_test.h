@@ -44,6 +44,13 @@
  * tail. The block a release ends in is not in it. */
 #define CT_RELEASE_BLOCK 4u
 #define CT_RELEASE_MS 1000
+/* The short release row: F's four notes down for CT_OFF_BLOCKS blocks, then all let go in one block and quiet for as
+ * many, over and over. A release of CT_OFF_RELEASE_MS (7 factory tones have it) at an amp key follow of
+ * CT_OFF_KEY_FOLLOW ends in a few short envelope segments, which cost more a sample than a held note; only the blocks
+ * from the keys' release on are timed. */
+#define CT_OFF_BLOCKS 4u
+#define CT_OFF_RELEASE_MS 1
+#define CT_OFF_KEY_FOLLOW 330
 
 /* One param of a patch: fm_param_id and its value. */
 typedef struct {
@@ -69,6 +76,7 @@ typedef struct {
     uint8_t chord_full;                 /* counts 1..8 play the full patch too (the desktop bench) */
     uint8_t fade;                       /* the full patch plays at CT_FADE_RESONANCE (the fade row) */
     uint8_t release;                    /* the full patch plays a fifth, releasing voice (the release row) */
+    uint8_t off;                        /* the full patch lets its four notes go together (the short release row) */
     const cpu_test_param *patch;        /* the full patch's params, patch_n of them */
     uint32_t patch_n;
     volatile uint32_t failed;           /* ISR writes, main loop reads: bit v, count v failed to start */
@@ -111,6 +119,10 @@ void cpu_test_use_fade_patch(cpu_test *t, int on);
  * in, with a release of CT_RELEASE_MS, so F times four held voices and one releasing (the gate's "rel" row). Not
  * with the sequencer (CPU_SEQ). cpu_test_init turns it off. */
 void cpu_test_use_release_patch(cpu_test *t, int on);
+/* Step F lets its four notes go together, with a release of CT_OFF_RELEASE_MS, every 2 x CT_OFF_BLOCKS blocks when on
+ * is nonzero, from the next count started (the gate's "off" row). Not with the sequencer (CPU_SEQ) or the release
+ * patch. cpu_test_init turns it off. */
+void cpu_test_use_short_release_patch(cpu_test *t, int on);
 /* Nonzero if count `voices` failed to start when it last started (its engine refused a param): it
  * plays whatever the engine was left with, and none of its blocks are timed. */
 int cpu_test_failed(const cpu_test *t, uint32_t voices);
