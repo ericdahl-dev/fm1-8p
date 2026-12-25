@@ -179,8 +179,8 @@ void fm_osc_pair_render(fm_osc_pair *p, int32_t *out, uint32_t n);
  * fm_osc_pair_next give. Returns 1 if it ran: osc2's level is then the
  * caller's to set to where the glide got (this runs from RAM, and that
  * function from flash). Returns 0, nothing changed, for a run it leaves to
- * those two: over FM_OSC_GLIDE_MAX samples or under 2, cross-mod, two
- * noises, or a level that is 0 or past a limit anywhere in it.
+ * those two: over FM_OSC_GLIDE_MAX samples or under 2, two noises without
+ * cross-mod, or a level that is 0 or past a limit anywhere in it.
  */
 #define FM_OSC_GLIDE_MAX 16
 int fm_osc_pair_render_glide(fm_osc_pair *p, int32_t *out, uint32_t n, int32_t step);

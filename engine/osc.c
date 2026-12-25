@@ -1043,6 +1043,59 @@ FM_HOT static FM_NOINLINE int32_t next_special(fm_osc_pair *p)
     return p->sync ? sync_dc(p, b, p->osc[0].phase < t0) : b;
 }
 
+/* Oscillator `which`'s sample at its phase as wave_at_dt gives it, the pulse's two saws inline (xmod_run's loop:
+ * no call a sample for the wave the cross-mod row plays on both oscillators). */
+FM_HOT static inline int32_t wave_w_at(fm_osc_pair *p, uint8_t which, uint8_t w, uint32_t dt0)
+{
+    fm_osc *o = &p->osc[which];
+    if (w == FM_WAVE_PULSE)
+        return (int32_t)(((int64_t)(saw_at(o->phase, dt0) - saw_at(o->phase + p->pw[which], o->inc)) *
+                          p->pw_gain[which]) >> 30);
+    return wave_at_dt(p, which, dt0);
+}
+
+/*
+ * The next `n` samples with cross-mod on and osc2 heard, as next_special gives them, with osc2's level moved by
+ * `step` before each (0: as set; otherwise the caller has seen that no sample's level is 0, as
+ * fm_osc_pair_render_glide does, and sets the level the run ends on after). One loop for every wave, sync and
+ * the ring: what the pair holds still over the run (the set increment, the depth, osc1's level, the path) is
+ * read once, and the level steps here instead of through fm_osc_pair_set_level and a call a sample (#530).
+ */
+FM_HOT static FM_NOINLINE void xmod_run(fm_osc_pair *p, int32_t *out, uint32_t n, int32_t step)
+{
+    const uint8_t w0 = p->wave[0], w1 = p->wave[1];
+    const uint32_t inc = p->osc[1].inc, xinc = p->xmod_inc;
+    const int32_t level0 = p->level[0], g = wave_level[1][w1];
+    const int up = w0 == FM_WAVE_SAW, ringed = p->ring, sync = p->sync;
+    int32_t req = p->req[1], level = p->level[1];
+    uint32_t i;
+    for (i = 0; i < n; i++) {
+        uint32_t t0 = p->osc[0].phase;
+        int32_t a = wave_w_at(p, 0, w0, p->osc[0].inc), b, m = up ? -a : a;
+        int64_t now = (int64_t)inc + (((int64_t)xinc * m) >> 24);
+        p->osc[1].inc = now < 0 ? 0u : now > FM_OSC_MAX_INC ? FM_OSC_MAX_INC : (uint32_t)now;
+        if (!p->sync_pend) {
+            b = wave_w_at(p, 1, w1, p->osc[1].inc);
+        } else { /* osc2_at's restart sample */
+            b = wave_w_at(p, 1, w1, 0) + p->sync_after;
+            p->sync_pend = 0;
+        }
+        b += advance(p);
+        if (step) {
+            req += step;
+            level = g == 1 << 30 ? req : (int32_t)(((int64_t)req * g) >> 30);
+        }
+        if (ringed) {
+            int32_t v = gain(a, level0) + gain(ring(p, b, a), req);
+            b = v > RING_MAX ? RING_MAX : v < -RING_MAX ? -RING_MAX : v;
+        } else {
+            b = gain(a, level0) + gain(b, level);
+        }
+        out[i] = sync ? sync_dc(p, b, p->osc[0].phase < t0) : b;
+    }
+    p->osc[1].inc = inc;
+}
+
 /* Oscillator `which`'s sample, then its phase moves on (no sync). */
 FM_HOT static int32_t wave_next(fm_osc_pair *p, uint8_t which)
 {
@@ -1323,9 +1376,9 @@ FM_HOT static void ring_run(fm_osc_pair *p, int32_t *out, uint32_t n)
 /*
  * The path is chosen once for the chunk: osc1 alone, osc2 alone, both
  * summed (osc1 into out[], then osc2 added), sync in runs between osc1's
- * wraps, or cross-mod a sample at a time. An unheard oscillator only moves
- * its phase, by n increments at once. Two noises go a sample at a time, as
- * they share one generator and fm_osc_pair_next draws them in turn.
+ * wraps, or cross-mod in a loop of its own (xmod_run). An unheard oscillator
+ * only moves its phase, by n increments at once. Two noises go a sample at a
+ * time, as they share one generator and fm_osc_pair_next draws them in turn.
  */
 FM_HOT void fm_osc_pair_render(fm_osc_pair *p, int32_t *out, uint32_t n)
 {
@@ -1343,6 +1396,10 @@ FM_HOT void fm_osc_pair_render(fm_osc_pair *p, int32_t *out, uint32_t n)
                 sync_run(p, out, n);
                 return;
             }
+        }
+        if (p->xmod && p->level[1]) {
+            xmod_run(p, out, n, 0);
+            return;
         }
         for (i = 0; i < n; i++) out[i] = next_special(p);
         return;
@@ -1380,7 +1437,8 @@ FM_HOT static FM_NOINLINE void raw_run(fm_osc_pair *p, uint8_t which, int32_t *o
  * osc2's level changes neither oscillator's own samples nor its phase (while it is not 0), so both are drawn at
  * full level first, osc2 with its restarts as in pair_runs, and summed after, with the level moving. A level of 0
  * is another path in fm_osc_pair_next (osc2's restart correction and a noise's generator left alone), so a run
- * that touches it is refused. The level moves one way, so its two ends tell.
+ * that touches it is refused. The level moves one way, so its two ends tell. With cross-mod osc1 bends osc2
+ * every sample, so nothing is drawn apart: xmod_run's loop takes the run, the level stepping inside it.
  */
 FM_HOT int fm_osc_pair_render_glide(fm_osc_pair *p, int32_t *out, uint32_t n, int32_t step)
 {
@@ -1388,11 +1446,15 @@ FM_HOT int fm_osc_pair_render_glide(fm_osc_pair *p, int32_t *out, uint32_t n, in
     int32_t g = wave_level[1][p->wave[1]], req = p->req[1], level0 = p->level[0];
     int64_t first = (int64_t)req + step, last = (int64_t)req + (int64_t)step * (int32_t)n;
     uint32_t i, m, t, wraps = 0;
-    if (n < 2 || n > FM_OSC_GLIDE_MAX || p->xmod ||
-        (p->wave[0] == FM_WAVE_NOISE && p->wave[1] == FM_WAVE_NOISE) ||
+    if (n < 2 || n > FM_OSC_GLIDE_MAX ||
+        (!p->xmod && p->wave[0] == FM_WAVE_NOISE && p->wave[1] == FM_WAVE_NOISE) ||
         first < 0 || first > FM_OSC_LEVEL_FULL || last < 0 || last > FM_OSC_LEVEL_FULL ||
         ((int64_t)(int32_t)first * g) >> 30 == 0 || ((int64_t)(int32_t)last * g) >> 30 == 0)
         return 0;
+    if (p->xmod) { /* osc1 bends osc2 every sample: nothing to draw apart, one loop with the level in it */
+        xmod_run(p, out, n, step);
+        return 1;
+    }
     t = p->osc[0].phase;
     if (level0 || p->ring) {
         raw_run(p, 0, out, n);
