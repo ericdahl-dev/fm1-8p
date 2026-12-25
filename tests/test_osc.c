@@ -2261,6 +2261,75 @@ TT_TEST(ringed_pair_render_matches_next_across_changes_between_chunks)
     TT_CHECK_EQ(changes_vs_next(5, 6161, 300), 0);
 }
 
+/* osc2's level moved by `step` before each of `n` samples of fm_osc_pair_next: what a glide is. */
+static void glide_by_next(fm_osc_pair *p, int32_t *out, uint32_t n, int32_t step)
+{
+    uint32_t i;
+    for (i = 0; i < n; i++) {
+        fm_osc_pair_set_level(p, 1, p->req[1] + step);
+        out[i] = fm_osc_pair_next(p);
+    }
+}
+
+/*
+ * Random pairs, changed at random between runs, with osc2's level gliding: from anywhere to anywhere, to 0, to
+ * full, from 0, by 1 a sample, and past both limits. Where fm_osc_pair_render_glide takes a run it gives the
+ * samples and the state of fm_osc_pair_next with the level set before each; where it refuses, it has changed
+ * nothing. `took` counts the runs it took.
+ */
+static int glides_vs_next(int special, uint32_t seed, int pairs, int *took)
+{
+    static fm_osc_pair a, b;
+    int32_t got[FM_OSC_GLIDE_MAX], want[FM_OSC_GLIDE_MAX];
+    int k, run, bad = 0;
+    for (k = 0; k < pairs; k++) {
+        random_pair(&a, &seed, special);
+        b = a;
+        for (run = 0; run < 60; run++) {
+            uint32_t n = pair_rand(&seed) % (FM_OSC_GLIDE_MAX + 1), i;
+            int32_t step, to;
+            int same = 1;
+            switch (pair_rand(&seed) % 6) {
+            case 0: to = 0; break;
+            case 1: to = FM_OSC_LEVEL_FULL; break;
+            default: to = (int32_t)(pair_rand(&seed) * 64u); break;
+            }
+            step = (to - a.req[1]) / FM_OSC_GLIDE_MAX;
+            if (pair_rand(&seed) % 8 == 0) step = (pair_rand(&seed) & 1) ? 1 : -1;
+            if (pair_rand(&seed) % 16 == 0) step *= 2; /* past where it was going, a limit too */
+            if (fm_osc_pair_render_glide(&a, got, n, step)) {
+                (*took)++;
+                fm_osc_pair_set_level(&a, 1, a.req[1] + (int32_t)n * step);
+                glide_by_next(&b, want, n, step);
+                for (i = 0; i < n; i++) same &= got[i] == want[i];
+            } else {
+                same = memcmp(&a, &b, sizeof a) == 0;
+                glide_by_next(&a, got, n, step);
+                glide_by_next(&b, want, n, step);
+            }
+            if (!same || !pairs_match(&a, &b) || a.dc != b.dc || a.dc_sum != b.dc_sum || a.req[1] != b.req[1]) bad++;
+            if (pair_rand(&seed) & 1) {
+                uint32_t s2 = seed;
+                random_change(&a, &seed);
+                random_change(&b, &s2);
+            }
+        }
+    }
+    return bad;
+}
+
+TT_TEST(gliding_pair_render_matches_next_with_the_level_moved_each_sample)
+{
+    int special;
+    for (special = 0; special < 8; special++) {
+        int took = 0;
+        TT_CHECK_EQ(glides_vs_next(special, 7000u + (uint32_t)special, 400, &took), 0);
+        if (special & 2) TT_CHECK_EQ(took, 0); /* cross-mod goes a sample at a time */
+        else TT_CHECK(took > 8000);
+        printf("    special %d: %d of 24000 runs at once\n", special, took);
+    }
+}
+
 /*
  * SYNC 2 switched to X-MOD on a held note (sync off, the ring on): the
  * pair stops taking the DC off at once, rendered in chunks as sample by
@@ -3238,6 +3307,7 @@ static void run_osc_tests(void)
     TT_RUN(pair_render_with_ring_matches_next_sample_by_sample);
     TT_RUN(synced_pair_render_matches_next_across_changes_between_chunks);
     TT_RUN(ringed_pair_render_matches_next_across_changes_between_chunks);
+    TT_RUN(gliding_pair_render_matches_next_with_the_level_moved_each_sample);
     TT_RUN(synced_pair_render_matches_next_with_osc1_wrapping_at_chunk_edges);
     TT_RUN(ringed_pair_render_matches_next_with_osc1_wrapping_at_chunk_edges);
     TT_RUN(ringed_pair_render_matches_next_when_sync_goes_off);
