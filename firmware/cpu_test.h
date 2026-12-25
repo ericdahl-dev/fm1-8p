@@ -51,6 +51,10 @@
 #define CT_OFF_BLOCKS 4u
 #define CT_OFF_RELEASE_MS 1
 #define CT_OFF_KEY_FOLLOW 330
+/* The spare voice row: F with the engine's spare voice on (fm_engine_set_spare_voice), as the module plays, and a
+ * release of CT_RELEASE_MS. After CT_RELEASE_BLOCK blocks one more key takes a voice and is let go a block later; the
+ * sequencer's next step needs that voice, so its tail moves to the spare one and plays there to the hold's end, beside
+ * the step's four notes. */
 
 /* One param of a patch: fm_param_id and its value. */
 typedef struct {
@@ -77,6 +81,7 @@ typedef struct {
     uint8_t fade;                       /* the full patch plays at CT_FADE_RESONANCE (the fade row) */
     uint8_t release;                    /* the full patch plays a fifth, releasing voice (the release row) */
     uint8_t off;                        /* the full patch lets its four notes go together (the short release row) */
+    uint8_t spare;                      /* the full patch's notes and a tail in the spare voice (the spare row) */
     const cpu_test_param *patch;        /* the full patch's params, patch_n of them */
     uint32_t patch_n;
     volatile uint32_t failed;           /* ISR writes, main loop reads: bit v, count v failed to start */
@@ -123,6 +128,9 @@ void cpu_test_use_release_patch(cpu_test *t, int on);
  * is nonzero, from the next count started (the gate's "off" row). Not with the sequencer (CPU_SEQ) or the release
  * patch. cpu_test_init turns it off. */
 void cpu_test_use_short_release_patch(cpu_test *t, int on);
+/* Step F has the spare voice on and a tail in it when on is nonzero, from the next count started (the gate's "spare"
+ * row). Only with the sequencer (CPU_SEQ), whose next step takes the let go voice. cpu_test_init turns it off. */
+void cpu_test_use_spare_patch(cpu_test *t, int on);
 /* Nonzero if count `voices` failed to start when it last started (its engine refused a param): it
  * plays whatever the engine was left with, and none of its blocks are timed. */
 int cpu_test_failed(const cpu_test *t, uint32_t voices);

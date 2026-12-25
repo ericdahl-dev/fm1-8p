@@ -94,6 +94,10 @@ static int start(cpu_test *t, uint8_t voices, patch_kind patch)
             rc = fm_engine_set_param(&t->engine, FM_PARAM_FILTER_RESONANCE, CT_FADE_RESONANCE);
         if (rc == FM_OK && t->release)
             rc = fm_engine_set_param(&t->engine, FM_PARAM_AMP_RELEASE_MS, CT_RELEASE_MS);
+        if (rc == FM_OK && t->spare)
+            rc = fm_engine_set_param(&t->engine, FM_PARAM_AMP_RELEASE_MS, CT_RELEASE_MS);
+        if (rc == FM_OK && t->spare)
+            rc = fm_engine_set_spare_voice(&t->engine, 1);
         if (rc == FM_OK && t->off)
             rc = fm_engine_set_param(&t->engine, FM_PARAM_AMP_RELEASE_MS, CT_OFF_RELEASE_MS);
         if (rc == FM_OK && t->off)
@@ -148,6 +152,7 @@ int cpu_test_init(cpu_test *t)
     t->fade = 0;
     t->release = 0;
     t->off = 0;
+    t->spare = 0;
     t->failed = 0;
     cpu_test_set_full_patch(t, NULL, 0);
 #ifdef CPU_SEQ
@@ -202,6 +207,12 @@ void cpu_test_render(cpu_test *t, int32_t *out, uint32_t n)
         }
         if (at < CT_OFF_BLOCKS)
             t->fresh = 1;
+    }
+    if (t->spare && t->voices == CT_FULL) {     /* the spare voice row: one more key, struck and let go */
+        if (t->held == CT_RELEASE_BLOCK)
+            fm_engine_note_on(&t->engine, CHORD[FM_MAX_VOICES - 1u], FULL_VEL[CT_FULL_VOICES]);
+        else if (t->held == CT_RELEASE_BLOCK + 1u)
+            fm_engine_note_off(&t->engine, CHORD[FM_MAX_VOICES - 1u]);
     }
     t->held++;
     if (t->voices == CT_BURST && !t->fresh)
@@ -262,6 +273,8 @@ void cpu_test_use_fade_patch(cpu_test *t, int on) { t->fade = (uint8_t)(on != 0)
 void cpu_test_use_release_patch(cpu_test *t, int on) { t->release = (uint8_t)(on != 0); }
 
 void cpu_test_use_short_release_patch(cpu_test *t, int on) { t->off = (uint8_t)(on != 0); }
+
+void cpu_test_use_spare_patch(cpu_test *t, int on) { t->spare = (uint8_t)(on != 0); }
 
 int cpu_test_failed(const cpu_test *t, uint32_t voices)
 {
