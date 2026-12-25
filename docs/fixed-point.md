@@ -475,11 +475,13 @@ divisions and no 64-bit divisions in the render path. The four stages form a
 serial chain of dependent multiplies, so on the device this is latency more
 than throughput. The device numbers come with the CPU spike.
 
-A voice that plays its whole chunk, with the mix at rest, runs the filter from one control point to the
-next at once (`fm_filter_block`, up to 16 samples): nothing sets the filter in between, so each stage
-keeps its states in registers instead of loading and storing them every sample. The output and the state
-are exactly those of `fm_filter_process`, sample by sample, which a releasing voice (it may stop inside
-the chunk) and a moving mix still use.
+Every voice runs the filter from one control point to the next at once (`fm_filter_block`, up to 16
+samples): nothing sets the filter in between, so each stage keeps its states in registers instead of
+loading and storing them every sample. That holds with the mix moving (the oscillators render the same
+run first) and in the chunk a release ends in: the voice plays up to the sample its amp envelope lands
+on (`fm_env_release_plays`) and nothing after it. The output and the state are exactly those of the
+filter a sample at a time, which the engine no longer carries: that form is test-only now
+(`tests/filter_sample.c`), and the tests hold the two together.
 
 Two cases cost almost nothing, so the default patch costs what it did
 before the filter:
@@ -489,8 +491,8 @@ before the filter:
   44.1 to 48 kHz): PG-8X keeps the resonance's level cut there, and the
   filter runs, at the cost it has one cent lower. Every stage
   passes its input through exactly, so the render skips the filter
-  (`fm_filter_run`, inline: four compares, for the fade, the highpass and
-  the input's range) and keeps only the last sample.
+  (`render_plain` in `engine/voice.c`: the oscillators straight to the mix,
+  `fm_vfilter_pass` for the cadence) and keeps only the last sample.
   When a setting ends that, the stages are filled from it, exactly the state
   running the filter would have left, so the change is bit for bit the same
   as if the filter had run all along.
@@ -565,7 +567,9 @@ The mix is worked out at the filter's control rate (every 16 samples) and
 glides there a sample at a time, so a change of depth or of `osc2_level_permille`
 doesn't click and the envelope doesn't step. No divide runs per sample: the
 glide's step is a division by the constant 16, once a tick, and the amp
-source's reading against the peak is one divide a tick. At depth 0 a voice
+source's reading against the peak is one divide a tick (`fm_share_q30`: the
+FM-1's native 64-by-32 one, and on every other host two 32-bit ones with the
+same result, #515). At depth 0 a voice
 renders exactly as with the fixed mix, on the same path; after depth goes
 back to 0 it glides to `osc2_level_permille` and returns to that path.
 

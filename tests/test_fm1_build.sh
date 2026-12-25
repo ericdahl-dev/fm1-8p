@@ -89,7 +89,7 @@ expect_ok "check_inputs says when the toolchain has no nm" grep -q "no nm in $T/
 mkdir -p "$T/nm/mod"
 printf '#!/bin/sh\nfor f; do case "$f" in -*) ;; *) cat "$f.nm" ;; esac; done\n' >"$T/nm/nm"; chmod +x "$T/nm/nm"
 : >"$T/nm/mod/module_02200000.elf"; : >"$T/nm/mod/a.o"
-printf '02200000 T render\n02200100 t helper\n02200200 T __udivdi3\n02200300 T hb_module\n02200400 t _hb_text_end\n01c04000 T _hb_rt_start\n01c06000 T _hb_rt_end\n01c04010 T fm_osc_pair_render\n01c04010 T fm_osc_pair_render_glide\n01c04010 T fm_osc_pair_next\n01c04010 T fm_filter_process\n01c04010 T fm_filter_block\n01c04010 T fm_chorus_process_block\n01c04010 T fm_out_block\n01c04010 T fm_out_mix_block\n' >"$T/nm/mod/module_02200000.elf.nm"
+printf '02200000 T render\n02200100 t helper\n02200200 T __udivdi3\n02200300 T hb_module\n02200400 t _hb_text_end\n01c04000 T _hb_rt_start\n01c06000 T _hb_rt_end\n01c04010 T fm_osc_pair_render\n01c04010 T fm_osc_pair_render_glide\n01c04010 T fm_osc_pair_next\n01c04010 T fm_filter_block\n01c04010 T fm_chorus_process_block\n01c04010 T fm_out_block\n01c04010 T fm_out_mix_block\n' >"$T/nm/mod/module_02200000.elf.nm"
 printf '00000000 T render\n00000010 t helper\n         U __udivdi3\n' >"$T/nm/mod/a.o.nm"
 mkdir -p "$T/nm/tc/pi32v2/lib"                 # the toolchain's libraries, as nm lists them
 for l in compiler_rt m c; do : >"$T/nm/tc/pi32v2/lib/lib$l.a"; done
@@ -132,14 +132,14 @@ mkdir -p "$T/rt/mod" && : >"$T/rt/mod/module_02200000.elf"
 rt_syms() {
     printf '01c04000 T _hb_rt_start\n%s T _hb_rt_end\n02200000 T render\n' "$1" >"$T/rt/mod/module_02200000.elf.nm"
     [ "${2:-}" = none ] && return 0
-    for f in fm_osc_pair_render fm_osc_pair_render_glide fm_osc_pair_next fm_filter_process fm_filter_block fm_chorus_process_block fm_out_block fm_out_mix_block; do
+    for f in fm_osc_pair_render fm_osc_pair_render_glide fm_osc_pair_next fm_filter_block fm_chorus_process_block fm_out_block fm_out_mix_block; do
         [ "$f" = "${2:-}" ] && printf '02201000 T %s\n' "$f" || printf '01c04010 T %s\n' "$f"
     done >>"$T/rt/mod/module_02200000.elf.nm"
 }
 rtc() { with_nm check_ram_text "$T/rt/mod"; }
 rt_syms 01c06190
 expect_ok   "a module with its render entry points in RAM text passes" rtc
-rt_syms 01c06190 fm_filter_process
+rt_syms 01c06190 fm_osc_pair_render
 expect_fail "a render entry point left in flash fails" rtc
 rt_syms 01c06190 fm_filter_block
 expect_fail "... the filter's block run too" rtc
@@ -166,7 +166,7 @@ rt_syms 01c07001
 expect_ok   "FM1_RAM_TEXT_BUDGET moves the budget" env FM1_BUILD_LIB=1 FM1_RAM_TEXT_BUDGET=16384 JIELI_TOOLCHAIN="$T/nm/tc" sh -c '. tools/fm1-build.sh && check_ram_text "$1"' x "$T/rt/mod"
 printf '01c04000 T _hb_rt_start\n02200000 T render\n' >"$T/rt/mod/module_02200000.elf.nm"
 expect_fail "a module with no RAM text bounds fails" rtc
-rt_syms 01c06190 fm_filter_process
+rt_syms 01c06190 fm_filter_block
 expect_fail "with FM1_NM the RAM text check reads the module too (a render entry point in flash fails)" env FM1_BUILD_LIB=1 JIELI_TOOLCHAIN="$T/nm/tc2" FM1_NM="$T/nm/nm" sh -c '. tools/fm1-build.sh && check_ram_text "$1"' x "$T/rt/mod"
 rt_syms 01c06190
 expect_ok   "... and passes a good one" env FM1_BUILD_LIB=1 JIELI_TOOLCHAIN="$T/nm/tc2" FM1_NM="$T/nm/nm" sh -c '. tools/fm1-build.sh && check_ram_text "$1"' x "$T/rt/mod"
@@ -196,7 +196,7 @@ mkdir -p "$T/nm/clean" && cp "$T/nm/mod/module_02200000.elf" "$T/nm/clean/" && c
 expect_ok   "a build whose module links only integer helpers succeeds" build_with "$T/nm/clean"
 expect_fail "a build whose module links a soft-float helper fails" build_with "$T/nm/mod"
 mkdir -p "$T/nm/cold" && cp "$T/nm/clean/module_02200000.elf" "$T/nm/cold/"
-sed 's/^01c04010 T fm_filter_process$/02201000 T fm_filter_process/' "$T/nm/clean/module_02200000.elf.nm" >"$T/nm/cold/module_02200000.elf.nm"
+sed 's/^01c04010 T fm_filter_block$/02201000 T fm_filter_block/' "$T/nm/clean/module_02200000.elf.nm" >"$T/nm/cold/module_02200000.elf.nm"
 expect_fail "a build whose module has a render entry point in flash fails (#304)" build_with "$T/nm/cold"
 # A compile error: hbmod fails, leaving the last build's clean ELF and .dock in place. The build must
 # fail, not check the stale ELF and ship the old .dock.

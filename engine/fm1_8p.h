@@ -33,7 +33,7 @@
 
 /* The sound of a patch, as a number (#494): add 1 when a change alters how an existing patch sounds, with a
  * line in CHANGELOG.md. Patch files keep it (docs/patch-file.md). It does not cover the voice count. */
-#define FM_SOUND_REVISION 2
+#define FM_SOUND_REVISION 4
 
 #define FM_MAX_VOICES 8
 /* The mix gain over the voice count, Q1.30: 0.25 (the -12 dB of headroom of
@@ -108,6 +108,9 @@ typedef struct {
     uint8_t held_count;
     fm_lfo lfo;          /* one LFO for every voice (docs/modulation.md) */
     fm_voice_mod mod;    /* what the LFO does to each voice */
+    uint32_t lfo_start;  /* the control tick the LFO's delay started at, one for all voices (#501) */
+    uint32_t lfo_delay_ticks; /* the delay in ticks; the fade-in takes twice that */
+    int32_t lfo_fade_step;    /* Q1.30 fade-in per tick after the delay */
     uint32_t tick_left;  /* samples until the next control tick */
     uint32_t ticks;      /* control ticks since init */
     uint8_t mod_on;      /* the last tick applied a nonzero depth */
@@ -161,9 +164,10 @@ void fm_engine_note_off(fm_engine *e, uint8_t note);
 
 /*
  * MIDI control change (controller and value 0..127). Handled: 1 (the mod
- * wheel), 64 (sustain pedal, down at 64 or more), 120 (all sound off:
- * silence now), 121 (reset all controllers: the mod wheel down) and 123
- * (all notes off: release every note, even those the pedal holds).
+ * wheel, docs/modulation.md), 64 (sustain pedal, down at 64 or more), 120
+ * (all sound off: silence now), 121 (reset all controllers: the mod wheel
+ * down) and 123 (all notes off: release every note, even those the pedal
+ * holds).
  * Others are ignored.
  */
 void fm_engine_controller(fm_engine *e, uint8_t controller, uint8_t value);

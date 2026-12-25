@@ -9,6 +9,7 @@
 #endif
 #include "voice.h"
 #include "dyna.h"
+#include "units.h"
 
 /* Keeps a control-rate step inside the render loop that runs it: a call
  * there saves and restores every register, which costs more than the
@@ -37,7 +38,6 @@ void fm_voice_reset(fm_voice *v, uint32_t seed, int32_t rate_cents,
     v->pitch = 0;
     v->next_pitch = 0;
     fm_mod_reset(&v->mod);
-    v->lfo_start = 0;
     v->velocity = 127;
     v->note = FM_VOICE_NO_NOTE; /* no last note yet (#164) */
     v->key_down = 0;
@@ -137,15 +137,13 @@ void fm_voice_set_resonance(fm_voice *v, int32_t permille)
 /*
  * The amp envelope's level `level` against the note's peak (Q1.30), so
  * velocity doesn't scale the depths that follow envelope 2 (the mix's,
- * the cutoff's). A divide, once a control point (16 samples), only when
- * one of them follows it.
+ * the cutoff's). Once a control point (16 samples), only when one of them
+ * follows it.
  */
 static int32_t amp_share(const fm_voice *v, int32_t level)
 {
-    int64_t r;
     if (v->amp_env.peak <= 0) return 0;
-    r = ((int64_t)level << 30) / v->amp_env.peak;
-    return r > FM_ENV_FULL ? FM_ENV_FULL : (int32_t)r;
+    return fm_share_q30(level, v->amp_env.peak);
 }
 
 /* Envelope 2 for the depths that follow it: the amp envelope's share at
@@ -237,13 +235,13 @@ static void set_level(fm_voice *v, const fm_voice_mod *m, int32_t peak)
 }
 
 /*
- * A note starts from silence: the LFO's offsets drop to 0 and its delay
- * counts from control tick `now`, the first tick after the start. A note
- * restruck while it still sounds (the same note again, a unison retrigger)
- * skips this (a steal starts it again: fm_voice_note_on), so the vibrato carries on from where it
- * is instead of jumping.
+ * A note starts from silence: the LFO's offset is 0 until the next control
+ * tick puts it at the depth every voice is at (#501; the delay itself is
+ * the engine's). A note restruck while it still sounds (the same note again,
+ * a unison retrigger) skips this: with a key still down its vibrato carries
+ * on from where it is instead of jumping.
  */
-static void restart_lfo(fm_voice *v, const fm_voice_mod *m, uint32_t now)
+static void restart_lfo(fm_voice *v, const fm_voice_mod *m)
 {
     /* a patch loaded while the voice's last note sounded: the one place
      * the mark is taken, before anything reads the envelopes. Idle now,
@@ -255,7 +253,6 @@ static void restart_lfo(fm_voice *v, const fm_voice_mod *m, uint32_t now)
     }
     if (v->amp_env.stage != FM_ENV_IDLE) return;
     fm_mod_reset(&v->mod);
-    v->lfo_start = now;
     /* an envelope carried on (#396) is on the pitch from the note's first
      * sample, not from its first control tick: the tick's own sums, the
      * LFO at 0 (v->velocity is already the note's). Right here because
@@ -265,16 +262,16 @@ static void restart_lfo(fm_voice *v, const fm_voice_mod *m, uint32_t now)
      * the tick leaves the amp envelope's peak alone (a legato return to an
      * idle voice sets no level after this) */
     if (fm_mod_source_routed(&m->routes, FM_MOD_SRC_PENV))
-        fm_voice_tick(v, 0, m, now);
+        fm_voice_tick(v, 0, 0, m);
 }
 
 /* Starts the note from the current level (0 when idle). */
 static void start(fm_voice *v, const fm_voice_mod *m, uint32_t sample_rate,
-                  int32_t peak, uint8_t velocity, uint32_t now)
+                  int32_t peak, uint8_t velocity)
 {
     v->velocity = velocity;
     fm_vfilter_due_next(&v->vf); /* the new note's cutoff from its first sample */
-    restart_lfo(v, m, now);
+    restart_lfo(v, m);
     apply_pitch(v);
     v->pitch = v->next_pitch;
     fm_vfilter_set_key(&v->vf, v->next_key);
@@ -296,27 +293,27 @@ static void hold(fm_voice *v, uint8_t note, int32_t pitch)
 
 void fm_voice_note_on(fm_voice *v, const fm_voice_mod *m, uint8_t note,
                       int32_t pitch, int32_t peak, uint8_t velocity,
-                      uint32_t now, uint32_t sample_rate)
+                      uint32_t sample_rate)
 {
     if (fm_voice_active(v) && v->note != note) {
-        /* a steal: the LFO starts again, as PG-8X's (#312); the envelopes'
-         * sources carry on, as the envelopes do */
+        /* a steal: the LFO's offset is 0 until the next control tick, as
+         * for a note from silence; the envelopes' sources carry on, as the
+         * envelopes do */
         fm_mod_set_source(&v->mod, FM_MOD_SRC_LFO, 0);
         fm_mod_tick(&v->mod, &m->routes);
-        v->lfo_start = now;
     }
     hold(v, note, pitch);
-    start(v, m, sample_rate, peak, velocity, now);
+    start(v, m, sample_rate, peak, velocity);
 }
 
 void fm_voice_change_note(fm_voice *v, const fm_voice_mod *m, uint8_t note,
                           int32_t pitch, int32_t peak, uint8_t velocity,
-                          uint32_t now, uint32_t sample_rate, int retrigger)
+                          uint32_t sample_rate, int retrigger)
 {
     hold(v, note, pitch);
     if (retrigger || v->amp_env.stage == FM_ENV_IDLE) {
         if (retrigger) v->velocity = velocity; /* legato keeps its own */
-        restart_lfo(v, m, now); /* before the gate: it checks for silence */
+        restart_lfo(v, m); /* before the gate: it checks for silence */
         apply_pitch(v);
         if (retrigger) set_level(v, m, peak);
         gate_on(v); /* both envelopes */
@@ -409,20 +406,8 @@ void fm_voice_set_pitch(fm_voice *v, int32_t pitch, uint32_t sample_rate)
     fm_osc_pair_set_pitch(&v->osc, pitch, sample_rate);
 }
 
-void fm_voice_tick(fm_voice *v, int32_t lfo, const fm_voice_mod *m,
-                   uint32_t now)
+void fm_voice_tick(fm_voice *v, int32_t lfo, int32_t wheel, const fm_voice_mod *m)
 {
-    uint32_t since;
-    /* zero for delay_ticks, then up by fade_step a tick to full at 3 x delay_ticks (#384); kept as
-     * a start tick, so a tick without modulation has nothing to count */
-    since = now - v->lfo_start; /* wraps after 2^32 ticks (36 days) */
-    if (m->delay_ticks && since < 3 * m->delay_ticks) {
-        int64_t fade = since <= m->delay_ticks
-                           ? 0
-                           : (int64_t)(since - m->delay_ticks) * m->fade_step;
-        if (fade < FM_LFO_FULL) /* Q1.30 * Q1.30 */
-            lfo = (int32_t)(((int64_t)lfo * fade) >> 30);
-    }
     fm_mod_set_source(&v->mod, FM_MOD_SRC_LFO, lfo);
     if (fm_mod_source_routed(&m->routes, FM_MOD_SRC_PENV))
     {
@@ -433,7 +418,7 @@ void fm_voice_tick(fm_voice *v, int32_t lfo, const fm_voice_mod *m,
                               fm_dyna_share_q15(m->penv_dyna, v->velocity)) >> 15);
         fm_mod_set_source(&v->mod, FM_MOD_SRC_PENV, penv);
     }
-    apply_mod(v, fm_mod_tick(&v->mod, &m->routes));
+    apply_mod(v, fm_mod_tick_pitch(&v->mod, &m->routes, wheel));
 }
 
 void fm_voice_set_tune(fm_voice *v, uint8_t which, int32_t cents,
@@ -451,24 +436,16 @@ uint32_t fm_voice_busy_derived(const fm_voice *v, const fm_voice_mod *m)
 }
 
 /*
- * 1 if the voice plays the whole chunk, so its oscillators can render more
- * than a sample at a time (fm_osc_pair_render). Not while the amp
- * envelope is idle, nor in the chunk its release ends in (the voice stops
- * there): a copy of the envelope, run over the chunk, tells (landing on the
- * chunk's last sample counts as ending in it). Otherwise the
- * oscillators run a sample at a time, as far as the voice plays. The one
- * rule for both render loops.
+ * The samples of the chunk the voice plays: none with the amp envelope idle, all of them unless its release
+ * ends in the chunk, and then up to and with the sample it lands on (the voice stops there;
+ * fm_env_release_plays). Those samples the render loops take as runs, the oscillators more than a sample at
+ * a time (fm_osc_pair_render); nothing plays after them. The one rule for both render loops.
  */
-static int osc_chunk_safe(const fm_voice *v, uint32_t frames)
+static uint32_t chunk_plays(const fm_voice *v, uint32_t frames)
 {
-    uint8_t stage = v->amp_env.stage;
-    if (stage == FM_ENV_IDLE) return 0;
-    if (stage == FM_ENV_RELEASE) {
-        fm_env e = v->amp_env;
-        fm_env_advance(&e, frames);
-        return e.stage != FM_ENV_IDLE;
-    }
-    return 1;
+    if (v->amp_env.stage == FM_ENV_IDLE) return 0;
+    if (v->amp_env.stage != FM_ENV_RELEASE) return frames;
+    return fm_env_release_plays(&v->amp_env, frames);
 }
 
 /*
@@ -493,23 +470,15 @@ static int render_plain(fm_voice *v, const fm_voice_mod *m, int32_t *mix,
 #ifdef FM_CHECK_BUSY
     assert(!fm_voice_busy_derived(v, m)); /* the busy word hid a processor */
 #endif
-    if (osc_chunk_safe(v, frames) && frames) {
-        /* the note plays the whole chunk: the oscillators all at once */
-        FM_FAR(fm_osc_pair_render)(&v->osc, osc, frames);
-        for (i = 0; i < frames; i++)
-            mix[i] += (int32_t)(((int64_t)osc[i] * fm_env_step(&v->amp_env)) >> 30);
-        last = osc[frames - 1];
-    } else for (i = 0; i < frames; i++) {
-        int32_t level;
-        if (v->amp_env.stage == FM_ENV_IDLE) break; /* the release ended */
-        level = fm_env_step(&v->amp_env);
+    i = chunk_plays(v, frames); /* all of it, or up to the sample the release ends on */
+    if (i) {
         /* the wire: the pair peaks at 2.0 (both levels full; a ring's up to 3.5, held at 4.0),
          * within the filter's hold (+-16.0), sync and cross-mod included
          * (extreme_osc_settings_stay_bounded_and_release,
          * max_xmod_and_sync_stay_in_range) */
-        last = FM_FAR(fm_osc_pair_next)(&v->osc);
-        /* Q8.24 * Q1.30 -> Q8.24 */
-        mix[i] += (int32_t)(((int64_t)last * level) >> 30);
+        FM_FAR(fm_osc_pair_render)(&v->osc, osc, i);
+        fm_env_gain_add(&v->amp_env, mix, osc, i); /* Q8.24 * Q1.30 -> Q8.24 */
+        last = osc[i - 1];
     }
     fm_vfilter_pass(&v->vf, last, i);
     lazy_envs_pass(v, frames); /* past the amp's end too (#396) */
@@ -582,35 +551,33 @@ static FM_NOINLINE void mix_run(fm_voice *v, int32_t *osc, uint32_t n)
 }
 
 /*
- * The full loop for a voice that plays the whole chunk (osc_chunk_safe): the oscillators at once, or a run
- * at a time with the mix busy (only a control point moves it, and none makes it busy), then the filter a run
- * at a time, from one control point to the next. Nothing sets the filter inside a run, so it keeps its state
- * in registers. The same output and state as the loop in fm_voice_render_add.
+ * The full loop, over the `plays` samples of the chunk the voice plays (chunk_plays): the oscillators at once,
+ * or a run at a time with the mix busy (only a control point moves it, and none makes it busy), then the
+ * filter a run at a time, from one control point to the next. Nothing sets the filter inside a run, so it
+ * keeps its state in registers. The lazy envelopes pass the whole chunk, past the amp's end too (#396).
  */
 static void render_runs(fm_voice *v, const fm_voice_mod *m, int32_t *mix,
-                        int32_t *osc, uint32_t frames)
+                        int32_t *osc, uint32_t frames, uint32_t plays)
 {
-    uint32_t i = 0, told = 0;
+    uint32_t i = 0, told = 0; /* the lazy envelopes know of samples < told */
     int mixing = (fm_voice_busy(v) & FM_BUSY_MIX) != 0;
-    if (!mixing) FM_FAR(fm_osc_pair_render)(&v->osc, osc, frames);
-    while (i < frames) {
-        uint32_t n = fm_vfilter_phase(&v->vf), end;
+    if (!mixing && plays) FM_FAR(fm_osc_pair_render)(&v->osc, osc, plays);
+    while (i < plays) {
+        uint32_t n = fm_vfilter_phase(&v->vf);
         int32_t level = fm_env_step(&v->amp_env);
         if (!n) {
             control_point(v, m, level, i + 1 - told);
             told = i + 1;
             n = FM_VFILTER_CTRL_SAMPLES;
         }
-        if (n > frames - i) n = frames - i;
+        if (n > plays - i) n = plays - i;
         if (mixing) mix_run(v, osc + i, n);
         fm_vfilter_block(&v->vf, osc + i, n);
-        end = i + n;
-        for (;;) {
-            /* Q8.24 * Q1.30 -> Q8.24 */
-            mix[i] += (int32_t)(((int64_t)osc[i] * level) >> 30);
-            if (++i == end) break;
-            level = fm_env_step(&v->amp_env);
-        }
+        /* Q8.24 * Q1.30 -> Q8.24: the run's first sample at the level the control point saw, the rest a
+         * segment of the envelope at a time */
+        mix[i] += (int32_t)(((int64_t)osc[i] * level) >> 30);
+        fm_env_gain_add(&v->amp_env, mix + i + 1, osc + i + 1, n - 1);
+        i += n;
     }
     lazy_envs_pass(v, frames - told);
 }
@@ -619,28 +586,6 @@ void fm_voice_render_add(fm_voice *v, const fm_voice_mod *m,
                          int32_t *mix, int32_t *osc,
                          uint32_t frames)
 {
-    uint32_t i, told = 0; /* the lazy envelopes know of samples < told */
     if (render_plain(v, m, mix, osc, frames)) return;
-    if (osc_chunk_safe(v, frames)) {
-        render_runs(v, m, mix, osc, frames);
-        return;
-    }
-    for (i = 0; i < frames; i++) {
-        int32_t level, out;
-        if (v->amp_env.stage == FM_ENV_IDLE) { /* the release ended */
-            lazy_envs_pass(v, frames - told); /* theirs run on (#396) */
-            return;
-        }
-        level = fm_env_step(&v->amp_env);
-        if (fm_vfilter_due(&v->vf)) {
-            control_point(v, m, level, i + 1 - told);
-            told = i + 1;
-        }
-        if (v->mix_step)
-            fm_osc_pair_set_level(&v->osc, 1, v->osc.req[1] + v->mix_step);
-        out = fm_vfilter_run(&v->vf, FM_FAR(fm_osc_pair_next)(&v->osc));
-        /* Q8.24 * Q1.30 -> Q8.24 */
-        mix[i] += (int32_t)(((int64_t)out * level) >> 30);
-    }
-    lazy_envs_pass(v, frames - told);
+    render_runs(v, m, mix, osc, frames, chunk_plays(v, frames));
 }
