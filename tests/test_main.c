@@ -64,6 +64,7 @@
 #include "test_ui_boot.c"
 #include "test_ui_format.c"
 #include "test_source_lp.c"
+#include "test_render_add.c"
 #include "test_vcf_top.c"
 #include "test_res_top.c"
 #include "test_jx8p.c"
@@ -79,6 +80,7 @@ int main(void)
     run_poly_tests();
     run_last_voice_tests();
     run_steal_tests();
+    run_render_add_tests();
     run_env_carry_tests();
     run_env_gain_tests();
     run_load_filter_tests();
