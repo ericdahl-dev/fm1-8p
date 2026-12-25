@@ -130,7 +130,7 @@ void pattern_queue(pattern_now *n, uint32_t q)
         return;
     pn_sync(n);
     for (tries = 0; tries < 2u; tries++) {
-        back = n->s->want && n->s->playing && q == n->running;
+        back = seq_play_on(n->s) && n->s->playing && q == n->running;
         if (back) {
             seq_cancel_next(n->s);              /* back to the running one: nothing queued */
             pn_note(n);
@@ -140,7 +140,7 @@ void pattern_queue(pattern_now *n, uint32_t q)
         }
         /* a takeover just before the ask closed can change which it should have been (back to the
          * running one, or on): then once more, on what runs now */
-        if (back == (n->s->want && n->s->playing && q == n->running))
+        if (back == (seq_play_on(n->s) && n->s->playing && q == n->running))
             return;
     }
 }
