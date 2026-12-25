@@ -230,9 +230,11 @@ void fm_engine_render(fm_engine *e, int16_t *out, uint32_t frames);
  * Its end: from FM_RENDER_ADD_TAIL frames after the last voice stops (fm_engine_active_voices is 0) every sample it
  * adds is exactly 0, until the next note or change. A program may stop calling it there, and start again before the
  * next note. Test the voices too, not only for zeros: a sounding voice can play 0 (a slow attack, a level at 0).
- * While it doesn't call, the engine stands still. So the next note isn't bit for bit the one it would have been: the
- * LFO and the chorus's sweep go on from where they stopped, and so do the filter envelope's and envelope 2's releases
- * on idle voices (#396), a setting on its way to a new value (setting_glide), the mod wheel and portamento.
+ * While it doesn't call, the engine stands still: the LFO and the chorus's sweep, the filter envelope's and envelope
+ * 2's releases on idle voices (#396), a setting on its way to a new value (setting_glide) and the mod wheel go on from
+ * where they stopped. A long filter release can so make the next note audibly brighter than if it had run down: call
+ * on until it has, or fm_engine_patch_loaded before that note, which starts both envelopes from 0. A setting or wheel
+ * moved meanwhile starts its glide with the next call.
  */
 #define FM_RENDER_ADD_FULL_SCALE (1 << 23)
 #define FM_RENDER_ADD_MAX (17 * FM_RENDER_ADD_FULL_SCALE)
