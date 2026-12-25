@@ -1229,7 +1229,7 @@ void ui_event(ui *u, uint32_t ev, int32_t arg, uint32_t ms)
         return;
     }
     if (ev == (UI_EV_BTN_UP | UI_BTN_HOME) && ms - u->down_ms[UI_BTN_HOME] >= UI_PICKER_MS &&
-        play_seq(u->p)->want)
+        seq_play_on(play_seq(u->p)))
         seq_stop(play_seq(u->p));               /* the host's picker: the sequencer stops (case 62) */
     if (ev == (UI_EV_BTN_DOWN | UI_BTN_PLAY)) { /* PLAY: start / stop, in every state (interaction.md) */
         ui_seq_transport(u);
@@ -1280,7 +1280,7 @@ void ui_event(ui *u, uint32_t ev, int32_t arg, uint32_t ms)
     }
     if (ev == (UI_EV_BTN_UP | UI_BTN_REC) && tap && (u->state == UI_PLAY || u->state == UI_EDIT) &&
         !u->comparing && !(u->jump_screen & UI_JS_UP)) {
-        if (play_seq(u->p)->want) {             /* playing: no recording (decision Q3) */
+        if (seq_play_on(play_seq(u->p))) {      /* playing: no recording (decision Q3) */
             show_banner(u, "STOP TO RECORD", ms);
             return;
         }
@@ -1513,14 +1513,14 @@ uint32_t ui_led(const ui *u, uint32_t button)
     case UI_BTN_PLAY: {                         /* lit while playing, dark on each beat's first step */
         const seq *s = play_seq(u->p);
         int32_t at = seq_step_now(s);
-        if (!s->want)
+        if (!seq_play_on(s))
             return UI_LED_GLOW;
         if (seq_waiting(s))                     /* armed, waiting for the MIDI clock's start (#38) */
             return u->now_ms / UI_BLINK_MS & 1u ? UI_LED_OFF : UI_LED_LIT;
         return at >= 0 && at % (int32_t)SEQ_PPQ == 0 ? UI_LED_OFF : UI_LED_LIT;
     }
     case UI_BTN_REC:                            /* lit armed; glows where a tap arms it; off playing */
-        if (play_seq(u->p)->want)
+        if (seq_play_on(play_seq(u->p)))
             return UI_LED_OFF;
         return u->seq_rec ? UI_LED_LIT : u->state == UI_PLAY || u->state == UI_EDIT || u->state == UI_SEQ
                                              ? UI_LED_GLOW : UI_LED_OFF;

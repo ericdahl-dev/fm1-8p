@@ -277,6 +277,25 @@ TT_TEST(seq_stop_releases_every_note)
     TT_CHECK_EQ(seq_logged, 9u);                /* step 1's chord again */
 }
 
+/* "PLAY is on" (#450): from seq_play, and off at once at seq_stop, while seq_playing holds on until the
+ * interrupt has let the notes go. */
+TT_TEST(seq_play_on_follows_the_ask_and_drops_at_the_stop)
+{
+    static const uint8_t note[1] = {60};
+    seq_fresh();
+    TT_CHECK_EQ(seq_play_on(&sq), 0u);
+    seq_set_step(&sq, 0, note, 1, 100);
+    seq_play(&sq);
+    TT_CHECK_EQ(seq_play_on(&sq), 1u);          /* before the interrupt has started anything */
+    seq_run(5000, SEQ_256, 1, 44100, 6);
+    TT_CHECK_EQ(seq_play_on(&sq), 1u);
+    seq_stop(&sq);
+    TT_CHECK_EQ(seq_play_on(&sq), 0u);
+    TT_CHECK_EQ(seq_playing(&sq), 1u);          /* the notes are still on */
+    seq_run(256, SEQ_256, 1, 44100, 6);
+    TT_CHECK_EQ(seq_play_on(&sq), 0u);
+}
+
 /* play_silent's half (#201): playing from the ask, before the interrupt has started anything. */
 TT_TEST(seq_playing_from_the_ask)
 {
@@ -853,6 +872,7 @@ static void run_seq_tests(void)
     TT_RUN(seq_tie_at_the_wrap_holds_the_last_step);
     TT_RUN(seq_chord_never_exceeds_the_voices);
     TT_RUN(seq_stop_releases_every_note);
+    TT_RUN(seq_play_on_follows_the_ask_and_drops_at_the_stop);
     TT_RUN(seq_playing_from_the_ask);
     TT_RUN(seq_edits_are_taken_whole_at_a_step_start);
     TT_RUN(seq_full_gate_lets_go_before_the_next_on);
