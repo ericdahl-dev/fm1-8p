@@ -4,8 +4,9 @@
  * a load that state is the last patch's, and it must not drain into the new
  * patch's first note, a thump that could be louder than the note.
  *
- * Read with a new patch that has both oscillators at 0: on a fresh engine
- * its note is exact silence, so whatever sounds is the last patch's.
+ * Tests 1 and 2 read it with a new patch that has both oscillators at 0: on
+ * a fresh engine its note is exact silence, so whatever sounds is the last
+ * patch's.
  */
 #include "../engine/fm1_8p.h"
 #include "../firmware/patches.h"
@@ -15,7 +16,7 @@
 
 static fm_engine lf_eng;
 static int16_t lf_buf[LF_MS(200) * 2];
-static int16_t lf_take[2][LF_MS(200) * 2]; /* test 3: without the load, with it */
+static int16_t lf_take[2][LF_MS(200) * 2]; /* tests 3 and 4: the two runs compared */
 
 static void lf_run(uint32_t ms)
 {
@@ -143,14 +144,14 @@ TT_TEST(a_patch_load_does_not_touch_a_sounding_voices_filter)
 }
 
 /* every param of factory tone t that changes, in unison if `unison`: as play.c's apply_params */
-static void lf_tone(uint32_t t, int unison)
+static void lf_tone(fm_engine *e, uint32_t t, int unison)
 {
     static int32_t v[FM_PARAM_COUNT];
     uint16_t id;
     patch_values(&PATCHES[t], v);
     if (unison) v[FM_PARAM_VOICE_MODE] = FM_VOICE_MODE_UNISON;
     for (id = 0; id < FM_PARAM_COUNT; id++)
-        if (fm_engine_get_param(&lf_eng, id) != v[id]) fm_engine_set_param(&lf_eng, id, v[id]);
+        if (fm_engine_get_param(e, id) != v[id]) fm_engine_set_param(e, id, v[id]);
 }
 
 /* Tone `from`'s note, let go (`idle`: and its voice stopped); all notes off, then tone `to`'s params and
@@ -159,7 +160,7 @@ static void lf_order(int params_first, uint32_t from, uint32_t to, int idle, int
 {
     int16_t *out = lf_take[params_first];
     fm_engine_init(&lf_eng, LF_RATE, 4);
-    lf_tone(from, was_unison);
+    lf_tone(&lf_eng, from, was_unison);
     fm_engine_note_on(&lf_eng, 48, 100);
     lf_run(300);
     fm_engine_note_off(&lf_eng, 48);
@@ -169,9 +170,9 @@ static void lf_order(int params_first, uint32_t from, uint32_t to, int idle, int
         lf_run(100);
     }
     fm_engine_controller(&lf_eng, 123, 0);
-    if (params_first) lf_tone(to, unison);
+    if (params_first) lf_tone(&lf_eng, to, unison);
     fm_engine_patch_loaded(&lf_eng);
-    if (!params_first) lf_tone(to, unison);
+    if (!params_first) lf_tone(&lf_eng, to, unison);
     fm_engine_render(&lf_eng, out, LF_MS(50));
     fm_engine_note_on(&lf_eng, 48, 100);
     fm_engine_render(&lf_eng, out + LF_MS(50) * 2, LF_MS(80));
@@ -202,19 +203,26 @@ TT_TEST(a_patch_loads_call_and_its_params_come_in_either_order)
     TT_CHECK_EQ(total, 0u);
 }
 
-/* 5. every factory tone after every other, 32 x 32: the new tone's first note against its settled one. The old
- * tone's note is over, ringing or held at the load; the new one, the same key, comes 100 ms after it, when the
- * settings' glide (#146) is done (a note struck during it starts from the old patch's settings, as it should).
- * A start is loud if its first 15 ms peak over 6 dB above 16 settled notes' (at 16 oscillator phases) and within
- * 25 dB of the note. After a voice that fell silent before the note, none may be (#504). The loud starts left are
- * all on a voice that still sounds, which a load leaves alone: each is gone with all sound off at the load. The
- * sync offset a pair keeps from its last note (#505) is not among them: it adds under 6 dB here. */
+/* 5. every factory tone after every other, 32 x 32: the new tone's first note against the same note on a fresh
+ * engine. The old tone's note is over, ringing or held at the load; the new one, the same key, comes 100 ms after
+ * it, when the settings' glide (#146) is all but done (a note struck during it: #509). One key and velocity, poly.
+ *
+ * How a note starts depends on where its oscillators are, and they run on through a load. So the fresh engine gets
+ * the loaded one's: the oscillators' phases, the noise, the LFO and the chorus. What is left to tell them apart is
+ * what the load let through. A start is loud if its first 15 ms peak over 3 dB above the fresh engine's and within
+ * 25 dB of the note. The sync offset a pair keeps from its last note is #505's: at 0 here.
+ *
+ * After a voice that fell silent before the note, none may be loud (#504). On a voice that still sounds, which a
+ * load leaves alone, some are (#509): each is gone with all sound off at the load, and there may be no more of them
+ * than today. */
 #define LF_START LF_MS(15)
+#define LF_LOUD_SOUNDING 590 /* 581 today, of the 2 x 1024 with the old note ringing or held */
 #ifndef LF_SHOW
 #define LF_SHOW 0 /* 1 prints the counts on a pass too */
 #endif
-static fm_engine lf_old; /* the engine with the old tone's note, before the load (copied back to lf_eng: the
-                          * voices point into the engine they were set up in) */
+static fm_engine lf_old;   /* lf_eng with the old tone's note, before the load; copied back to lf_eng, never played:
+                            * the voices point into the engine they were set up in */
+static fm_engine lf_fresh; /* the reference */
 
 static double lf_db(uint32_t frames) { return 20.0 * log10(peak_abs(lf_buf, 0, frames) / 32768.0 + 1e-6); }
 
@@ -224,74 +232,87 @@ static void lf_until_idle(void)
     for (k = 0; k < 600 && fm_engine_active_voices(&lf_eng); k++) lf_run(50);
 }
 
-/* the first 15 ms of tone `to`'s first note after lf_old, `cut`: all sound off at the load. *silent: no voice
- * sounded when the note came */
-static double lf_first_start(uint32_t to, int cut, int *silent)
+/* The start of tone `to`'s first note after lf_old, in dB over the fresh engine's (*start: in dBFS). `cut`: all
+ * sound off at the load. *silent: no voice sounded when the note came */
+static double lf_first_start(uint32_t to, int cut, double *start, int *silent)
 {
+    int i;
     lf_eng = lf_old;
     fm_engine_controller(&lf_eng, 123, 0);
     if (cut) fm_engine_controller(&lf_eng, 120, 0);
     fm_engine_patch_loaded(&lf_eng);
-    lf_tone(to, 0);
+    lf_tone(&lf_eng, to, 0);
     lf_run(100);
     *silent = fm_engine_active_voices(&lf_eng) == 0;
+
+    fm_engine_init(&lf_fresh, LF_RATE, 4);
+    lf_tone(&lf_fresh, to, 0);
+    fm_engine_render(&lf_fresh, lf_buf, LF_MS(100));
+    lf_fresh.lfo = lf_eng.lfo;
+    lf_fresh.chorus = lf_eng.chorus;
+    for (i = 0; i < 4; i++) {
+        fm_osc_pair *was = &lf_eng.voices[i].osc, *now = &lf_fresh.voices[i].osc;
+        was->dc = 0; /* #505 */
+        was->dc_sum = 0;
+        now->osc[0].phase = was->osc[0].phase;
+        now->osc[1].phase = was->osc[1].phase;
+        now->noise = was->noise;
+    }
     fm_engine_note_on(&lf_eng, 48, 110);
+    fm_engine_note_on(&lf_fresh, 48, 110);
     fm_engine_render(&lf_eng, lf_buf, LF_START);
-    return lf_db(LF_START);
+    *start = lf_db(LF_START);
+    fm_engine_render(&lf_fresh, lf_buf, LF_START);
+    return *start - lf_db(LF_START);
 }
 
-TT_TEST(a_factory_tones_first_note_starts_as_its_settled_one_after_any_other)
+TT_TEST(a_factory_tones_first_note_starts_as_on_a_fresh_engine_after_any_other)
 {
     static const char *const was[3] = {"over", "ringing", "held"};
-    static double start[PATCH_COUNT], note[PATCH_COUNT];
-    int left = 0, bad = 0, state, k;
-    uint32_t from, to;
-    for (to = 0; to < PATCH_COUNT; to++) {
-        start[to] = note[to] = -120;
+    static double note[PATCH_COUNT];
+    int bad = 0, sounding = 0, after_silence = 0, state;
+    uint32_t from, to, k;
+    for (to = 0; to < PATCH_COUNT; to++) { /* each tone's note, its loudest in 1 s */
+        note[to] = -120;
         fm_engine_init(&lf_eng, LF_RATE, 4);
-        lf_tone(to, 0);
-        for (k = 0; k < 18; k++) { /* the first two apart */
-            double first, rest = -120;
-            int i;
-            fm_engine_note_on(&lf_eng, 48, 110);
-            fm_engine_render(&lf_eng, lf_buf, LF_START);
-            first = lf_db(LF_START);
-            for (i = 0; i < 5; i++) {
-                double d;
-                lf_run(200);
-                d = lf_db(LF_MS(200));
-                if (d > rest) rest = d;
-            }
-            if (k > 1 && first > start[to]) start[to] = first;
-            if (k > 1 && first > note[to]) note[to] = first;
-            if (rest > note[to]) note[to] = rest;
-            fm_engine_note_off(&lf_eng, 48);
-            lf_until_idle();
-            fm_engine_render(&lf_eng, lf_buf, LF_MS(100) + (uint32_t)k * 37u); /* another phase */
+        lf_tone(&lf_eng, to, 0);
+        lf_run(100);
+        fm_engine_note_on(&lf_eng, 48, 110);
+        for (k = 0; k < 5; k++) {
+            lf_run(200);
+            if (lf_db(LF_MS(200)) > note[to]) note[to] = lf_db(LF_MS(200));
         }
     }
     for (state = 0; state < 3; state++)
         for (from = 0; from < PATCH_COUNT; from++) {
             fm_engine_init(&lf_eng, LF_RATE, 4);
-            lf_tone(from, 0);
+            lf_tone(&lf_eng, from, 0);
             fm_engine_note_on(&lf_eng, 48, 110);
             lf_run(1000);
             if (state < 2) fm_engine_note_off(&lf_eng, 48);
             if (state < 2) lf_run(50);
-            if (state == 0) lf_until_idle();
+            if (state == 0) {
+                lf_until_idle();
+                TT_CHECK_EQ(fm_engine_active_voices(&lf_eng), 0);
+            }
             lf_old = lf_eng;
             for (to = 0; to < PATCH_COUNT; to++) {
+                double start, cut_start, over;
                 int silent, cut_silent;
-                double d = lf_first_start(to, 0, &silent), most = start[to] + 6;
-                if (d <= most || d <= note[to] - 25) continue;
-                if (!silent && lf_first_start(to, 1, &cut_silent) <= most) left++;
+                over = lf_first_start(to, 0, &start, &silent);
+                after_silence += silent;
+                if (over <= 3 || start <= note[to] - 25) continue;
+                if (!silent && lf_first_start(to, 1, &cut_start, &cut_silent) <= 3) sounding++;
                 else if (bad++ < 8)
-                    printf("    F%u's note %s, then F%u: starts at %.1f dBFS, settled %.1f, the note %.1f\n",
-                           (unsigned)from + 1, was[state], (unsigned)to + 1, d, start[to], note[to]);
+                    printf("    F%u's note %s, then F%u: starts at %.1f dBFS, %.1f dB over a fresh engine's, the note %.1f\n",
+                           (unsigned)from + 1, was[state], (unsigned)to + 1, start, over, note[to]);
             }
         }
-    if (bad || LF_SHOW) printf("    loud starts: %d after a silent voice or unexplained, %d on a sounding voice\n", bad, left);
+    if (bad || sounding > LF_LOUD_SOUNDING || LF_SHOW)
+        printf("    loud starts: %d, and %d on a sounding voice; %d notes after a silent voice\n", bad, sounding, after_silence);
     TT_CHECK_EQ(bad, 0);
+    TT_CHECK(sounding <= LF_LOUD_SOUNDING);
+    TT_CHECK(after_silence >= 1024); /* the old note over, at least */
 }
 
 static void run_load_filter_tests(void)
@@ -300,5 +321,5 @@ static void run_load_filter_tests(void)
     TT_RUN(a_patch_load_leaves_nothing_in_a_voice_that_goes_idle_after_it);
     TT_RUN(a_patch_load_does_not_touch_a_sounding_voices_filter);
     TT_RUN(a_patch_loads_call_and_its_params_come_in_either_order);
-    TT_RUN(a_factory_tones_first_note_starts_as_its_settled_one_after_any_other);
+    TT_RUN(a_factory_tones_first_note_starts_as_on_a_fresh_engine_after_any_other);
 }
