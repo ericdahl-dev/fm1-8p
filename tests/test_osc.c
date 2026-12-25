@@ -2324,10 +2324,91 @@ TT_TEST(gliding_pair_render_matches_next_with_the_level_moved_each_sample)
     for (special = 0; special < 8; special++) {
         int took = 0;
         TT_CHECK_EQ(glides_vs_next(special, 7000u + (uint32_t)special, 400, &took), 0);
-        if (special & 2) TT_CHECK_EQ(took, 0); /* cross-mod goes a sample at a time */
-        else TT_CHECK(took > 8000);
+        TT_CHECK(took > 8000); /* cross-mod too: its run steps the level inside it */
         printf("    special %d: %d of 24000 runs at once\n", special, took);
     }
+}
+
+/*
+ * Cross-mod's run over what random pairs seldom reach: every pair of waves, alone and with sync, the ring and
+ * both, at depths 1 (the least there is), full and between, from note 0 to the table's top (osc1 or the bent
+ * osc2 wrapping every sample or two), every run length to a chunk, with a change between runs half the time
+ * (the pitch modulation among them, as at a control tick). fm_osc_pair_render gives the samples and the state
+ * of fm_osc_pair_next; and with osc2's level gliding (`glide`), fm_osc_pair_render_glide those of the level
+ * set before each sample. Returns the runs that differ; `took` counts the glides taken at once.
+ */
+static int xmod_runs_vs_next(int glide, uint32_t seed, int *took)
+{
+    static const int32_t depths[] = { 1, FM_OSC_LEVEL_FULL, 0 /* random */ };
+    static const int32_t pitches[] = { 0, 24 << 16, 60 << 16, 115 << 16, 127 << 16, FM_OSC_MAX_PITCH };
+    static const int32_t levels[] = { FM_OSC_LEVEL_FULL, 1 << 29, 12345678, 1 };
+    static fm_osc_pair a, b;
+    int32_t got[FM_MIX_FRAMES], want[FM_MIX_FRAMES];
+    int w1, w2, flags, bad = 0;
+    uint32_t d, pi, run;
+    for (w1 = 0; w1 < FM_WAVE_COUNT; w1++)
+    for (w2 = 0; w2 < FM_WAVE_COUNT; w2++)
+    for (flags = 0; flags < 4; flags++)             /* bit 0: sync, bit 1: the ring */
+    for (d = 0; d < 3; d++)
+    for (pi = 0; pi < sizeof pitches / sizeof pitches[0]; pi++) {
+        fm_osc_pair_reset(&a, pair_rand(&seed) | 1u);
+        fm_osc_pair_set_wave(&a, 0, (uint8_t)w1);
+        fm_osc_pair_set_wave(&a, 1, (uint8_t)w2);
+        fm_osc_pair_set_width(&a, 0, (int32_t)(pair_rand(&seed) % 101));
+        fm_osc_pair_set_width(&a, 1, (int32_t)(pair_rand(&seed) % 101));
+        fm_osc_pair_set_tune(&a, 1, (int32_t)(pair_rand(&seed) % 4801) - 2400, pitches[pi], RATE);
+        fm_osc_pair_set_pitch(&a, pitches[pi], RATE);
+        fm_osc_pair_set_sync(&a, (uint8_t)(flags & 1));
+        fm_osc_pair_set_ring(&a, (uint8_t)(flags >> 1));
+        fm_osc_pair_set_xmod(&a, depths[d] ? depths[d] : (int32_t)(pair_rand(&seed) % (FM_OSC_LEVEL_FULL + 1u)));
+        fm_osc_pair_set_level(&a, 0, pair_rand(&seed) % 3 ? levels[pair_rand(&seed) % 4] : 0);
+        fm_osc_pair_set_level(&a, 1, levels[pair_rand(&seed) % 4]);
+        a.osc[0].phase = pair_rand(&seed) << 8;
+        a.osc[1].phase = pair_rand(&seed) << 8;
+        b = a;
+        for (run = 0; run < 24; run++) {
+            uint32_t n = pair_rand(&seed) % ((glide ? FM_OSC_GLIDE_MAX : FM_MIX_FRAMES) + 1u), i;
+            int same = 1;
+            if (!glide) {
+                fm_osc_pair_render(&a, got, n);
+                for (i = 0; i < n; i++) want[i] = fm_osc_pair_next(&b);
+            } else {
+                int32_t to = pair_rand(&seed) % 4 ? (int32_t)(pair_rand(&seed) * 64u) : FM_OSC_LEVEL_FULL;
+                int32_t step = (to - a.req[1]) / FM_OSC_GLIDE_MAX;
+                if (pair_rand(&seed) % 8 == 0) step = (pair_rand(&seed) & 1) ? 1 : -1;
+                if (fm_osc_pair_render_glide(&a, got, n, step)) {
+                    (*took)++;
+                    fm_osc_pair_set_level(&a, 1, a.req[1] + (int32_t)n * step);
+                } else {
+                    same = memcmp(&a, &b, sizeof a) == 0; /* refused: nothing changed */
+                    glide_by_next(&a, got, n, step);
+                }
+                glide_by_next(&b, want, n, step);
+            }
+            for (i = 0; i < n; i++) same &= got[i] == want[i];
+            if (!same || memcmp(&a, &b, sizeof a) != 0) bad++; /* the whole pair, the DC and the levels too */
+            if (pair_rand(&seed) & 1) {
+                uint32_t s2 = seed;
+                random_change(&a, &seed);
+                random_change(&b, &s2);
+            }
+        }
+    }
+    return bad;
+}
+
+TT_TEST(xmod_pair_render_matches_next_over_waves_sync_ring_depths_and_pitch_extremes)
+{
+    int took = 0;
+    TT_CHECK_EQ(xmod_runs_vs_next(0, 31337u, &took), 0);
+}
+
+TT_TEST(gliding_xmod_pair_render_matches_next_over_waves_sync_ring_depths_and_pitch_extremes)
+{
+    int took = 0;
+    TT_CHECK_EQ(xmod_runs_vs_next(1, 4711u, &took), 0);
+    printf("    %d of %d cross-mod glides at once\n", took, 25 * 4 * 3 * 6 * 24);
+    TT_CHECK(took > 20000);
 }
 
 /*
@@ -3308,6 +3389,8 @@ static void run_osc_tests(void)
     TT_RUN(synced_pair_render_matches_next_across_changes_between_chunks);
     TT_RUN(ringed_pair_render_matches_next_across_changes_between_chunks);
     TT_RUN(gliding_pair_render_matches_next_with_the_level_moved_each_sample);
+    TT_RUN(xmod_pair_render_matches_next_over_waves_sync_ring_depths_and_pitch_extremes);
+    TT_RUN(gliding_xmod_pair_render_matches_next_over_waves_sync_ring_depths_and_pitch_extremes);
     TT_RUN(synced_pair_render_matches_next_with_osc1_wrapping_at_chunk_edges);
     TT_RUN(ringed_pair_render_matches_next_with_osc1_wrapping_at_chunk_edges);
     TT_RUN(ringed_pair_render_matches_next_when_sync_goes_off);
