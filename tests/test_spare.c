@@ -270,6 +270,27 @@ static void spv_fading(int32_t release_ms)
     TT_CHECK_EQ(fm_engine_set_param(&spv_a, FM_PARAM_OSC_SYNC, 1), FM_OK);
 }
 
+/* the int32 render plays and fades the tail as the int16 one does */
+TT_TEST(the_int32_render_plays_and_fades_a_saved_tail_too)
+{
+    static int32_t a[2 * 64], b[2 * 64];
+    uint32_t i, k, diff = 0;
+    spv_against_five();
+    spv_set(FM_PARAM_OSC_RING, 1);
+    spv_chord();
+    spv_on(72);
+    for (k = 0; k < 40; k++) {
+        for (i = 0; i < 2 * 64; i++) a[i] = b[i] = 0;
+        fm_engine_render_add(&spv_a, a, 64), fm_engine_render_add(&spv_b, b, 64);
+        for (i = 0; i < 2 * 64; i++) diff += a[i] != b[i];
+    }
+    TT_CHECK_EQ(diff, 0);
+    TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 5);
+    TT_CHECK_EQ(fm_engine_set_param(&spv_a, FM_PARAM_OSC_SYNC, 1), FM_OK);
+    for (k = 0; k < SPV_RATE / 100 / 64 + 1; k++) fm_engine_render_add(&spv_a, a, 64);
+    TT_CHECK_EQ(fm_engine_active_voices(&spv_a), 4);
+}
+
 TT_TEST(a_longer_release_does_not_stretch_the_fade)
 {
     spv_fading(50);
@@ -342,6 +363,7 @@ static void run_spare_tests(void)
     TT_RUN(a_costly_patch_gets_no_spare_voice);
     TT_RUN(a_short_release_gets_no_spare_voice);
     TT_RUN(a_saved_tail_fades_when_the_patch_turns_costly);
+    TT_RUN(the_int32_render_plays_and_fades_a_saved_tail_too);
     TT_RUN(a_longer_release_does_not_stretch_the_fade);
     TT_RUN(settings_passing_through_a_costly_patch_keep_the_tail);
     TT_RUN(the_spare_voice_turned_on_late_plays_the_patch);

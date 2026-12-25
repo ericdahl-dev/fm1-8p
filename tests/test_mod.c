@@ -790,6 +790,61 @@ TT_TEST(pitch_env_from_the_amp_envelope_ignores_velocity)
     TT_CHECK(fabs(pitch_env_amp_cents(40) - 800) < 3);
 }
 
+/* Envelope 2 on the amp envelope as source `src` reads it with `route` at `depth` and `source` at 1 (#515): at
+ * every reading, from attack to release, the level over the note's peak as the 64-bit division gives it, and
+ * full while a softer note struck on a louder one falls to its own peak. Read at the voice's control points
+ * (its first sample, then each 16th), or for the pitch at the engine's ticks, before the tick's first sample. */
+static void check_env2_readings(uint16_t route, int32_t depth, uint16_t source, unsigned src)
+{
+    static const uint8_t vels[] = { 1, 20, 64, 101, 127 };
+    const fm_voice *v = &mod_eng.voices[0];
+    uint32_t n, i, moved = 0, above = 0;
+    for (n = 0; n < sizeof vels; n++) {
+        fm_engine_init(&mod_eng, MOD_RATE, 1);
+        fm_engine_set_param(&mod_eng, FM_PARAM_AMP_ATTACK_MS, 40);
+        fm_engine_set_param(&mod_eng, FM_PARAM_AMP_DECAY_MS, 60);
+        fm_engine_set_param(&mod_eng, FM_PARAM_AMP_SUSTAIN, 500);
+        fm_engine_set_param(&mod_eng, FM_PARAM_AMP_RELEASE_MS, 100);
+        fm_engine_set_param(&mod_eng, FM_PARAM_AMP_VELOCITY, 100);
+        fm_engine_set_param(&mod_eng, route, depth);
+        fm_engine_set_param(&mod_eng, source, 1);
+        fm_engine_note_on(&mod_eng, 57, vels[n]);
+        for (i = 0; i < 1200; i++) {
+            int32_t was = v->mod.src[src], level = v->amp_env.level;
+            int reads = src != FM_MOD_SRC_PENV || mod_eng.tick_left == 0;
+            if (i == 400) fm_engine_note_on(&mod_eng, 57, 20);
+            if (i == 800) fm_engine_note_off(&mod_eng, 57);
+            fm_engine_render(&mod_eng, mod_buf, 1);
+            if (!fm_voice_active(v)) break;
+            if (src != FM_MOD_SRC_PENV) level = v->amp_env.level;
+            if (reads) {
+                int64_t share = ((int64_t)level << 30) / v->amp_env.peak;
+                if (share > FM_ENV_FULL) { share = FM_ENV_FULL; above++; }
+                TT_CHECK_EQ(v->mod.src[src], share);
+                if (v->mod.src[src] != was) moved++;
+            }
+            fm_engine_render(&mod_eng, mod_buf, FM_VFILTER_CTRL_SAMPLES - 1);
+        }
+    }
+    TT_CHECK(moved > 1000);
+    TT_CHECK(above > 50);
+}
+
+TT_TEST(mix_env_on_the_amp_reads_the_level_over_the_peak)
+{
+    check_env2_readings(FM_PARAM_OSC_MIX_ENV, 500, FM_PARAM_OSC_MIX_ENV_SOURCE, FM_MOD_SRC_ENV2);
+}
+
+TT_TEST(cutoff_env_on_the_amp_reads_the_level_over_the_peak)
+{
+    check_env2_readings(FM_PARAM_FILTER_ENV_AMOUNT_CENTS, 1200, FM_PARAM_FILTER_ENV_SOURCE, FM_MOD_SRC_ENV2);
+}
+
+TT_TEST(pitch_env_on_the_amp_reads_the_level_over_the_peak)
+{
+    check_env2_readings(FM_PARAM_PITCH_ENV_OSC1_CENTS, 1200, FM_PARAM_PITCH_ENV_SOURCE, FM_MOD_SRC_PENV);
+}
+
 /* DCO DYNAMICS: the note's velocity scales the pitch envelope by the
  * shared DYNAMICS curve (engine/dyna.c): position 2 at velocity 64 plays
  * fm_dyna_share_q15(2, 64) of +1600 cents; position 0 plays all of it. */
@@ -881,6 +936,9 @@ static void run_mod_tests(void)
     TT_RUN(negative_pitch_env_is_the_mirror);
     TT_RUN(pitch_env_is_linear_in_the_level);
     TT_RUN(pitch_env_from_the_amp_envelope_ignores_velocity);
+    TT_RUN(mix_env_on_the_amp_reads_the_level_over_the_peak);
+    TT_RUN(cutoff_env_on_the_amp_reads_the_level_over_the_peak);
+    TT_RUN(pitch_env_on_the_amp_reads_the_level_over_the_peak);
     TT_RUN(pitch_env_on_envelope_2_follows_it_with_the_gate);
     TT_RUN(pitch_env_dynamics_scale_by_velocity);
     TT_RUN(pitch_env_adds_to_tuning_and_bend);
