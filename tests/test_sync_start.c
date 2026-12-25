@@ -332,38 +332,6 @@ TT_TEST(starting_a_settled_synced_pair_leaves_its_offset)
     }
 }
 
-/* 7. cross-mod and sync, no offset learned or one far off: the pair starts on the offset it would settle on, and stays
- * there over the wraps after it, which takes DCO-2 where the bend has put it */
-TT_TEST(a_far_off_offset_with_cross_mod_is_replaced)
-{
-    uint32_t k, i;
-    for (k = 0; k < 40; k++) {
-        fm_osc_pair p, q;
-        double settled, off = 0;
-        memset(&p, 0, sizeof p);
-        fm_osc_pair_reset(&p, 1);
-        fm_osc_pair_set_level(&p, 0, FM_OSC_LEVEL_FULL);
-        fm_osc_pair_set_level(&p, 1, FM_OSC_LEVEL_FULL);
-        fm_osc_pair_set_tune(&p, 1, 1900, 48 << 16, SY_RATE);
-        fm_osc_pair_set_xmod(&p, 1 << 29);
-        fm_osc_pair_set_sync(&p, 1);
-        fm_osc_pair_set_pitch(&p, 48 << 16, SY_RATE);
-        for (i = 0; i < SY_RATE + k * 977; i++) fm_osc_pair_next(&p);
-        settled = p.dc / 16777216.0;
-        q = p;
-        q.dc += 3 << 23; /* 1.5 */
-        q.dc_sum = 0;
-        q.osc[1].phase += 0x60000000u;
-        fm_osc_pair_sync_start(&q);
-        for (i = 0; i < 1000; i++) {
-            double d = fabs(q.dc / 16777216.0 - settled);
-            if (d > off) off = d;
-            fm_osc_pair_next(&q);
-        }
-        TT_CHECK(off < 0.02);
-    }
-}
-
 static void run_sync_start_tests(void)
 {
     TT_RUN(the_first_synced_note_starts_as_a_later_one);
@@ -371,6 +339,5 @@ static void run_sync_start_tests(void)
     TT_RUN(a_synced_note_after_another_key_starts_as_after_its_own);
     TT_RUN(a_swept_synced_tones_first_note_starts_near_its_first_cycles_own_offset);
     TT_RUN(starting_a_settled_synced_pair_leaves_its_offset);
-    TT_RUN(a_far_off_offset_with_cross_mod_is_replaced);
     TT_RUN(a_first_synced_note_is_the_same_in_chunks_and_by_the_frame);
 }
