@@ -225,7 +225,7 @@ resonant 4-pole (24 dB/octave) lowpass.
   that, resonance 1000 rings down instead. The resonance's feedback goes
   through a soft clip: a wire up to +-2.0, then a quadratic knee that flattens
   at +-4.0. Only the feedback does: the ladder's input is the signal less the
-  clipped feedback, held to +-8.0 (`FM_FILTER_HOLD`). So with no resonance the
+  clipped feedback, held to +-16.0 (`FM_FILTER_HOLD`). So with no resonance the
   lowpass is linear at any level an oscillator pair reaches. A ring's peaks
   pass +-2.0, and bending them added DC and sub-audio PG-8X doesn't have
   (CHURCHBELL, ORGAN 1). With a quiet input, the loop saturates as it did
@@ -415,10 +415,12 @@ resonant 4-pole (24 dB/octave) lowpass.
   (`fm_engine_patch_loaded`, after the load's all notes off) puts them back
   at 0 on every voice not sounding and marks the sounding ones, whose next
   note starts them from 0 if the voice is idle by then: a new patch's notes
-  never start from the last patch's envelopes. A param set alone leaves
-  them running. A level carried on is on the pitch from the note's first
-  sample (the pitch envelope's source is set at the note's start, not at
-  its first control tick).
+  never start from the last patch's envelopes. The load clears the filter's
+  state on the same voices at the same moments (#504): an idle voice's filter
+  does not run, so what it held would drain into the next note as a thump. A
+  param set alone leaves both as they are. A level carried on is on the
+  pitch from the note's first sample (the pitch envelope's source is set at
+  the note's start, not at its first control tick).
   On a steal the new note's key-tracked cutoff applies at once, as its pitch
   does.
 
@@ -473,11 +475,13 @@ divisions and no 64-bit divisions in the render path. The four stages form a
 serial chain of dependent multiplies, so on the device this is latency more
 than throughput. The device numbers come with the CPU spike.
 
-A voice that plays its whole chunk, with the mix at rest, runs the filter from one control point to the
-next at once (`fm_filter_block`, up to 16 samples): nothing sets the filter in between, so each stage
-keeps its states in registers instead of loading and storing them every sample. The output and the state
-are exactly those of `fm_filter_process`, sample by sample, which a releasing voice (it may stop inside
-the chunk) and a moving mix still use.
+Every voice runs the filter from one control point to the next at once (`fm_filter_block`, up to 16
+samples): nothing sets the filter in between, so each stage keeps its states in registers instead of
+loading and storing them every sample. That holds with the mix moving (the oscillators render the same
+run first) and in the chunk a release ends in: the voice plays up to the sample its amp envelope lands
+on (`fm_env_release_plays`) and nothing after it. The output and the state are exactly those of the
+filter a sample at a time, which the engine no longer carries: that form is test-only now
+(`tests/filter_sample.c`), and the tests hold the two together.
 
 Two cases cost almost nothing, so the default patch costs what it did
 before the filter:
@@ -487,8 +491,8 @@ before the filter:
   44.1 to 48 kHz): PG-8X keeps the resonance's level cut there, and the
   filter runs, at the cost it has one cent lower. Every stage
   passes its input through exactly, so the render skips the filter
-  (`fm_filter_run`, inline: four compares, for the fade, the highpass and
-  the input's range) and keeps only the last sample.
+  (`render_plain` in `engine/voice.c`: the oscillators straight to the mix,
+  `fm_vfilter_pass` for the cadence) and keeps only the last sample.
   When a setting ends that, the stages are filled from it, exactly the state
   running the filter would have left, so the change is bit for bit the same
   as if the filter had run all along.
@@ -563,7 +567,9 @@ The mix is worked out at the filter's control rate (every 16 samples) and
 glides there a sample at a time, so a change of depth or of `osc2_level_permille`
 doesn't click and the envelope doesn't step. No divide runs per sample: the
 glide's step is a division by the constant 16, once a tick, and the amp
-source's reading against the peak is one divide a tick. At depth 0 a voice
+source's reading against the peak is one divide a tick (`fm_share_q30`: the
+FM-1's native 64-by-32 one, and on every other host two 32-bit ones with the
+same result, #515). At depth 0 a voice
 renders exactly as with the fixed mix, on the same path; after depth goes
 back to 0 it glides to `osc2_level_permille` and returns to that path.
 
@@ -777,6 +783,18 @@ on a held C3 saw (level, L/R correlation and sweep rate).
   checks that blocks of 1, 255, 256 and 4096 frames give byte-identical
   output.
 - Output is interleaved stereo `int16_t` (L, R, L, R ...).
+- `fm_engine_render_add` (#500) adds the same mix to the caller's `int32_t`
+  buffer (Q8.24, L, R, L, R ...) before the makeup and the soft clip, for a
+  program with an output stage of its own. int16 full scale is 2^23 there
+  (`FM_RENDER_ADD_FULL_SCALE`). One loop, `mix_chunk`, makes the mix for both.
+  The most one call adds to a sample is 8.2 (16.4 times full scale; the
+  header says 17): each voice is at most the filter's hold, 16.0, the voices'
+  sum times the mix gain at most 5.77, and the chorus adds at most 2.42.
+  With no voice sounding the mix ends at exactly 0, within
+  `FM_RENDER_ADD_TAIL` frames: the source lowpass holds one sample, the
+  chorus's taps reach back less than its 1024-frame line, and its 1-poles
+  step at least one unit toward 0. At
+  worst that is about 210 frames at 48 kHz and 820 at 192 kHz.
 - All state lives in the caller-owned `fm_engine` struct; the engine has no
   globals other than `const` tables, and allocates nothing.
 - On the device, `fm_engine_render` runs in the audio interrupt, which has

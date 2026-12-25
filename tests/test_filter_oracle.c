@@ -412,9 +412,75 @@ TT_TEST(block_matches_a_sample_at_a_time)
     TT_CHECK(faded > 0);
 }
 
+/*
+ * The same over random settings: any cutoff, resonance to full, any highpass position, every run length 1 to 16
+ * (and 64 samples as four runs), and input that is silent, a few LSBs (the carries alone move the states), within
+ * the pair's level, loud, and the whole int32 range. The output and the whole filter after every run, carries
+ * included. The run must have reached what it is for: carries in use in every section, section 2's hold, and
+ * the output's hold.
+ */
+TT_TEST(block_matches_a_sample_at_a_time_over_random_settings)
+{
+    static fm_filter one, blk;
+    int32_t rate = fm_filter_rate_cents(ORACLE_RATE), in[16], want[16];
+    uint32_t rnd = 12345u, trial, k, i, n, lengths = 0;
+    uint32_t carried = 0, sec2_held = 0, out_held = 0, quiet_moved = 0, runs = 0;
+    int same = 1;
+#define ORND() (rnd = rnd * 1664525u + 1013904223u, rnd >> 8)
+    for (trial = 0; trial < 6000u; trial++) {
+        uint32_t kind = ORND() % 5u, res_kind = ORND() % 4u;
+        int32_t cut = (int32_t)(ORND() % 14401u);
+        int32_t res = res_kind == 0u ? 1000 : res_kind == 1u ? 0 : (int32_t)(ORND() % 1001u);
+        fm_filter_reset(&one);
+        fm_filter_set_resonance(&one, res);
+        fm_filter_set_highpass(&one, (uint8_t)(ORND() % FM_FILTER_HIGHPASS_STEPS), rate);
+        fm_filter_set_cutoff(&one, cut, rate);
+        blk = one;
+        for (k = 0; k < 40u; k++) {
+            /* every length in turn; every eighth trial plays 64 samples as four whole runs */
+            n = trial % 8u == 7u && k < 4u ? 16u : 1u + (trial + k) % 16u;
+            if (k == 20u) { /* the cutoff moves under it, as at a control point */
+                cut = (int32_t)(ORND() % 14401u);
+                fm_filter_set_cutoff(&one, cut, rate);
+                fm_filter_set_cutoff(&blk, cut, rate);
+                kind = ORND() % 5u;
+            }
+            for (i = 0; i < n; i++) {
+                int32_t v = (int32_t)(ORND() << 8);
+                in[i] = kind == 0u ? 0 : kind == 1u ? v >> 29 : kind == 2u ? v >> 6 : kind == 3u ? v >> 3 : v;
+                if (kind == 0u && k == 0u && i == 0u) in[i] = 1 << 24; /* one click, then silence: the tail */
+            }
+            for (i = 0; i < n; i++) want[i] = fm_filter_process(&one, in[i]);
+            fm_filter_block(&blk, in, n);
+            for (i = 0; i < n; i++) {
+                same &= in[i] == want[i];
+                out_held += want[i] == FM_FILTER_HOLD || want[i] == -FM_FILTER_HOLD;
+            }
+            same &= memcmp(&one, &blk, sizeof one) == 0;
+            if (!fm_filter_is_wire(&one)) {
+                carried += one.c[0] && one.c[1] && one.c[2] && one.c[3];
+                sec2_held += one.s[2] == (32 << 23) || one.s[2] == -(32 << 23) ||
+                             one.s[3] == (32 << 23) || one.s[3] == -(32 << 23);
+                quiet_moved += kind <= 1u && (one.s[0] || one.s[1]);
+            }
+            lengths |= 1u << n;
+            runs++;
+        }
+    }
+#undef ORND
+    TT_CHECK(same);
+    TT_CHECK_EQ(lengths, 0x1FFFEu); /* 1 to 16, each */
+    TT_CHECK(runs == 240000u);
+    TT_CHECK(carried > 10000u);
+    TT_CHECK(quiet_moved > 1000u);
+    TT_CHECK(sec2_held > 100u);
+    TT_CHECK(out_held > 100u);
+}
+
 static void run_filter_oracle_tests(void)
 {
     TT_RUN(block_matches_a_sample_at_a_time);
+    TT_RUN(block_matches_a_sample_at_a_time_over_random_settings);
     TT_RUN(loud_input_matches_the_reference_exactly);
     TT_RUN(loud_input_matches_the_reference_at_the_resonant_top);
     TT_RUN(input_beyond_32_matches_the_reference_exactly);

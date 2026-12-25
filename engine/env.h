@@ -127,12 +127,55 @@ static inline int32_t fm_env_step(fm_env *e)
 }
 
 /*
+ * The envelope as a gain over a run: mix[i] += x[i] * level (Q8.24 * Q1.30 -> Q8.24) for `n` samples, the
+ * envelope stepped once a sample. Exactly `n` times
+ *     mix[i] += (int32_t)(((int64_t)x[i] * fm_env_step(e)) >> 30);
+ * the same samples and the same envelope after, but a straight segment (or hold) at a time: inside one, the
+ * level and its step stay in registers and the count is taken off once, not read, tested and written back
+ * every sample. The level takes the same adds in the same order, so it can't overflow where the loop didn't.
+ * `mix` and `x` must not overlap the envelope.
+ */
+static inline void fm_env_gain_add(fm_env *e, int32_t *mix, const int32_t *x, uint32_t n)
+{
+#ifdef FM_CHECK_ENGINE /* debug builds: a stepped envelope is never skipped */
+    assert(e->lag == 0);
+#endif
+    while (n) {
+        uint32_t k = e->seg;
+        int32_t level, step;
+        if (!k) { /* the sample that starts a segment, or lands */
+            *mix++ += (int32_t)(((int64_t)*x++ * fm_env_next(e)) >> 30);
+            n--;
+            continue;
+        }
+        if (k > n) k = n;
+        n -= k;
+        e->seg = (uint8_t)(e->seg - k); /* k <= seg */
+        level = e->level;
+        step = e->step;
+        do {
+            level += step;
+            *mix++ += (int32_t)(((int64_t)*x++ * level) >> 30);
+        } while (--k);
+        e->level = level;
+    }
+}
+
+/*
  * Advances `n` samples at once: exactly `n` calls of fm_env_next, in a
  * few operations per segment crossed instead of
  * `n` steps. For an envelope that only needs to be current at times, not
  * every sample. Catches up a skip first. Returns the level.
  */
 int32_t fm_env_advance(fm_env *e, uint32_t n);
+
+/*
+ * How many of a releasing envelope's next `n` samples play: all `n`, or, if the release ends among them, up to
+ * and with the sample it lands on (the level reaches 0 there and the stage goes idle). What `n` calls of
+ * fm_env_next would show, without making them: a straight segment at a time, and the envelope is not changed.
+ * Only for an envelope in its release that is stepped, not skipped (lag 0).
+ */
+uint32_t fm_env_release_plays(const fm_env *e, uint32_t n);
 
 /* The most samples a skip leaves uncaught: one catch-up steps fewer than
  * this plus the skip that reached it, so its cost is bounded (a segment

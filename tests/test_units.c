@@ -99,6 +99,69 @@ TT_TEST(units_rate_to_phase_inc_at_the_lfo_and_chorus_limits)
     TT_CHECK(fm_rate_to_phase_inc(6000u, 1000u, 8000u, 0) == 3221225u);
 }
 
+/* Levels at `peak` whose share by the 32-bit form, a host's, is not the 64-bit one's, the FM-1's (#515): the
+ * ends (0, peak - 1, peak, peak + 1, the largest level), the half and `n` random ones. */
+static uint32_t share_misses(int32_t peak, uint32_t n, uint32_t *seed)
+{
+    int32_t ends[8];
+    uint32_t i, bad = 0;
+    ends[0] = 0; ends[1] = 1; ends[2] = peak / 2; ends[3] = peak - 1;
+    ends[4] = peak; ends[5] = peak < INT32_MAX ? peak + 1 : peak; ends[6] = 1 << 30; ends[7] = INT32_MAX;
+    for (i = 0; i < 8 + n; i++) {
+        int32_t level;
+        *seed = *seed * 1664525u + 1013904223u;
+        level = i < 8 ? ends[i] : (int32_t)(((uint64_t)*seed * (uint32_t)peak) >> 32); /* 0..peak - 1 */
+        if (fm_share_q30_by32(level, peak) != fm_share_q30_by64(level, peak)) {
+            if (!bad++) printf("    level %d, peak %d: %d, not %d\n", (int)level, (int)peak,
+                               (int)fm_share_q30_by32(level, peak), (int)fm_share_q30_by64(level, peak));
+        }
+    }
+    return bad;
+}
+
+/* The amp envelope's share of its peak without a 64-bit division (#515): the division's, bit for bit, at
+ * every peak a velocity gives, amp_velocity 0..100 % and every DYNAMICS position, read from the engine. */
+TT_TEST(units_share_q30_is_the_division_at_every_velocity_peak)
+{
+    static fm_engine e;
+    uint32_t seed = 1, peaks = 0, bad;
+    int32_t dyna, sens, vel;
+    for (dyna = 0; dyna <= 3; dyna++)
+        for (sens = 0; sens <= (dyna ? 0 : 100); sens++) {
+            TT_CHECK_EQ(fm_engine_init(&e, 44100, 1), FM_OK);
+            TT_CHECK_EQ(fm_engine_set_param(&e, FM_PARAM_AMP_DYNA, dyna), FM_OK);
+            TT_CHECK_EQ(fm_engine_set_param(&e, FM_PARAM_AMP_VELOCITY, sens), FM_OK);
+            for (vel = 1; vel <= 127; vel++) {
+                fm_engine_note_on(&e, 60, (uint8_t)vel);
+                if (e.voices[0].amp_env.peak <= 0) continue; /* DYNAMICS' silent end: amp_share's own 0 */
+                peaks++;
+                bad = share_misses(e.voices[0].amp_env.peak, 200, &seed);
+                TT_CHECK_EQ(bad, 0);
+            }
+        }
+    printf("    %u velocity peaks\n", (unsigned)peaks);
+    TT_CHECK(peaks > 13000); /* 101 x 127, and the DYNAMICS positions */
+}
+
+/* And at any peak: each power of 2 and its neighbors, and random ones of every size. */
+TT_TEST(units_share_q30_is_the_division_at_any_peak)
+{
+    uint32_t seed = 2, bad = 0, i, k;
+    for (i = 0; i < 31; i++) {
+        int32_t p = (int32_t)(1u << i);
+        if (p > 1) bad += share_misses(p - 1, 2000, &seed);
+        bad += share_misses(p, 2000, &seed);
+        bad += share_misses(p + 1, 2000, &seed);
+        for (k = 0; k < 500; k++) {
+            seed = seed * 1664525u + 1013904223u;
+            bad += share_misses((int32_t)((seed >> 1 | 1u << 30) >> (30 - i)), 100, &seed);
+        }
+        TT_CHECK_EQ(bad, 0);
+    }
+    bad = share_misses(INT32_MAX, 2000, &seed);
+    TT_CHECK_EQ(bad, 0);
+}
+
 static void run_units_tests(void)
 {
     TT_RUN(units_ms_to_samples_edges);
@@ -110,4 +173,6 @@ static void run_units_tests(void)
     TT_RUN(units_rate_to_phase_inc_caps_at_half_a_cycle);
     TT_RUN(units_rate_to_phase_inc_wide_inputs);
     TT_RUN(units_rate_to_phase_inc_at_the_lfo_and_chorus_limits);
+    TT_RUN(units_share_q30_is_the_division_at_every_velocity_peak);
+    TT_RUN(units_share_q30_is_the_division_at_any_peak);
 }

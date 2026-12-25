@@ -224,6 +224,113 @@ TT_TEST(block_size_does_not_change_output)
 }
 
 /*
+ * The chunk a release ends in (#521's follow-up): the voice plays up to the sample its amp envelope lands on
+ * and stops there, whatever the chunk. One note whose key-up moves a frame at a time over a whole mix chunk
+ * and more, so its release ends on every sample of a chunk, the first and the last included, then a second
+ * note on the same voice (it starts from the oscillators and filter the first left). The output must be the
+ * same in blocks of 1 (every chunk one sample), 7, 64 and 256, and so must the control cadence and the lazy
+ * envelopes every 256 frames through the end and after it, on the plain path (the default patch) and the
+ * full one (the filter running), with the mix envelope moving osc2, sync, ring and cross-mod, and for a
+ * release of one sample and of many chunks.
+ */
+#define RELEASE_END_SNAPS 24u
+
+/* The voice's other state at a frame: the control cadence's phase and the two lazy envelopes, caught up. */
+static uint32_t release_end_snap(void)
+{
+    const fm_voice *v = &eng.voices[0];
+    fm_env f = v->filter_env, e2 = v->env2;
+    uint32_t h = v->vf.phase;
+    h = h * 31u + (uint32_t)fm_env_level(&f);
+    h = h * 31u + f.stage;
+    h = h * 31u + (uint32_t)fm_env_level(&e2);
+    return h * 31u + e2.stage;
+}
+
+static uint32_t release_end_render(int16_t *out, uint32_t frames, uint32_t block, int patch,
+                                   int32_t release_ms, uint32_t up_at, uint32_t *snaps)
+{
+    uint32_t done = 0, idle_at = 0, taken = 0;
+    uint32_t snap_at = snaps ? up_at + 256u : UINT32_MAX; /* no snapshots: no stops for them */
+    fm_engine_init(&eng, RATE, 1);
+    /* the filter envelope still on its way down when the amp's release ends, so a sample it is not told of shows */
+    fm_engine_set_param(&eng, FM_PARAM_FILTER_ENV_RELEASE_MS, 800);
+    fm_engine_set_param(&eng, FM_PARAM_AMP_RELEASE_MS, release_ms);
+    fm_engine_set_param(&eng, FM_PARAM_AMP_ATTACK_MS, 1);
+    if (patch >= 1) {
+        fm_engine_set_param(&eng, FM_PARAM_FILTER_CUTOFF_CENTS, 9000);
+        fm_engine_set_param(&eng, FM_PARAM_FILTER_RESONANCE, 500);
+    }
+    if (patch >= 2) fm_engine_set_param(&eng, FM_PARAM_OSC2_LEVEL, 600);
+    if (patch == 2) fm_engine_set_param(&eng, FM_PARAM_OSC_MIX_ENV, fm_param_info_get(FM_PARAM_OSC_MIX_ENV)->max);
+    if (patch == 3 || patch == 6) fm_engine_set_param(&eng, FM_PARAM_OSC_SYNC, 1);
+    if (patch == 4 || patch == 6) fm_engine_set_param(&eng, FM_PARAM_OSC_RING, 1);
+    if (patch == 5) fm_engine_set_param(&eng, FM_PARAM_OSC_XMOD, fm_param_info_get(FM_PARAM_OSC_XMOD)->max / 2);
+    if (patch == 7) fm_engine_set_param(&eng, FM_PARAM_OSC2_LEVEL, 600); /* plain, two oscillators */
+    while (done < frames) {
+        uint32_t n = frames - done < block ? frames - done : block;
+        if (done == 100) fm_engine_note_on(&eng, 50, 110);
+        if (done == up_at) fm_engine_note_off(&eng, 50);
+        if (done == frames - 600) fm_engine_note_on(&eng, 62, 90);
+        if (done < 100 && done + n > 100) n = 100 - done;
+        if (done < up_at && done + n > up_at) n = up_at - done;
+        if (done < frames - 600 && done + n > frames - 600) n = frames - 600 - done;
+        if (done < snap_at && done + n > snap_at) n = snap_at - done;
+        fm_engine_render(&eng, out + 2 * done, n);
+        done += n;
+        if (done == snap_at) { /* every 256 frames from the key-up, whatever the block size */
+            if (taken < RELEASE_END_SNAPS) snaps[taken++] = release_end_snap();
+            snap_at += 256u;
+        }
+        if (!idle_at && done > up_at && done < frames - 600 && !fm_engine_active_voices(&eng)) idle_at = done;
+    }
+    return idle_at;
+}
+
+TT_TEST(a_release_ends_on_any_sample_of_a_chunk_the_same_in_every_block_size)
+{
+    static int16_t one[2 * 6000], blocked[2 * 6000];
+    static const uint32_t sizes[] = { 7, 64, 256 };
+    static const int32_t releases[] = { 0, 1, 3, 10 }; /* idle 1 to about 4100 frames after the key-up */
+    uint32_t ends = 0, late = 0, seen[FM_MIX_FRAMES], up, k, r, i;
+    uint32_t snaps_one[RELEASE_END_SNAPS], snaps_blk[RELEASE_END_SNAPS], moving = 0;
+    int patch, same = 1;
+    memset(seen, 0, sizeof seen);
+    for (patch = 0; patch <= 7; patch++)
+        for (r = 0; r < sizeof releases / sizeof releases[0]; r++)
+            for (up = 900; up < 900 + FM_MIX_FRAMES + 8; up++) {
+                uint32_t frames = releases[r] == 10 ? 6000 : releases[r] == 3 ? 3200 : 2400;
+                uint32_t end;
+                memset(snaps_one, 0, sizeof snaps_one);
+                end = release_end_render(one, frames, 1, patch, releases[r], up, snaps_one);
+                moving += snaps_one[0] != snaps_one[1] && snaps_one[1] != snaps_one[2];
+                TT_CHECK(end > up); /* the release ended before the second note */
+                seen[end % FM_MIX_FRAMES]++;
+                ends++;
+                for (k = 0; k < sizeof sizes / sizeof sizes[0]; k++) {
+                    /* blocks that count from the key-up alone: the voice goes idle in the block its end is in,
+                     * not a block later */
+                    uint32_t idle = release_end_render(blocked, frames, sizes[k], patch, releases[r], up, NULL);
+                    uint32_t want = up + (end - up + sizes[k] - 1) / sizes[k] * sizes[k];
+                    same &= memcmp(one, blocked, 2 * frames * sizeof one[0]) == 0;
+                    late += idle != want && want < frames - 600;
+                    /* and blocks that meet every 256 frames: the cadence and the lazy envelopes there, through
+                     * the end and after it */
+                    memset(snaps_blk, 0, sizeof snaps_blk);
+                    release_end_render(blocked, frames, sizes[k], patch, releases[r], up, snaps_blk);
+                    same &= memcmp(one, blocked, 2 * frames * sizeof one[0]) == 0;
+                    same &= memcmp(snaps_one, snaps_blk, sizeof snaps_one) == 0;
+                }
+                TT_CHECK(peak_abs(one, frames - 500, frames - 100) > 500); /* the second note sounds */
+            }
+    TT_CHECK(same);
+    TT_CHECK_EQ(late, 0u);
+    TT_CHECK_EQ(moving, ends); /* the snapshots see a lazy envelope moving */
+    TT_CHECK_EQ(ends, 8u * 4u * (FM_MIX_FRAMES + 8u));
+    for (i = 0; i < FM_MIX_FRAMES; i++) TT_CHECK(seen[i] > 0u); /* an end on every sample of a chunk */
+}
+
+/*
  * Division by zero does not trap on the FM-1's CPU (it returns garbage),
  * so every divisor must be non-zero by construction. Here the desktop
  * would trap (SIGFPE) on any division by zero, and the output must stay
@@ -898,6 +1005,7 @@ static void run_engine_tests(void)
     TT_RUN(output_shift_makes_the_output_louder_and_clamps_it);
     TT_RUN(all_notes_off_controller_releases_the_note);
     TT_RUN(block_size_does_not_change_output);
+    TT_RUN(a_release_ends_on_any_sample_of_a_chunk_the_same_in_every_block_size);
     TT_RUN(extreme_settings_stay_bounded_and_release);
     TT_RUN(uninitialized_engine_is_silent_and_does_not_divide_by_zero);
     TT_RUN(raising_sustain_mid_decay_does_not_overflow);
