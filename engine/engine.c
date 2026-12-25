@@ -1229,6 +1229,7 @@ void fm_engine_render(fm_engine *e, int16_t *out, uint32_t frames)
 
 void fm_engine_render_add(fm_engine *e, int32_t *mix, uint32_t frames)
 {
+    if (frames && (e->glide_moving & GLIDE_LANDS)) glide_land(e);
     while (frames) {
         const int32_t *right;
         uint32_t n = mix_chunk(e, frames, &right), i;
