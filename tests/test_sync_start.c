@@ -271,11 +271,106 @@ TT_TEST(a_first_synced_note_is_the_same_in_chunks_and_by_the_frame)
     }
 }
 
+/* 6. a pair that has settled, stopped anywhere in its cycle and started again: its offset after osc1's next wrap is
+ * as good as if nothing had been done, to about a sample's share of the cycle (key 84: 46 samples). Every pair of
+ * waves, with the ring and with cross-mod, over the keys */
+TT_TEST(starting_a_settled_synced_pair_leaves_its_offset)
+{
+    static const uint8_t key[] = {36, 48, 60, 84};
+    static const char *const mode[] = {"plain", "ring", "cross-mod"};
+    uint32_t w0, w1, m, k, i, n;
+    for (m = 0; m < 3; m++) {
+        double worst = 0;
+        uint32_t at0 = 0, at1 = 0, atk = 0;
+        for (w0 = 0; w0 < FM_WAVE_COUNT; w0++) {
+            for (w1 = 0; w1 < FM_WAVE_COUNT; w1++) {
+                for (k = 0; k < sizeof key; k++) {
+                    fm_osc_pair p;
+                    double off[2] = {0, 0};
+                    uint32_t runs = 40;
+                    memset(&p, 0, sizeof p);
+                    fm_osc_pair_reset(&p, 1234);
+                    fm_osc_pair_set_wave(&p, 0, (uint8_t)w0);
+                    fm_osc_pair_set_wave(&p, 1, (uint8_t)w1);
+                    fm_osc_pair_set_level(&p, 0, FM_OSC_LEVEL_FULL);
+                    fm_osc_pair_set_level(&p, 1, FM_OSC_LEVEL_FULL);
+                    fm_osc_pair_set_tune(&p, 1, 1900, (int32_t)key[k] << 16, SY_RATE);
+                    fm_osc_pair_set_ring(&p, m == 1);
+                    fm_osc_pair_set_xmod(&p, m == 2 ? 1 << 30 : 0);
+                    fm_osc_pair_set_sync(&p, 1);
+                    fm_osc_pair_set_pitch(&p, (int32_t)key[k] << 16, SY_RATE);
+                    for (i = 0; i < SY_RATE; i++) fm_osc_pair_next(&p);
+                    for (n = 0; n < runs; n++) {
+                        fm_osc_pair q[2];
+                        uint32_t j, was;
+                        for (i = 0; i < 977; i++) fm_osc_pair_next(&p);
+                        q[0] = q[1] = p;
+                        fm_osc_pair_sync_start(&q[1]);
+                        for (j = 0; j < 2; j++) {
+                            for (i = 0; i < SY_RATE; i++) {
+                                was = q[j].osc[0].phase;
+                                fm_osc_pair_next(&q[j]);
+                                if (q[j].osc[0].phase < was) break;
+                            }
+                            off[j] += fabs(q[j].dc / 16777216.0 - (w0 == FM_WAVE_NOISE || w1 == FM_WAVE_NOISE ?
+                                                                       0 : p.dc / 16777216.0));
+                        }
+                    }
+                    off[0] = (off[1] - off[0]) / runs; /* the harm done, on average */
+                    if (off[0] > worst) {
+                        worst = off[0];
+                        at0 = w0;
+                        at1 = w1;
+                        atk = key[k];
+                    }
+                }
+            }
+        }
+        printf("    %s: the offset moves by %.4f of a wave's peak at worst (waves %u and %u, key %u)\n", mode[m], worst,
+               (unsigned)at0, (unsigned)at1, (unsigned)atk);
+        TT_CHECK(worst < 0.015);
+    }
+}
+
+/* 7. cross-mod and sync, no offset learned or one far off: the pair starts on the offset it would settle on, and stays
+ * there over the wraps after it, which takes DCO-2 where the bend has put it */
+TT_TEST(a_far_off_offset_with_cross_mod_is_replaced)
+{
+    uint32_t k, i;
+    for (k = 0; k < 40; k++) {
+        fm_osc_pair p, q;
+        double settled, off = 0;
+        memset(&p, 0, sizeof p);
+        fm_osc_pair_reset(&p, 1);
+        fm_osc_pair_set_level(&p, 0, FM_OSC_LEVEL_FULL);
+        fm_osc_pair_set_level(&p, 1, FM_OSC_LEVEL_FULL);
+        fm_osc_pair_set_tune(&p, 1, 1900, 48 << 16, SY_RATE);
+        fm_osc_pair_set_xmod(&p, 1 << 29);
+        fm_osc_pair_set_sync(&p, 1);
+        fm_osc_pair_set_pitch(&p, 48 << 16, SY_RATE);
+        for (i = 0; i < SY_RATE + k * 977; i++) fm_osc_pair_next(&p);
+        settled = p.dc / 16777216.0;
+        q = p;
+        q.dc += 3 << 23; /* 1.5 */
+        q.dc_sum = 0;
+        q.osc[1].phase += 0x60000000u;
+        fm_osc_pair_sync_start(&q);
+        for (i = 0; i < 1000; i++) {
+            double d = fabs(q.dc / 16777216.0 - settled);
+            if (d > off) off = d;
+            fm_osc_pair_next(&q);
+        }
+        TT_CHECK(off < 0.02);
+    }
+}
+
 static void run_sync_start_tests(void)
 {
     TT_RUN(the_first_synced_note_starts_as_a_later_one);
     TT_RUN(a_synced_tones_first_note_after_any_other_tone_starts_as_a_later_one);
     TT_RUN(a_synced_note_after_another_key_starts_as_after_its_own);
     TT_RUN(a_swept_synced_tones_first_note_starts_near_its_first_cycles_own_offset);
+    TT_RUN(starting_a_settled_synced_pair_leaves_its_offset);
+    TT_RUN(a_far_off_offset_with_cross_mod_is_replaced);
     TT_RUN(a_first_synced_note_is_the_same_in_chunks_and_by_the_frame);
 }
