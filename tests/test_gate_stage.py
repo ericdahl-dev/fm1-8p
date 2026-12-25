@@ -41,6 +41,30 @@ int main(void)
 """
 
 
+# Step F on the host: what its engine plays once the count has started (a later line of the patch wins): real
+# cross-mod's depth, each oscillator a pulse, the resonance, sync and the ring
+PARAMS = """
+#include <stdio.h>
+#include "cpu_test.h"
+static cpu_test t;
+static int32_t out[2 * CT_BLOCK];
+int main(void)
+{
+    const fm_engine *e = &t.engine;
+    if (cpu_test_init(&t)) return 1;
+    cpu_test_request_voices(&t, (int32_t)CT_FULL);
+    cpu_test_render(&t, out, CT_BLOCK);
+    if (cpu_test_failed(&t, CT_FULL)) return 2;
+    printf("%d %d %d %d %d %d\\n", (int)fm_engine_get_param(e, FM_PARAM_OSC_XMOD),
+           fm_engine_get_param(e, FM_PARAM_OSC1_WAVE) == FM_WAVE_PULSE,
+           fm_engine_get_param(e, FM_PARAM_OSC2_WAVE) == FM_WAVE_PULSE,
+           (int)fm_engine_get_param(e, FM_PARAM_FILTER_RESONANCE),
+           (int)fm_engine_get_param(e, FM_PARAM_OSC_SYNC), (int)fm_engine_get_param(e, FM_PARAM_OSC_RING));
+    return 0;
+}
+"""
+
+
 class StageTest(unittest.TestCase):
     """stage(DIR, MODE, BYTES, PAD): DIR, a copy of the tree, edited for one CPU row at one layout."""
 
@@ -111,6 +135,49 @@ class StageTest(unittest.TestCase):
             HP, HP + "    {FM_PARAM_OSC_SYNC, 1},\n    {FM_PARAM_OSC_RING, 1},\n"
             "    {FM_PARAM_OSC2_LEVEL, 0},\n    {FM_PARAM_OSC_MIX_ENV, 1000},\n").replace(
             "    t->off = 0;\n", "    t->off = 1;                               /* the short release row */\n"))
+
+    MIX = ("    {FM_PARAM_OSC_SYNC, 1},\n    {FM_PARAM_OSC_RING, 1},\n"
+           "    {FM_PARAM_OSC2_LEVEL, 0},\n    {FM_PARAM_OSC_MIX_ENV, 1000},\n")
+    RES100 = "    {FM_PARAM_FILTER_RESONANCE, 100},\n"
+
+    def test_xm_is_mix_with_real_cross_mod_two_pulses_and_the_handover_s_resonance(self):
+        self.stage("xm")
+        self.assertEqual(self.read(CPU_TEST), self.orig(CPU_TEST).replace(
+            HP, HP + self.MIX + "    {FM_PARAM_OSC2_WAVE, FM_WAVE_PULSE},\n    {FM_PARAM_OSC_XMOD, 1},\n" + self.RES100))
+
+    def test_a_resonance_100_row_is_its_row_with_the_handover_s_resonance_after_its_params(self):
+        for mode in ("rel", "off"):
+            self.setUp()
+            self.stage(mode)
+            want = self.read(CPU_TEST)
+            last = [x for x in (self.MIX if mode == "off" else self.MIX[:self.MIX.index("    {FM_PARAM_OSC2")]
+                                ).splitlines(True)][-1]
+            self.assertEqual(want.count(last), 1, mode)
+            self.setUp()
+            self.stage(mode + "100")
+            self.assertEqual(self.read(CPU_TEST), want.replace(last, last + self.RES100), mode)
+
+    def test_only_those_rows_have_a_resonance_100_row(self):
+        for mode in ("plain100", "xm100", "fade100", "mix100", "seq100", "f30100", "100", "rel1000"):
+            with self.assertRaises(S.StageError, msg=mode):
+                self.stage(mode)
+
+    def test_xm_s_step_f_plays_cross_mod_on_two_pulses_at_resonance_100(self):
+        for d in ("engine", "firmware"):
+            shutil.copytree(os.path.join(ROOT, d), os.path.join(self.d, d), dirs_exist_ok=True)
+        for mode, want in (("xm", "1 1 1 100 1 1"), ("xm-hn", "1 1 1 100 1 1"), ("rel100", "0 1 0 100 1 1"),
+                           ("mix", "0 1 0 700 1 1")):
+            shutil.copy(os.path.join(ROOT, CPU_TEST), os.path.join(self.d, CPU_TEST))
+            self.stage(mode)
+            src, exe = os.path.join(self.d, "params.c"), os.path.join(self.d, "params")
+            with open(src, "w") as fh:
+                fh.write(PARAMS)
+            eng = os.path.join(self.d, "engine")
+            subprocess.run([os.environ.get("CC", "cc"), "-std=c99", "-O1", "-I", eng, "-I", os.path.join(self.d, "firmware"),
+                            src, os.path.join(self.d, CPU_TEST)]
+                           + sorted(os.path.join(eng, f) for f in os.listdir(eng) if f.endswith(".c"))
+                           + ["-lm", "-o", exe], check=True)
+            self.assertEqual(subprocess.run([exe], check=True, stdout=subprocess.PIPE).stdout.decode().strip(), want, mode)
 
     def test_mix_s_step_f_moves_every_voice_s_mix_in_every_block(self):
         for d in ("engine", "firmware"):
